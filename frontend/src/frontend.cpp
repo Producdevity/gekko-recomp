@@ -402,6 +402,7 @@ struct Pads {
     // --nav PLAN: port 0 follows a route plan steered by guest RAM (tools/nav.hpp).
     gcnav::Controller nav;
     bool navigating = false;
+    void (*adjust)(PadState&) = nullptr;   // GameInfo::pad
     std::uint64_t start = now_ns();
 
     // GameCube places on the handheld: A south, B west, X east, Y north; L the left shoulder or
@@ -446,6 +447,7 @@ struct Pads {
         p = sampled;
         if (navigating) nav.apply((now_ns() - start) / 1e9, p);
         else if (script.active()) script.apply((now_ns() - start) / 1e9, p);
+        if (adjust) adjust(p);
         return p;
     }
     // After SDL_Init, on the thread that pumps SDL's events.
@@ -661,6 +663,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
     unsigned draw_rate = game.draw_rate;
     Pads pads;
+    pads.adjust = game.pad;
     for (int n = 4; n < argc; ++n) {
         std::string a = argv[n];
         auto value = [&]() -> std::string { return n + 1 < argc ? argv[++n] : ""; };

@@ -1,6 +1,7 @@
 // SDL2 + OpenGL ES 3.1 frontend shared by the recompiled ports.
 #pragma once
 
+#include "gcrt/devices.hpp"
 #include "gcrt/program.hpp"
 
 #include <cstdint>
@@ -18,6 +19,8 @@ struct GameInfo {
     const char* config = nullptr;
     // Game thread, at every retrace after input is polled; guest RAM is consistent here.
     void (*retrace)(std::uint64_t field) = nullptr;
+    // Game thread, at every read of the first controller: may change what the game sees.
+    void (*pad)(PadState&) = nullptr;
     // Once the overlay is up, on the GL thread with the overlay's lock held: sbc-port-overlay
     // calls such as spo_screen_open are allowed. Not called without the overlay.
     void (*overlay_ready)() = nullptr;
