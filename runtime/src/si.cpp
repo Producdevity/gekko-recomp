@@ -105,7 +105,7 @@ struct SerialInterface final : Device {
                 reply[2] = reply[3] = reply[4] = reply[5] = 0x80;
                 break;
             case 0x40:
-                fill(p, reply);
+                fill(p, buffer[1], reply);
                 break;
             default:
                 break;
@@ -116,11 +116,21 @@ struct SerialInterface final : Device {
         interrupts_changed();
     }
 
-    static void fill(const PadState& p, std::uint8_t* b) {
+    // The game picks how the C stick, the triggers and the unused analog A and B share the last
+    // four bytes: the second byte of the poll command, 0 to 7.
+    static void fill(const PadState& p, std::uint8_t mode, std::uint8_t* b) {
+        const auto packed = [](std::uint8_t high, std::uint8_t low) { return static_cast<std::uint8_t>((high & 0xF0) | low >> 4); };
         b[0] = static_cast<std::uint8_t>((p.buttons >> 8) & 0x1F);
         b[1] = static_cast<std::uint8_t>(0x80 | (p.buttons & 0x7F));
-        b[2] = p.stick_x; b[3] = p.stick_y; b[4] = p.cstick_x; b[5] = p.cstick_y;
-        b[6] = p.trigger_l; b[7] = p.trigger_r;
+        b[2] = p.stick_x; b[3] = p.stick_y;
+        b[4] = p.cstick_x; b[5] = p.cstick_y; b[6] = b[7] = 0;
+        switch (mode & 7) {
+        case 1: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = p.trigger_l; b[6] = p.trigger_r; break;
+        case 2: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = packed(p.trigger_l, p.trigger_r); break;
+        case 3: b[6] = p.trigger_l; b[7] = p.trigger_r; break;
+        case 4: break;
+        default: b[6] = packed(p.trigger_l, p.trigger_r); break;
+        }
     }
 
     void poll_pads() {
@@ -134,7 +144,7 @@ struct SerialInterface final : Device {
                 status |= 0x08000000u >> (8 * chan);
             } else {
                 std::uint8_t b[8];
-                fill(p, b);
+                fill(p, static_cast<std::uint8_t>(outbuf[chan] >> 8), b);
                 inbuf_h[chan] = (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
                 inbuf_l[chan] = (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
             }

@@ -282,6 +282,7 @@ public:
         if (seconds < last_call_) seconds = last_call_;
         Output out = decide(seconds);
         pad.buttons = out.buttons;
+        gcrt::press_triggers(pad);
         pad.stick_x = out.x;
         pad.stick_y = out.y;
         pad.cstick_x = out.cx;

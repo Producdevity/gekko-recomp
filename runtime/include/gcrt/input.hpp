@@ -15,6 +15,12 @@ enum PadButton : std::uint16_t {
     PAD_L = 0x0040, PAD_A = 0x0100, PAD_B = 0x0200, PAD_X = 0x0400, PAD_Y = 0x0800, PAD_START = 0x1000,
 };
 
+// L and R click at the end of their travel, so their buttons come with a full analog value.
+inline void press_triggers(PadState& pad) {
+    if (pad.buttons & PAD_L) pad.trigger_l = 255;
+    if (pad.buttons & PAD_R) pad.trigger_r = 255;
+}
+
 // Timed button presses for automated runs: "SECONDS:buttons[,SECONDS:buttons...]", buttons
 // joined by '+' from a b x y start z l r up down left right, the main stick pushed fully
 // with sleft sright sup sdown, or '-' for none. Each entry holds from its time until the next.

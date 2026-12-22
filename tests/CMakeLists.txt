@@ -37,6 +37,9 @@ add_test(NAME hollywood COMMAND gc-hollywood-test)
 add_executable(gc-input-test input_run.cpp)
 target_link_libraries(gc-input-test PRIVATE gcrt)
 add_test(NAME input_script COMMAND gc-input-test)
+add_executable(gc-si-test si_run.cpp)
+target_link_libraries(gc-si-test PRIVATE gcrt)
+add_test(NAME si COMMAND gc-si-test)
 
 # RVZ test images: Starlet's pinned zstd with its compressor, read back by Starlet's reader.
 set(gc_zstd_lib "${GC_STARLET_DIR}/third_party/zstd/lib")

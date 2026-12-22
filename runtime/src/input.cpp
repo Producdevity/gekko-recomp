@@ -68,6 +68,7 @@ void InputScript::apply(double seconds, PadState& pad) const {
     const Step* s = at(seconds);
     if (!s) return;
     pad.buttons |= s->buttons;
+    press_triggers(pad);
     if (s->stick_x != 128) pad.stick_x = s->stick_x;
     if (s->stick_y != 128) pad.stick_y = s->stick_y;
     if (s->cstick_x != 128) pad.cstick_x = s->cstick_x;
