@@ -1,5 +1,4 @@
-/* Translated-code image written by the AArch64 backend and mapped by the loader.
-   Little-endian, all offsets from the start of the file. */
+/* Translated code image. Little-endian; offsets are from the start of the file unless noted. */
 #ifndef GCBE_BLOB_H
 #define GCBE_BLOB_H
 
@@ -7,10 +6,10 @@
 
 #define GCBE_MAGIC 0x45424347u /* "GCBE" */
 #define GCBE_VERSION 1u
-/* Bumped whenever generated code changes; images from another translator are retranslated. */
+/* Bump whenever generated code changes: images from another translator are translated again. */
 #define GCBE_TRANSLATOR 43u
 
-/* DISCOVERED: functions found in the DOL rather than taken from a symbol list.
+/* DISCOVERED: the functions were found in the DOL, without a symbol list.
    ZERO_MEM: guest addresses are host addresses (gcrt::memory_zero_based). */
 enum { GCBE_FLAG_VIRTUAL_TIME = 1u, GCBE_FLAG_DISCOVERED = 2u, GCBE_FLAG_ZERO_MEM = 4u };
 
@@ -23,7 +22,7 @@ typedef struct gcbe_header {
     uint32_t file_size;
 } gcbe_header;
 
-/* code_offset of an entry is relative to the code section. */
+/* code_offset is relative to the header's code_offset. */
 typedef struct gcbe_function {
     uint32_t start, end, code_offset, code_size;
 } gcbe_function;

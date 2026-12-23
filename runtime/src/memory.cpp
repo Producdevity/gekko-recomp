@@ -1,9 +1,6 @@
-// Guest address space: a 4 GiB reservation where guest address A is host gc_mem + A. gc_mem is null
-// when the low 4 GiB of the process are free, which saves translated code an addition per access.
-// MEM1 appears at 0x80000000 (cached) and 0xC0000000 (uncached) through two mappings of
-// one shared object, as does a Wii's MEM2 at 0x90000000 and 0xD0000000; the locked cache
-// sits at 0xE0000000. Everything else stays
-// inaccessible, so a stray guest access faults instead of corrupting host memory.
+// A 4 GiB reservation in which guest address A is host gc_mem + A; gc_mem is null when the process's low 4 GiB are
+// free. MEM1 is mapped at 0x80000000 and 0xC0000000, a Wii's MEM2 at 0x90000000 and 0xD0000000, and the locked
+// cache at 0xE0000000. The rest stays inaccessible, so a stray guest access faults.
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
@@ -32,20 +29,17 @@ constexpr std::size_t kLockedCache = 64u * 1024;
 std::uint8_t* aram_ = nullptr;
 bool reserved = false, zero_based = false, ready = false;
 
-// Write tracking (ram_range_generation). States: 0 writable and untracked, 1 protected,
-// 2 written since its last query, 3 writable and left untracked: a page found written
-// kVolatileStreak times, each within kVolatileWindow queries of the last, stays
-// unprotected for kVolatileQueries queries, since
-// a fault (signal plus two mprotect calls, each a TLB shootdown) costs far more than the
-// byte comparison its callers fall back to. Changes happen under the lock, with the
-// protection.
+// Page states change under the lock, together with the protection. A page found written kVolatileStreak times, each
+// within kVolatileWindow queries of the last, stays untracked for kVolatileQueries queries: a fault (a signal and two
+// mprotect calls, each a TLB shootdown) costs far more than the byte comparison callers fall back to.
+enum PageState : std::uint8_t { kWritable, kProtected, kWritten, kUntracked };
 std::size_t page_size = 0;
 std::size_t page_count = 0;
 std::size_t mem1_pages = 0;   // MEM1's pages come first, then a Wii's MEM2's
 std::atomic<std::uint8_t>* page_state = nullptr;
 std::atomic<std::uint64_t>* page_generation = nullptr;
 std::uint8_t* page_streak = nullptr;        // recent queries that found the page written
-std::uint64_t* page_last_written = nullptr; // query count when that was last the case
+std::uint64_t* page_last_written = nullptr; // the query count at the last of them
 std::uint64_t* page_untracked_until = nullptr;
 std::uint64_t queries = 0;
 constexpr std::uint8_t kVolatileStreak = 3;
@@ -61,7 +55,7 @@ std::atomic<std::uint64_t> fault_count{0};
 
 struct Region { std::uint32_t mirrors[2]; std::size_t first, pages; };
 Region regions[2];
-// Pages [first, last] of a physical range in MEM1 or MEM2; false outside them.
+// Pages [first, last] of a physical range; false outside MEM1 and MEM2.
 bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, std::size_t& last) {
     std::size_t base = 0;
     if (physical >= kMem2Physical && regions[1].pages) {
@@ -77,7 +71,7 @@ bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, 
     last = base + (physical + size - 1) / page_size;
     return true;
 }
-// A run of pages within one region.
+// The pages must lie in one region.
 void protect(std::size_t page, bool read_only, std::size_t pages = 1) {
     const Region& region = page < mem1_pages ? regions[0] : regions[1];
     for (std::uint32_t mirror : region.mirrors)
@@ -92,13 +86,13 @@ void on_fault(int signal, siginfo_t* info, void* context) {
             const std::size_t page = region.first + (offset - mirror) / page_size;
             lock();
             const std::uint8_t state = page_state[page].load();
-            if (state == 1) {
-                page_state[page] = 2;
+            if (state == kProtected) {
+                page_state[page] = kWritten;
                 protect(page, false);
                 fault_count.fetch_add(1, std::memory_order_relaxed);
             }
             unlock();
-            if (state != 0) return;   // retry the store
+            if (state != kWritable) return;   // retry the store
         }
     }
     const struct sigaction& previous = signal == SIGBUS ? previous_bus : previous_segv;
@@ -132,8 +126,8 @@ int shared_memory(std::size_t size) {
 
 bool memory_reserve() {
     if (reserved) return true;
-    // From kGuard, the lowest address a process may map. A plain hint, as MAP_FIXED_NOREPLACE needs
-    // Linux 4.17: whatever is already there moves the mapping.
+    // kGuard is the lowest address a process may map. A plain hint, since MAP_FIXED_NOREPLACE needs Linux 4.17:
+    // whatever is already there moves the mapping.
     const char* off = std::getenv("GCRT_NO_ZERO_MEM");
     if (!off || !std::strcmp(off, "0")) {
         void* const wanted = reinterpret_cast<void*>(kGuard);
@@ -207,28 +201,28 @@ std::uint64_t ram_range_generation(std::uint32_t physical, std::uint32_t size) {
     std::size_t run = 0, run_pages = 0;   // contiguous pages to protect with one call
     for (std::size_t page = first; page <= last; ++page) {
         std::uint8_t state = page_state[page];
-        if (state == 3 && queries >= page_untracked_until[page]) {
-            state = 0;
-            page_state[page] = 0;
+        if (state == kUntracked && queries >= page_untracked_until[page]) {
+            state = kWritable;
+            page_state[page] = kWritable;
             page_streak[page] = 0;
         }
-        if (state == 2) {
+        if (state == kWritten) {
             page_streak[page] = queries - page_last_written[page] <= kVolatileWindow ? page_streak[page] + 1 : 1;
             page_last_written[page] = queries;
             if (page_streak[page] >= kVolatileStreak) {
-                page_state[page] = state = 3;
+                page_state[page] = state = kUntracked;
                 page_untracked_until[page] = queries + kVolatileQueries;
             }
         }
-        if (state == 3) {
+        if (state == kUntracked) {
             untracked = true;
-        } else if (state != 1) {
+        } else if (state != kProtected) {
             if (!run_pages) run = page;
             ++run_pages;
-            page_state[page] = 1;
+            page_state[page] = kProtected;
             page_generation[page] = next_generation++;
         }
-        if (run_pages && (state == 1 || state == 3)) {
+        if (run_pages && (state == kProtected || state == kUntracked)) {
             protect(run, true, run_pages);
             run_pages = 0;
         }
@@ -246,8 +240,8 @@ void ram_will_write(std::uint32_t physical, std::uint32_t size) {
     if (!tracking || !size || !page_range(physical, size, first, last)) return;
     lock();
     for (std::size_t page = first; page <= last; ++page)
-        if (page_state[page] == 1) {
-            page_state[page] = 2;
+        if (page_state[page] == kProtected) {
+            page_state[page] = kWritten;
             protect(page, false);
         }
     unlock();

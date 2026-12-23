@@ -1,6 +1,5 @@
-// Boot: what the IPL and the disc's apploader leave behind before the DOL's entry point.
-// Values follow YAGCD's low-memory map and the Dolphin SDK's OSBootInfo/BI2 layout; on a
-// Wii also what the system menu and IOS leave (wii/boot.cpp).
+// What the IPL and the disc's apploader leave in memory, after YAGCD's low-memory map and the SDK's OSBootInfo
+// and BI2. wii/boot.cpp adds what a Wii's system menu and IOS leave.
 #include "gcrt/gcrt.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
@@ -13,6 +12,13 @@
 
 namespace gcrt {
 namespace {
+
+constexpr std::uint32_t kDiscHeader = 0x80000000, kBootMagic = 0x80000020, kBootVersion = 0x80000024,
+                        kMemorySize = 0x80000028, kConsoleType = 0x8000002C, kArenaLow = 0x80000030,
+                        kArenaHigh = 0x80000034, kFstAddress = 0x80000038, kFstMaxSize = 0x8000003C,
+                        kTvMode = 0x800000CC, kAramSizeWord = 0x800000D0, kSimulatedMemorySize = 0x800000F0,
+                        kBi2Address = 0x800000F4, kBusClock = 0x800000F8, kCoreClock = 0x800000FC;
+constexpr std::uint32_t kNormalBoot = 0x0D15EA5E, kRetailGameCube = 1, kRetailWii = 0x23, kNtsc = 0;
 
 std::uint32_t be32(const std::uint8_t* p) {
     return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
@@ -86,8 +92,7 @@ bool boot(const BootOptions& options, std::string& error) {
     io_init();
     di_init();
 
-    // A Wii game's files are in the disc's DATA partition, whose boot.bin stores offsets
-    // and sizes divided by 4.
+    // The files are in a Wii disc's DATA partition, which stores offsets and sizes divided by 4.
     const Reader read = wii() ? partition_read : disc_read;
     const unsigned shift = wii() ? 2 : 0;
     std::uint8_t disc[0x440];
@@ -101,32 +106,31 @@ bool boot(const BootOptions& options, std::string& error) {
     std::uint32_t entry = 0;
     if (!load_dol(read, dol_offset, options.program, entry, error)) return false;
 
-    // FST at the top of memory, BI2 below it; the arena ends there.
     std::uint32_t fst = (0x81800000u - fst_max) & ~0x1Fu;
     std::uint32_t bi2 = fst - 0x2000;
     if (!read(fst_offset, host(fst), fst_size) || !read(0x440, host(bi2), 0x2000)) {
         error = "cannot read the file system table";
         return false;
     }
-    std::memcpy(host(0x80000000u), disc, 0x20);
-    write32(0x80000020, 0x0D15EA5E);     // boot magic
-    write32(0x80000024, 1);
-    write32(0x80000028, kRamSize);
-    write32(0x8000002C, 1);              // retail console
-    write32(0x80000030, 0);              // arena low: from the linker
-    write32(0x80000034, bi2);            // arena high
-    write32(0x80000038, fst);
-    write32(0x8000003C, fst_max);
-    write32(0x800000CC, 0);              // NTSC
-    write32(0x800000D0, kAramSize);
-    write32(0x800000F0, kRamSize);
-    write32(0x800000F4, bi2);
-    write32(0x800000F8, 162000000);      // bus clock
-    write32(0x800000FC, 486000000);      // core clock
+    std::memcpy(host(kDiscHeader), disc, 0x20);
+    write32(kBootMagic, kNormalBoot);
+    write32(kBootVersion, 1);
+    write32(kMemorySize, kRamSize);
+    write32(kConsoleType, kRetailGameCube);
+    write32(kArenaLow, 0);   // OSInit takes the linker's
+    write32(kArenaHigh, bi2);
+    write32(kFstAddress, fst);
+    write32(kFstMaxSize, fst_max);
+    write32(kTvMode, kNtsc);
+    write32(kAramSizeWord, kAramSize);
+    write32(kSimulatedMemorySize, kRamSize);
+    write32(kBi2Address, bi2);
+    write32(kBusClock, 162000000);
+    write32(kCoreClock, 486000000);
     if (wii()) {
-        write32(0x8000002C, 0x23);       // retail Wii
-        write32(0x800000F8, 243000000);
-        write32(0x800000FC, 729000000);
+        write32(kConsoleType, kRetailWii);
+        write32(kBusClock, 243000000);
+        write32(kCoreClock, 729000000);
         RemoteSource remotes = options.remotes;
         if (!remotes) {
             const char* hold = std::getenv("GCRT_REMOTE");

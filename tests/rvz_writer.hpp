@@ -1,7 +1,6 @@
-// Writes GameCube RVZ images for tests (layout as in Dolphin's docs/WiaAndRvz.md): from a
-// plain image with unpacked groups, or by recompressing an uncompressed RVZ group by group
-// with its packing kept. Compression 0 (none) or 5 (Zstandard); a group whose compressed
-// form is not smaller stays stored, as do all-zero groups (stored empty).
+// GameCube RVZ images for tests, after Dolphin's docs/WiaAndRvz.md: written from a plain image, or recompressed from an
+// uncompressed RVZ with its packing kept. A group that compression does not shrink stays stored; all-zero groups are
+// stored empty.
 #pragma once
 
 #include "starlet/disc/sha1.hpp"
@@ -30,8 +29,8 @@ inline void put64(std::uint8_t* p, std::uint64_t v) {
 }
 
 struct Group {
-    std::vector<std::uint8_t> data;   // stored bytes
-    std::uint32_t packed = 0;         // rvz_packed_size: size of the packed data, 0 if unpacked
+    std::vector<std::uint8_t> data;
+    std::uint32_t packed = 0;         // rvz_packed_size: 0 if unpacked
     bool compressed = false;
 };
 
@@ -42,7 +41,6 @@ inline std::vector<std::uint8_t> zstd(const std::uint8_t* data, std::size_t size
     return out;
 }
 
-// Compresses a group in place when that makes it smaller.
 inline void compress(Group& g, int level) {
     if (g.data.empty()) return;
     auto c = zstd(g.data.data(), g.data.size(), level);
@@ -52,8 +50,8 @@ inline void compress(Group& g, int level) {
     }
 }
 
-// Stores the SHA-1s of header 1 and header 2 (0x48 + 0xDC bytes at head): header 2's at
-// 0x10, then header 1's own over its first 0x34 bytes at 0x34.
+// head holds header 1 (0x48 bytes) and header 2 (0xDC). Header 2's SHA-1 goes to 0x10, and that of header 1's first
+// 0x34 bytes to 0x34.
 inline void seal(std::uint8_t* head) {
     starlet::disc::Sha1 disc_hash;
     disc_hash.update(head + 0x48, 0xDC);
@@ -65,8 +63,7 @@ inline void seal(std::uint8_t* head) {
     std::memcpy(head + 0x34, head_digest.data(), head_digest.size());
 }
 
-// Writes header 1 (0x48 bytes), header 2 (0xDC), the groups, then the raw-data and group
-// tables (compressed with the image's method).
+// The file: header 1 (0x48 bytes), header 2 (0xDC), the groups, then the raw-data and group tables.
 inline bool write(const std::string& path, std::uint64_t iso_size, const std::uint8_t* dhead, std::uint32_t chunk,
                   const std::vector<std::uint8_t>& raw_entries, const std::vector<Group>& groups, int compression,
                   int level, std::string& error) {
@@ -141,7 +138,6 @@ inline Group plain_group(const std::uint8_t* data, std::size_t size, int compres
     return g;
 }
 
-// A plain image held in memory.
 inline bool from_iso(const std::vector<std::uint8_t>& iso, std::uint32_t chunk, int compression, int level,
                      const std::string& out, std::string& error) {
     std::vector<Group> groups;
@@ -152,7 +148,6 @@ inline bool from_iso(const std::vector<std::uint8_t>& iso, std::uint32_t chunk, 
                  error);
 }
 
-// A plain image read from a file, a group at a time.
 inline bool from_iso_file(const std::string& path, std::uint32_t chunk, int compression, int level, const std::string& out,
                           std::string& error) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
@@ -180,7 +175,7 @@ inline bool from_iso_file(const std::string& path, std::uint32_t chunk, int comp
     return write(out, size, dhead, chunk, single_raw_entry(size, groups.size()), groups, compression, level, error);
 }
 
-// Recompresses an uncompressed GameCube RVZ with Zstandard; groups keep their packing.
+// Groups keep their packing.
 inline bool recompress(const std::string& in, int level, const std::string& out, std::string& error) {
     std::FILE* f = std::fopen(in.c_str(), "rb");
     if (!f) {

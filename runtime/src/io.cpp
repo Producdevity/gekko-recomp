@@ -1,5 +1,4 @@
-// Hardware register dispatch (0xCC000000, and 0xCD000000 on a Wii), the processor interface and the
-// memory interface.
+// Hardware register dispatch, the processor interface and the memory interface.
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 
@@ -8,6 +7,8 @@
 
 namespace gcrt {
 namespace {
+constexpr std::uint32_t kResetSwitchReleased = 0x00010000, kHardwareRevision = 0x20000000;
+
 struct Mapping {
     std::uint32_t base, size;
     Device* device;
@@ -16,19 +17,18 @@ std::vector<Mapping> mappings;
 GatherPipe* pipe = nullptr;
 EfbAccess* efb = nullptr;
 
-// Processor interface: interrupt cause and mask, CPU FIFO pointers, reset and revision.
 struct ProcessorInterface final : Device {
     std::uint32_t mask = 0, fifo_base = 0, fifo_end = 0, fifo_write = 0, reset = 0, latched = 0;
     const char* name() const override { return "PI"; }
     std::uint32_t read32(std::uint32_t o) override {
         switch (o) {
-        case 0x00: return pi_cause() | 0x00010000u;   // reset switch released
+        case 0x00: return pi_cause() | kResetSwitchReleased;
         case 0x04: return mask;
         case 0x0C: return fifo_base;
         case 0x10: return fifo_end;
         case 0x14: return pipe ? pipe->write_pointer() : fifo_write;
         case 0x24: return reset;
-        case 0x2C: return 0x20000000u;                // hardware revision
+        case 0x2C: return kHardwareRevision;
         default: return 0;
         }
     }
@@ -49,7 +49,7 @@ struct ProcessorInterface final : Device {
     }
 };
 
-// Memory interface: protection ranges and their interrupt; nothing here is enforced.
+// Protection ranges and their interrupt are stored, not enforced.
 struct MemoryInterface final : Device {
     std::uint16_t regs[0x80] = {};
     const char* name() const override { return "MI"; }
@@ -64,8 +64,8 @@ MemoryInterface mi_device;
 
 Device* hollywood = nullptr;
 
-// GameCube registers at 0xCC000000. A Wii also has Hollywood's at 0xCD000000 (and its
-// 0xCD800000 mirror), where 0x6000-0x6FFF repeats the legacy DI, SI, EXI and AI.
+// GameCube registers are at 0xCC000000. A Wii also has Hollywood's at 0xCD000000 and 0xCD800000, where
+// 0x6000-0x6FFF repeats DI, SI, EXI and AI.
 Device* find(std::uint32_t ea, std::uint32_t& offset) {
     std::uint32_t pa = ea & 0x0000FFFFu;
     if ((ea & 0xFFFF0000u) != 0xCC000000u) {
@@ -84,7 +84,6 @@ Device* find(std::uint32_t ea, std::uint32_t& offset) {
     return nullptr;
 }
 
-// Gathered bursts reach the pipe before any other hardware access can observe it.
 void gather_sync() {
     if (gc_gp.fill >= 32) gc_gather_burst();
 }

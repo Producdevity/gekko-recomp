@@ -16,6 +16,12 @@ namespace sg = starlet::gx;
 
 GxStats stats;
 
+enum : std::uint32_t {
+    BP_PE_CONTROL = 0x43, BP_DRAW_DONE = 0x45, BP_TOKEN = 0x47, BP_TOKEN_INTERRUPT = 0x48, BP_COPY_SOURCE = 0x49,
+    BP_COPY_SIZE = 0x4A, BP_COPY_DESTINATION = 0x4B, BP_COPY_STRIDE = 0x4D, BP_COPY = 0x52,
+};
+constexpr std::uint32_t kCopyClear = 0x800, kCopyDisplay = 0x4000, kPixelFormatZ24 = 3;
+
 struct Xfb {
     int width = 0, height = 0;
     std::size_t stride = 0;
@@ -23,7 +29,7 @@ struct Xfb {
 std::map<std::uint32_t, Xfb> xfbs;
 std::uint32_t last_drawn_xfb = 0;
 
-// GX addresses are physical; main memory already holds canonical big-endian bytes.
+// GX addresses are physical, and main memory already holds big-endian bytes.
 struct RamReader final : sg::MemoryReader {
     bool copy(std::uint32_t address, std::uint8_t* destination, std::size_t size) override {
         if (!phys_ok(address, static_cast<std::uint32_t>(size))) return false;
@@ -34,16 +40,12 @@ struct RamReader final : sg::MemoryReader {
         if (!phys_ok(address, static_cast<std::uint32_t>(size))) return {};
         return {phys(address), size};
     }
-    // Vertex and matrix arrays: canonical bytes from the array base to the end of its RAM
-    // (MEM1, or a Wii's MEM2).
     sg::MemoryArrayView array_view(std::uint32_t address) override {
         const std::uint32_t physical = address & 0x3FFFFFFFu;
         if (!phys_ok(physical, 1)) return {};
         const std::uint32_t end = physical >= kMem2Physical ? kMem2Physical + kMem2Size : kRamSize;
         return {{phys(physical), end - physical}, 0, false, 0};
     }
-    // Page write generations (ram_range_generation) for array ranges and for display lists
-    // the decoder reads in place from RAM.
     std::uint64_t range_generation(const sg::MemoryArrayView&, std::uint32_t address, std::size_t size) override {
         return ram_range_generation(address & 0x3FFFFFFFu, static_cast<std::uint32_t>(size));
     }
@@ -58,9 +60,8 @@ struct RamReader final : sg::MemoryReader {
     }
 };
 
-// At most one frame per gap, and never two in a row: drawing every frame would keep a game that
-// fell below 40 slow. A frame draws once 3/4 of the gap has passed since the last drawn one
-// began, so 60 frames per second draw every second one at a rate of 30.
+// Never draws two frames in a row, which would keep a game that fell below 40 slow. A frame draws once 3/4 of the gap
+// has passed since the last drawn one began, so a game at 60 draws every second frame at a rate of 30.
 std::uint64_t draw_gap_ns = 0;
 struct DrawRate {
     bool drawing = true;
@@ -77,8 +78,7 @@ struct DrawRate {
 DrawRate guest_rate;
 bool draw_requested = false;
 
-// begin_draw_pass's answer in the stream: this value, plus 1 to draw, in a BP register the
-// hardware does not have.
+// begin_draw_pass's answer in the stream: this value, plus 1 to draw, in a BP register the hardware doesn't have.
 constexpr std::uint8_t kDrawPassBp = 0x7F;
 constexpr std::uint32_t kDrawPass = 0x445000;
 
@@ -86,8 +86,7 @@ struct Sink final : sg::CommandSink {
     GxRenderer* renderer = nullptr;
     bool skip_draws = false;
     sg::Decoder* decoder = nullptr;
-    // Whether the current frame draws. A frame ends at its display copy; the next one goes by its
-    // draw pass (begin_draw_pass) if it has one.
+    // A frame ends at its display copy; the next one goes by its draw pass (begin_draw_pass) if it has one.
     DrawRate rate;
 
     std::map<std::uint32_t, unsigned> copy_targets;
@@ -128,9 +127,8 @@ struct Sink final : sg::CommandSink {
         return true;
     }
     bool invalidate_vertices() override { return true; }
-    // TX_SETMODE0 (BP 0x80-0x83, 0xA0-0xA3): the 2001 SDK in Luigi's Mansion leaves 0xF80000
-    // in unused maps' modes, with the unused bits 17-18 and 22-23 set and max anisotropy at
-    // its unused value 3. The hardware ignores the unused bits; anisotropy 3 samples as 4x.
+    // TX_SETMODE0: Luigi's Mansion's 2001 SDK leaves 0xF80000 in unused maps. The hardware ignores bits 17-18 and 22-23,
+    // and samples the unused anisotropy value 3 as 4x.
     bool filter_bp(const sg::State&, std::uint8_t address, std::uint32_t& value) override {
         if (address == kDrawPassBp) {
             if ((value & ~1u) != kDrawPass) return true;
@@ -143,16 +141,16 @@ struct Sink final : sg::CommandSink {
     }
     bool bp_write(const sg::State& state, std::uint8_t address, std::uint32_t value) override {
         switch (address) {
-        case 0x45:
+        case BP_DRAW_DONE:
             ++stats.draw_dones;
             gx_draw_done();
             break;
-        case 0x47:
-        case 0x48:
+        case BP_TOKEN:
+        case BP_TOKEN_INTERRUPT:
             ++stats.tokens;
-            gx_token(static_cast<std::uint16_t>(value), address == 0x48);
+            gx_token(static_cast<std::uint16_t>(value), address == BP_TOKEN_INTERRUPT);
             break;
-        case 0x52:
+        case BP_COPY:
             copy(state, value);
             break;
         default:
@@ -162,11 +160,11 @@ struct Sink final : sg::CommandSink {
     }
 
     void copy(const sg::State& state, std::uint32_t command) {
-        bool clear = command & 0x800;
-        std::uint32_t source = (0x49u << 24) | state.bp(0x49), size = (0x4Au << 24) | state.bp(0x4A);
-        std::uint32_t stride = (0x4Du << 24) | (state.bp(0x4D) & 0x3FF);
-        std::uint32_t destination = (state.bp(0x4B) & 0x00FFFFFFu) << 5;
-        if (command & 0x4000) {
+        bool clear = command & kCopyClear;
+        std::uint32_t source = (BP_COPY_SOURCE << 24) | state.bp(BP_COPY_SOURCE), size = (BP_COPY_SIZE << 24) | state.bp(BP_COPY_SIZE);
+        std::uint32_t stride = (BP_COPY_STRIDE << 24) | (state.bp(BP_COPY_STRIDE) & 0x3FF);
+        std::uint32_t destination = (state.bp(BP_COPY_DESTINATION) & 0x00FFFFFFu) << 5;
+        if (command & kCopyDisplay) {
             ++stats.display_copies;
             if (rate.drawing) {
                 ++stats.drawn_frames;
@@ -178,9 +176,9 @@ struct Sink final : sg::CommandSink {
             if (draw_gap_ns) rate.next_frame();
         } else if (rate.drawing) {
             ++stats.texture_copies;
-            // The SDK selects the Z24 pixel format just for depth copies.
-            bool depth = (state.bp(0x43) & 7) == 3;
-            sg::TextureCopy plan = sg::plan_texture_copy(state, {source, size, stride, (0x52u << 24) | command, depth}, clear);
+            // The SDK selects this pixel format only for depth copies.
+            bool depth = (state.bp(BP_PE_CONTROL) & 7) == kPixelFormatZ24;
+            sg::TextureCopy plan = sg::plan_texture_copy(state, {source, size, stride, (BP_COPY << 24) | command, depth}, clear);
             static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
             static std::map<std::uint64_t, unsigned> seen;
             if (log_copies) copy_targets[destination] = plan.format;
@@ -221,7 +219,7 @@ struct Backend final : GxBackend {
         stats.bytes += size;
         static const bool fine = std::getenv("GCRT_GX_FINE") != nullptr;
         if (fine) {
-            // Development: feed burst by burst to locate a failing command.
+            // Burst by burst, to locate a failing command.
             for (std::size_t at = 0; at < size; at += 32) {
                 sg::Status s = decoder->feed({bytes + at, std::min<std::size_t>(32, size - at)});
                 if (!s) {
@@ -318,7 +316,7 @@ using namespace gcrt;
 
 extern "C" void hle_DrawPass(gc_ctx* c) {
     if (!begin_draw_pass()) return;
-    // The address in the bl at pc.
+    // The target of the bl at pc.
     const auto target = [](std::uint32_t pc) {
         const std::uint32_t w = read32(pc);
         if ((w & 0xFC000003u) != 0x48000001u) fatal("draw pass: %08x at %08x is not a call", w, pc);
@@ -344,8 +342,7 @@ extern "C" void hle_MapCapture(gc_ctx* c) {
     write32(sp - 16, sp);
     write32(sp + 4, lr);
     c->r[1] = sp - 16;
-    // Puts an object into the scene this tick draws.
-    const auto enter = [&](std::uint32_t object, std::uint32_t return_offset) {
+    const auto add_to_scene = [&](std::uint32_t object, std::uint32_t return_offset) {
         c->r[3] = object;
         c->r[12] = c->ctr = read32(read32(object) + 20);
         c->lr = at + return_offset;
@@ -354,15 +351,15 @@ extern "C" void hle_MapCapture(gc_ctx* c) {
     const std::uint32_t capture = read32(self + 448);
     if (read8(self + 424)) {
         request_draw_pass();
-        enter(capture, 0x34);
+        add_to_scene(capture, 0x34);
     }
     // dInfo_c::m_instance, whose byte 916 is set while the copy stands in for the map.
     if (read8(read32(0x80429F7Cu) + 916)) {
         const std::uint32_t picture = read32(self + 452);
         write32(picture + 8, read32(capture + 8));
-        enter(picture, 0x6C);
+        add_to_scene(picture, 0x6C);
     } else if (const std::uint32_t map = read32(self + 444)) {
-        enter(map, 0x8C);
+        add_to_scene(map, 0x8C);
     }
     c->r[0] = c->lr = lr;
     c->r[1] = sp;

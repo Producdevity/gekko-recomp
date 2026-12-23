@@ -21,15 +21,15 @@ struct Regs {
     bool lr = false, ctr = false, ca = false, so = false, ov = false;
 };
 
-// EABI volatile state: r0, r3-r12, f0-f13 (both halves), CR fields 0, 1, 5, 6, 7, CTR, XER, LR.
+// EABI volatile registers.
 constexpr std::uint32_t kVolatileGpr = 0x00001FF9u;   // r0, r3..r12
 constexpr std::uint32_t kSharedGpr = 0x00002006u;     // r1, r2, r13
 constexpr std::uint32_t kVolatileFpr = 0x00003FFFu;   // f0..f13
-constexpr std::uint32_t kVolatileCr = 0xFFF000FFu;    // cr0, cr1, cr5, cr6, cr7 (bit i = CR bit i)
-// Calls and returns leave CR0, CR5-CR7 and XER[CA] alone: EABI scratch state that carries no
-// argument or result. CR1 flags floating-point arguments to varargs calls.
+constexpr std::uint32_t kVolatileCr = 0xFFF000FFu;    // cr0, cr1, cr5..cr7; bit i = CR bit i
+// Calls write back CR1, which flags floating-point arguments to varargs calls, but no other CR field
+// nor XER[CA]: they carry no argument or result.
 constexpr std::uint32_t kAbiCr = 0x000000F0u;
-// Returns write back only what the caller can read: r3/r4, f1/f2 and the shared r1, r2, r13.
+// What a caller reads after a return: r3, r4, f1, f2 and the shared r1, r2, r13.
 constexpr std::uint32_t kRetGpr = 0x0000201Eu, kRetFpr = 0x00000006u;
 
 class Emitter {
@@ -41,7 +41,7 @@ public:
     Regs used, written;
 
 private:
-    // Register references; reading marks use, writing marks use and modification.
+    // Names of a guest register's local, for reading and (w...) for writing. Both record the use.
     std::string g(unsigned n) { used.gpr |= 1u << n; return fmt("r%u", n); }
     std::string wg(unsigned n) { used.gpr |= 1u << n; written.gpr |= 1u << n; return fmt("r%u", n); }
     std::string g0(unsigned n) { return n ? g(n) : std::string("0u"); }
@@ -79,7 +79,6 @@ private:
         return fmt("(uint32_t)(%s + %s)", g(ra).c_str(), g(rb).c_str());
     }
 
-    // Sync points between locals and the context.
     std::string flush_code(bool all, bool abi = false, bool ret = false);
     std::string reload_code(bool all, bool abi = false);
     void flush(bool all = false, bool abi = false, bool ret = false) {
@@ -175,8 +174,8 @@ std::string Emitter::reload_code(bool all, bool abi) {
     return s;
 }
 
-// A loop that only rereads memory through unchanged address registers waits for an
-// interrupt or device: the runtime blocks it until the next event instead of spinning.
+// A loop that only rereads memory through unchanged address registers waits for an interrupt or a
+// device; the runtime sleeps until the next event.
 bool Emitter::is_spin_loop(std::uint32_t target, std::uint32_t branch) {
     if (branch - target > 12 * 4) return false;
     std::uint32_t loaded = 0, addressing = 0;
@@ -424,7 +423,6 @@ void Emitter::emit_arith(std::uint32_t, Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb();
     bool oe = i.oe();
     std::string ov;
-    // 64-bit sum with carry out; x + y + cin.
     auto sum = [&](const std::string& x, const std::string& y, const std::string& cin, bool set_ca) {
         std::string s = fmt("{ uint32_t x_ = %s, y_ = %s; uint64_t t_ = (uint64_t)x_ + y_ + %s; %s = (uint32_t)t_;",
                             x.c_str(), y.c_str(), cin.c_str(), wg(d).c_str());
@@ -497,7 +495,7 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     };
     auto dbl = [&](const std::string& expr) { line(fmt("%s = %s;", wfr(d).c_str(), expr.c_str())); };
     std::string A = fr(a), B = fr(b), C = fr(cc);
-    // Operands that are not read are still marked used by the calls above; harmless.
+    // Marks operands the instruction does not read as used too, which is harmless.
     switch (op) {
     case Op::fdivs: single(A + " / " + B); break;
     case Op::fsubs: single(A + " - " + B); break;
@@ -951,7 +949,6 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
     default:
         break;
     }
-    // Floating point and paired singles.
     if (op >= Op::fdivs && op <= Op::mtfsf) {
         emit_fp(pc, i, op);
         return;
@@ -965,7 +962,6 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
 }
 
 std::string Emitter::body() {
-    // Labels: branch targets inside the function and indirect-jump candidates.
     for (std::uint32_t pc = f_.start; pc < f_.end; pc += 4) {
         Insn i{p_.image->read32(pc)};
         Op op = decode(i);
@@ -990,12 +986,10 @@ std::string Emitter::body() {
         out_ += fmt("    /* %08X %08X %s */\n", pc, i.w, op_name(op));
         ++stats_.instructions;
         emit_insn(pc, i, op);
-        // Unconditional transfers end straight-line code.
         ended = (op == Op::b && !i.lk()) ||
                 ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) || op == Op::rfi;
     }
     if (!ended) {
-        // Falls into the next function.
         emit_tail(f_.end - 4, f_.end);
     }
     return out_;
@@ -1045,7 +1039,7 @@ std::string emit_function(const Program& program, const Function& function, Emit
     if (!function.entry.empty()) s += fmt("    hle_%s(c, 0x%08Xu);\n", function.entry.c_str(), function.start);
     if (!function.name.empty()) s = "/* " + function.name + " */\n" + s;
     s += declarations(used);
-    // Functions with OSSaveContext call sites resume through setjmp: keep their locals in memory.
+    // Locals must be in memory to survive the longjmp back to an OSSaveContext call site.
     bool resumes = body.find("gcrt_setjmp") != std::string::npos;
     if (resumes) {
         std::string d = declarations(used), v;

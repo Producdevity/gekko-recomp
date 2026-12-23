@@ -1,8 +1,5 @@
-// Function discovery on a small DOL: calls, tail calls, a jump table, code addresses,
-// unreferenced functions, a call into the middle of a function, a data word pointing into
-// a function, dead words after a loop, the EABI register save helpers, and a function only a
-// REL module calls, which the code before it jumps past into its shared tail. Also the
-// readers of REL modules and their LZ compression.
+// Function discovery on a small DOL, and the readers of REL modules and their LZ compression. A label's comment says what
+// its code stands for.
 #include "discover.hpp"
 #include "module_entries.hpp"
 #include "ppc_tests.hpp"
@@ -97,6 +94,10 @@ bool check_lz() {
     return true;
 }
 
+enum Reloc : std::uint8_t {
+    R_PPC_ADDR32 = 1, R_PPC_ADDR16_HA = 6, R_PPC_REL24 = 10, R_PPC_REL14 = 11, R_DOLPHIN_SECTION = 202, R_DOLPHIN_END = 203,
+};
+
 bool check_rel() {
     std::vector<std::uint8_t> rel(0xB0, 0);
     put32(rel, 0x00, 2);       // id
@@ -104,7 +105,7 @@ bool check_rel() {
     put32(rel, 0x1C, 3);       // version
     put32(rel, 0x28, 0x40);    // imports
     put32(rel, 0x2C, 16);
-    put32(rel, 0x40, 2);       // against itself: not the DOL
+    put32(rel, 0x40, 2);       // against itself, so ignored
     put32(rel, 0x44, 0x50);
     put32(rel, 0x48, 0);       // against the DOL
     put32(rel, 0x4C, 0x60);
@@ -112,15 +113,15 @@ bool check_rel() {
         rel[at + 2] = type;
         put32(rel, at + 4, addend);
     };
-    reloc(0x50, 10, 0x80009000);
-    reloc(0x58, 203, 0);
-    reloc(0x60, 202, 0);            // section start
-    reloc(0x68, 10, 0x80001000);    // bl
-    reloc(0x70, 1, 0x80002000);     // address word
-    reloc(0x78, 6, 0x80003000);     // lis @ha
-    reloc(0x80, 11, 0x80004000);    // conditional branch: not between modules
-    reloc(0x88, 203, 0);
-    reloc(0x90, 10, 0x80005000);    // after the end
+    reloc(0x50, R_PPC_REL24, 0x80009000);
+    reloc(0x58, R_DOLPHIN_END, 0);
+    reloc(0x60, R_DOLPHIN_SECTION, 0);
+    reloc(0x68, R_PPC_REL24, 0x80001000);
+    reloc(0x70, R_PPC_ADDR32, 0x80002000);
+    reloc(0x78, R_PPC_ADDR16_HA, 0x80003000);
+    reloc(0x80, R_PPC_REL14, 0x80004000);   // not used between modules, so ignored
+    reloc(0x88, R_DOLPHIN_END, 0);
+    reloc(0x90, R_PPC_REL24, 0x80005000);   // after the end
     std::vector<gcr::ModuleEntry> out;
     const bool read = gcr::rel_module_entries(rel.data(), rel.size(), out);
     const std::vector<std::pair<W, bool>> expected = {{0x80001000, true}, {0x80002000, false}, {0x80003000, false}};
@@ -146,11 +147,11 @@ bool check_rel() {
     put32(shared, 0x28, 0x40);
     put32(shared, 0x2C, 8 * kImports);
     for (std::size_t i = 0; i < kImports; ++i) put32(shared, 0x44 + 8 * i, i + 2 < kImports ? kList : kList + 8);
-    shared[kList + 2] = 10;
+    shared[kList + 2] = R_PPC_REL24;
     put32(shared, kList + 4, 0x80001000);
-    shared[kList + 10] = 1;
+    shared[kList + 10] = R_PPC_ADDR32;
     put32(shared, kList + 12, 0x80002000);
-    shared[kList + 18] = 203;
+    shared[kList + 18] = R_DOLPHIN_END;
     out.clear();
     if (!gcr::rel_module_entries(shared.data(), shared.size(), out) || out.size() != 2) {
         std::printf("FAIL rel shared relocation list: %zu entries\n", out.size());

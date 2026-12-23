@@ -1,4 +1,4 @@
-// Writes the backend differential test program as a DOL and a dtk-style symbols file.
+// Writes the differential test's program as a DOL and a dtk-style symbols file.
 // Usage: gc-gcbe-fuzz-gen OUT.dol OUT.symbols SEED
 #include "gcbe_fuzz.hpp"
 

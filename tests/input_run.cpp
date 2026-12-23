@@ -1,5 +1,3 @@
-// Input scripts (runtime/src/input.cpp): buttons, main stick and C-stick directions; a pad as a
-// Wii Remote (runtime/src/wii/remote.cpp).
 #include "gcrt/devices.hpp"
 #include "gcrt/input.hpp"
 

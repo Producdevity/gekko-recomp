@@ -7,8 +7,7 @@ set(CMAKE_C_STANDARD 11)
 set(GEKKO_RECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 include(cmake/Profile.cmake)
 
-# The recompiler runs on the build machine. Cross builds take a prebuilt one
-# through GEKKO_RECOMPILER instead.
+# Cross builds set this to OFF and pass a prebuilt recompiler in GEKKO_RECOMPILER.
 option(GC_BUILD_RECOMPILER "Build the gekko-recomp tool" ON)
 if(GC_BUILD_RECOMPILER)
     add_executable(gekko-recomp
@@ -28,7 +27,7 @@ endif()
 
 add_subdirectory(runtime)
 
-# The SDL2 + OpenGL ES frontend, for targets with SDL2 and Starlet's GLES renderer.
+# For targets with SDL2 and Starlet's GLES renderer.
 option(GC_FRONTEND "Build the SDL2/GLES frontend" OFF)
 if(GC_FRONTEND)
     find_path(SDL2_INCLUDE_DIR SDL.h PATH_SUFFIXES SDL2 REQUIRED)
@@ -37,18 +36,17 @@ if(GC_FRONTEND)
     target_include_directories(gcrt_frontend PUBLIC frontend/include PRIVATE "${SDL2_INCLUDE_DIR}")
     target_link_libraries(gcrt_frontend PUBLIC gcrt starlet_gx_gles starlet::host "${SDL2_LIBRARY}")
     if(GC_PROFILE_GENERATE)
-        # The instrumented objects do not reference the runtime's start-up registration themselves.
+        # The instrumented objects don't reference the runtime's start-up registration themselves.
         target_link_options(gcrt_frontend PUBLIC -Wl,-u,__llvm_profile_runtime "${GC_PROFILE_RUNTIME}")
     endif()
 
-    # The settings menu and performance overlay (sbc-port-overlay), built in when its checkout exists.
     set(SPO_DIR "${GEKKO_RECOMP_ROOT}/third_party/sbc-port-overlay" CACHE PATH "sbc-port-overlay checkout")
     if(EXISTS "${SPO_DIR}/CMakeLists.txt")
         set(SPO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(SPO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(SPO_BUILD_SDL2 OFF CACHE BOOL "" FORCE)
         add_subdirectory("${SPO_DIR}" sbc-port-overlay EXCLUDE_FROM_ALL)
-        # The SDL2 event adapter is one C file; compiling it here avoids the library's pkg-config lookup.
+        # One C file; compiling it here avoids the library's pkg-config lookup.
         target_sources(gcrt_frontend PRIVATE "${SPO_DIR}/src/sdl2.c")
         target_link_libraries(gcrt_frontend PUBLIC spo::static)
         target_compile_definitions(gcrt_frontend PRIVATE PORT_HAS_OVERLAY)
@@ -61,7 +59,7 @@ if(GC_TESTS)
     add_subdirectory(tests)
 endif()
 
-# Development: a headless runner for one game's DOL.
+# A headless runner for one game's DOL.
 set(GC_GAME_DOL "" CACHE FILEPATH "DOL to recompile into gc-headless")
 set(GC_GAME_SYMBOLS "" CACHE FILEPATH "dtk symbols.txt for GC_GAME_DOL; empty: functions found in the DOL")
 set(GC_GAME_CONFIG "" CACHE FILEPATH "gekko-recomp configuration for GC_GAME_DOL")
@@ -79,7 +77,7 @@ if(GC_GAME_DOL)
     target_link_libraries(gc-headless PRIVATE gc_game)
 endif()
 include(cmake/gcbe.cmake)
-# With the backend, the frontend can translate the player's disc at first launch.
+# Lets the frontend translate the player's disc at first launch.
 if(GC_FRONTEND AND TARGET gcbe_loader)
     target_link_libraries(gcrt_frontend PUBLIC gcbe_modules)
     target_compile_definitions(gcrt_frontend PUBLIC GCRT_WITH_GCBE)

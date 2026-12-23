@@ -1,6 +1,4 @@
-// External interface: three channels, immediate and DMA transfers, and the devices behind
-// them: the IPL chip (RTC, SRAM, UART, ROM) on channel 0 device 1 and memory cards on
-// channels 0 and 1, device 0.
+// Memory cards are device 0 of channels 0 and 1; the IPL chip (RTC, SRAM, UART, ROM) is device 1 of channel 0.
 #include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 #include "gcrt/runtime.hpp"
@@ -24,6 +22,19 @@
 namespace gcrt {
 namespace {
 
+enum : std::uint32_t {
+    CSR_EXIINTMSK = 0x1, CSR_EXIINT = 0x2, CSR_TCINTMSK = 0x4, CSR_TCINT = 0x8, CSR_EXTINTMSK = 0x400, CSR_EXTINT = 0x800,
+    CSR_EXT_ATTACHED = 0x1000, CSR_INTERRUPTS = CSR_EXIINT | CSR_TCINT | CSR_EXTINT,
+};
+
+enum IplCommand : std::uint32_t { kRtc = 0x20000000, kSram = 0x20000100, kUart = 0x20010000 };
+
+enum CardCommand : std::uint8_t {
+    kReadId = 0x00, kReadArray = 0x52, kInterruptEnable = 0x81, kReadStatus = 0x83, kEraseSector = 0xF1, kProgramPage = 0xF2,
+    kEraseCard = 0xF4,
+};
+constexpr std::uint8_t kStatusUnlocked = 0x40;
+
 struct ExiDevice {
     virtual ~ExiDevice() = default;
     virtual void select() {}
@@ -33,7 +44,7 @@ struct ExiDevice {
     virtual bool present() const { return true; }
 };
 
-// The Macronix chip behind channel 0, device 1.
+// The Macronix chip.
 struct IplChip final : ExiDevice {
     std::uint8_t sram[64] = {};
     std::uint32_t command = 0, position = 0;
@@ -63,7 +74,7 @@ struct IplChip final : ExiDevice {
         }
     }
     std::uint32_t rtc() const {
-        // Seconds since 2000-01-01 00:00:00, local time as the console keeps it.
+        // Seconds since 2000-01-01, in local time as the console keeps it.
         std::time_t now = std::time(nullptr);
         std::tm local{};
         localtime_r(&now, &local);
@@ -77,10 +88,10 @@ struct IplChip final : ExiDevice {
                 ++header;
                 continue;
             }
-            if ((command & 0x7FFFFF00u) == 0x20010000u) {   // UART
+            if ((command & 0x7FFFFF00u) == kUart) {
                 if (b[i]) uart.push_back(static_cast<char>(b[i]));
                 if (b[i] == '\n') { log("%s", uart.c_str()); uart.clear(); }
-            } else if ((command & 0x7FFFFF00u) == 0x20000100u) {
+            } else if ((command & 0x7FFFFF00u) == kSram) {
                 std::uint32_t at = (command & 0xFF) + position++;
                 if (at < 64) sram[at] = b[i];
             }
@@ -88,33 +99,28 @@ struct IplChip final : ExiDevice {
     }
     void read(std::uint8_t* out, std::size_t n) override {
         std::memset(out, 0, n);
-        if ((command & 0x7FFFFFFFu) == 0x20000000u) {
+        if ((command & 0x7FFFFFFFu) == kRtc) {
             std::uint32_t t = rtc();
             for (std::size_t i = 0; i < n && position < 4; ++i, ++position) out[i] = static_cast<std::uint8_t>(t >> (24 - 8 * position));
-        } else if ((command & 0x7FFFFF00u) == 0x20000100u) {
+        } else if ((command & 0x7FFFFF00u) == kSram) {
             for (std::size_t i = 0; i < n; ++i) {
                 std::uint32_t at = (command & 0xFF) + position++;
                 out[i] = at < 64 ? sram[at] : 0;
             }
         } else if (!(command & 0x20000000u)) {
-            // IPL ROM: no image is shipped; reads return zeros.
+            // The IPL ROM reads as zeros.
             position += static_cast<std::uint32_t>(n);
         }
     }
 };
 
-// A flash memory card holding the image of a Starlet card folder (Dolphin GCI files). Commands
-// as the SDK's CARD library sends them: 0x00 ID, 0x83 status, 0x89 clear status, 0x81
-// interrupt enable, 0x52 read, 0xF2 page program, 0xF1 sector erase, 0xF4 card erase. The
-// card reports itself unlocked, so the SDK skips its unlock handshake; program and erase
-// completions raise the channel's EXI interrupt, which the SDK waits for. Writes reach the
-// folder 300 ms after the last change and at exit. A writer thread stores a copy of the image:
-// syncing the folder on an SD card can take seconds, and the CARD library fails a request
-// that waits that long (the game then reports a damaged card).
+// A flash card holding the image of a Starlet card folder (Dolphin GCI files). It reports itself unlocked, so the
+// SDK skips its unlock handshake. A writer thread stores the image: syncing an SD card can take seconds, and the
+// CARD library reports a damaged card when a request waits that long.
 struct MemoryCard final : ExiDevice {
     std::unique_ptr<starlet::card::Folder> folder;
     std::vector<std::uint8_t> image;
-    std::mutex flushing;                   // guards queued_image, queued and storing
+    std::mutex flushing;                   // guards queued_image, queued, storing
     std::condition_variable wake, idle;
     std::vector<std::uint8_t> queued_image;
     bool queued = false, storing = false, writer_started = false;
@@ -129,9 +135,9 @@ struct MemoryCard final : ExiDevice {
 
     static unsigned command_length(std::uint8_t c) {
         switch (c) {
-        case 0x52: case 0xF2: return 5;
-        case 0xF1: case 0xF4: return 3;
-        case 0x00: case 0x81: case 0x83: return 2;
+        case kReadArray: case kProgramPage: return 5;
+        case kEraseSector: case kEraseCard: return 3;
+        case kReadId: case kInterruptEnable: case kReadStatus: return 2;
         default: return 1;
         }
     }
@@ -160,12 +166,11 @@ struct MemoryCard final : ExiDevice {
             }
         }
         image = folder->image();
-        // The ID's size field counts megabits.
+        // Megabits.
         id = static_cast<std::uint32_t>(image.size() * 8 / (1024 * 1024));
         return true;
     }
-    // An image the game is still changing does not verify, leaves the folder unchanged and is
-    // stored after the next change.
+    // An image the game is still changing does not verify; it is stored after the next change.
     void store(const std::vector<std::uint8_t>& snapshot, bool final) {
         const std::uint64_t start = now_ns();
         const auto result = folder->store_image(snapshot.data(), snapshot.size());
@@ -174,7 +179,7 @@ struct MemoryCard final : ExiDevice {
         else if (verbosity > 0)
             log("memory card: stored in %.1f ms\n", (now_ns() - start) / 1e6);
     }
-    // Guest thread: hands the current image to the writer.
+    // Guest thread.
     void flush() {
         flush_pending = false;
         std::lock_guard<std::mutex> lock(flushing);
@@ -199,13 +204,13 @@ struct MemoryCard final : ExiDevice {
         }
         wake.notify_one();
     }
-    // Exiting thread: waits for the writer, then stores a change it has not been handed.
+    // Exiting thread: waits for the writer, then stores a change it was not handed.
     void finish() {
         std::unique_lock<std::mutex> lock(flushing);
         idle.wait(lock, [this] { return !queued && !storing; });
         if (flush_pending.exchange(false)) store(image, true);
     }
-    // Flushes once the card has been quiet for 300 ms, or after 3 s of changes.
+    // 300 ms after the last change, or after 3 s of changes.
     void flush_when_quiet(unsigned waits) {
         schedule_in(300000000ull, [this, waits, seen = changes] {
             if (changes != seen && waits < 10) flush_when_quiet(waits + 1);
@@ -225,16 +230,16 @@ struct MemoryCard final : ExiDevice {
         if (header < command_length(command[0])) return;
         const std::size_t sector = 8 * 1024;
         switch (command[0]) {
-        case 0xF2:
+        case kProgramPage:
             if (programmed) changed(1000000ull);
             break;
-        case 0xF1: {
+        case kEraseSector: {
             std::size_t base = (std::size_t(command[1] & 0x7F) << 17 | std::size_t(command[2]) << 9) & ~(sector - 1);
             if (base < image.size()) std::memset(image.data() + base, 0xFF, sector);
             changed(10000000ull);
             break;
         }
-        case 0xF4:
+        case kEraseCard:
             std::memset(image.data(), 0xFF, image.size());
             changed(10000000ull);
             break;
@@ -248,11 +253,11 @@ struct MemoryCard final : ExiDevice {
                 if (header == command_length(command[0])) {
                     address = std::uint32_t(command[1] & 0x7F) << 17 | std::uint32_t(command[2]) << 9 |
                               std::uint32_t(command[3] & 3) << 7 | (command[4] & 0x7F);
-                    if (command[0] == 0x81) interrupts = command[1] & 1;
+                    if (command[0] == kInterruptEnable) interrupts = command[1] & 1;
                 }
                 continue;
             }
-            if (command[0] == 0xF2 && programmed < 128) {
+            if (command[0] == kProgramPage && programmed < 128) {
                 // A page program wraps within its 128-byte page.
                 std::uint32_t at = (address & ~0x7Fu) | ((address + programmed++) & 0x7F);
                 if (at < image.size()) image[at] = b[i];
@@ -262,9 +267,9 @@ struct MemoryCard final : ExiDevice {
     void read(std::uint8_t* out, std::size_t n) override {
         for (std::size_t i = 0; i < n; ++i, ++position) {
             switch (command[0]) {
-            case 0x00: out[i] = position < 4 ? static_cast<std::uint8_t>(id >> (24 - 8 * position)) : 0; break;
-            case 0x83: out[i] = 0x40; break;   // unlocked, no program or erase error
-            case 0x52: out[i] = address + position < image.size() ? image[address + position] : 0xFF; break;
+            case kReadId: out[i] = position < 4 ? static_cast<std::uint8_t>(id >> (24 - 8 * position)) : 0; break;
+            case kReadStatus: out[i] = kStatusUnlocked; break;
+            case kReadArray: out[i] = address + position < image.size() ? image[address + position] : 0xFF; break;
             default: out[i] = 0xFF; break;
             }
         }
@@ -296,7 +301,7 @@ struct ExternalInterface final : Device {
         case 0x00: {
             std::uint32_t v = c.csr;
             ExiDevice* d0 = c.devices[0];
-            if (d0 && d0->present() && &c != &ch[2]) v |= 0x1000;   // EXT: device attached
+            if (d0 && d0->present() && &c != &ch[2]) v |= CSR_EXT_ATTACHED;
             return v;
         }
         case 0x04: return c.mar;
@@ -315,9 +320,9 @@ struct ExternalInterface final : Device {
         Channel& c = ch[n];
         switch (o % 0x14) {
         case 0x00: {
-            std::uint32_t keep = c.csr & 0x80Au;          // interrupt status bits
-            keep &= ~(v & 0x80Au);                        // write one to clear
-            c.csr = keep | (v & ~0x80Au & 0x3FF5u);
+            std::uint32_t keep = c.csr & CSR_INTERRUPTS;
+            keep &= ~(v & CSR_INTERRUPTS);   // cleared by writing ones
+            c.csr = keep | (v & ~CSR_INTERRUPTS & 0x3FF5u);
             ExiDevice* next = nullptr;
             for (int d = 0; d < 3; ++d)
                 if (v & (0x80u << d)) next = c.devices[d] ? c.devices[d] : &absent;
@@ -340,9 +345,9 @@ struct ExternalInterface final : Device {
     }
     std::uint32_t irq() override {
         for (auto& c : ch) {
-            if ((c.csr & 0x2) && (c.csr & 0x1)) return PI_EXI;
-            if ((c.csr & 0x8) && (c.csr & 0x4)) return PI_EXI;
-            if ((c.csr & 0x800) && (c.csr & 0x400)) return PI_EXI;
+            if ((c.csr & CSR_EXIINT) && (c.csr & CSR_EXIINTMSK)) return PI_EXI;
+            if ((c.csr & CSR_TCINT) && (c.csr & CSR_TCINTMSK)) return PI_EXI;
+            if ((c.csr & CSR_EXTINT) && (c.csr & CSR_EXTINTMSK)) return PI_EXI;
         }
         return 0;
     }
@@ -372,16 +377,15 @@ struct ExternalInterface final : Device {
             }
         }
         c.cr &= ~1u;
-        c.csr |= 0x8;   // TCINT
+        c.csr |= CSR_TCINT;
         interrupts_changed();
     }
 };
 
 ExternalInterface exi;
 
-// The SDK mounts an unlocked card only if SRAM holds a flash ID whose check byte is the
-// complement of its sum, and accepts a formatted card only if its serial was derived from
-// that flash ID (CARDFormat, VerifyID): the card folder derives the serial from the console's.
+// The SDK mounts an unlocked card only if SRAM holds a flash ID with a valid check byte, and a formatted card only
+// if its serial was derived from that ID (CARDFormat, VerifyID). The card folder derives its serial from these.
 void set_flash_id(unsigned slot, const std::array<std::uint8_t, 12>& id) {
     std::memcpy(exi.ipl.sram + 0x14 + 12 * slot, id.data(), 12);
     exi.ipl.sram[0x3A + slot] = starlet::card::flash_id_check(id);
@@ -399,7 +403,7 @@ void exi_init(const std::string& saves, char game_region) {
         if (slot == 0 && !saves.empty() && exi.cards[slot].load(saves, region, slot, console)) {
             device = &exi.cards[slot];
             exi.cards[slot].raise_interrupt = [slot] {
-                exi.ch[slot].csr |= 0x2;
+                exi.ch[slot].csr |= CSR_EXIINT;
                 interrupts_changed();
             };
         }

@@ -1,4 +1,3 @@
-// Disc interface: command buffer, DMA into main memory and the transfer interrupt.
 #include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 #include "gcrt/runtime.hpp"
@@ -12,6 +11,16 @@
 
 namespace gcrt {
 namespace {
+
+enum : std::uint32_t {
+    SR_BRK = 0x1, SR_DEINTMSK = 0x2, SR_DEINT = 0x4, SR_TCINTMSK = 0x8, SR_TCINT = 0x10, SR_BRKINTMSK = 0x20, SR_BRKINT = 0x40,
+    SR_MASKS = SR_DEINTMSK | SR_TCINTMSK | SR_BRKINTMSK, SR_INTERRUPTS = SR_DEINT | SR_TCINT | SR_BRKINT,
+};
+
+enum Command : std::uint32_t {
+    kInquiry = 0x12, kRead = 0xA8, kSeek = 0xAB, kRequestError = 0xE0, kAudioStream = 0xE1, kAudioStatus = 0xE2,
+    kStopMotor = 0xE3, kAudioBufferConfig = 0xE4,
+};
 
 std::unique_ptr<starlet::disc::DiscImage> disc;
 std::unique_ptr<starlet::disc::GameVolume> volume;   // Wii only
@@ -45,10 +54,10 @@ struct DiscInterface final : Device {
     void write32(std::uint32_t o, std::uint32_t v) override {
         switch (o) {
         case 0x00:
-            sr = (sr & ~0x2Au) | (v & 0x2Au);         // masks
-            sr &= ~(v & 0x54u);                       // write one to clear interrupts
-            if (v & 1) {                              // break
-                sr |= 0x40;
+            sr = (sr & ~SR_MASKS) | (v & SR_MASKS);
+            sr &= ~(v & SR_INTERRUPTS);   // cleared by writing ones
+            if (v & SR_BRK) {
+                sr |= SR_BRKINT;
             }
             interrupts_changed();
             break;
@@ -71,7 +80,8 @@ struct DiscInterface final : Device {
         }
     }
     std::uint32_t irq() override {
-        bool tc = (sr & 0x10) && (sr & 0x08), de = (sr & 0x04) && (sr & 0x02), brk = (sr & 0x40) && (sr & 0x20);
+        bool tc = (sr & SR_TCINT) && (sr & SR_TCINTMSK), de = (sr & SR_DEINT) && (sr & SR_DEINTMSK);
+        bool brk = (sr & SR_BRKINT) && (sr & SR_BRKINTMSK);
         bool cover = (cvr & 0x4) && (cvr & 0x2);
         return (tc || de || brk || cover) ? PI_DI : 0;
     }
@@ -93,16 +103,16 @@ struct DiscInterface final : Device {
         watch_dma("DI read", mar, length);
         gx_before_dma(mar, length, true);
         ram_will_write(mar, length);
-        // The kernel cannot write a page another thread write-protected after ram_will_write
-        // (pread fails with EFAULT), so the read lands in host memory and is copied.
+        // pread into a page that another thread write-protects meanwhile fails with EFAULT, so the read lands in
+        // host memory and is copied.
         bounce.resize(length);
         if (!disc_read(offset, bounce.data(), length)) fatal("disc read %llx+%x failed", (unsigned long long)offset, length);
         std::memcpy(phys(mar), bounce.data(), length);
     }
     std::vector<std::uint8_t> bounce;
 
-    // Drive timing: games pace loading by it and some reuse buffers on that assumption.
-    // A seek when the read does not continue the previous one, then about 3 MB/s.
+    // Games pace loading by the drive's timing and some reuse buffers on that assumption: a seek unless the read
+    // continues the previous one, then about 3 MB/s.
     std::uint64_t head = 0;
     std::uint64_t read_time(std::uint64_t offset, std::uint32_t size) {
         std::uint64_t ns = 0;
@@ -120,30 +130,29 @@ struct DiscInterface final : Device {
         bool error = false;
         std::uint64_t delay = 50000;
         switch (command) {
-        case 0xA8: {
+        case kRead: {
             std::uint64_t offset = std::uint64_t(cmd[1]) << 2;
             if (verbosity > 2) log("DI read %08llx+%x -> %08x\n", (unsigned long long)offset, cmd[2], mar);
             delay = fast ? 50000 : read_time(offset, length);
-            // The data lands when the transfer completes.
             schedule_in(delay, [this, offset] { dma_disc(offset); });
             break;
         }
-        case 0xAB:   // seek
+        case kSeek:
             break;
-        case 0x12: { // inquiry: revision, device code, release date
+        case kInquiry: {   // revision, device code, release date
             std::uint8_t info[32] = {0x00, 0x02, 0x00, 0x00, 0x20, 0x02, 0x04, 0x02, 0x61};
             if (phys_ok(mar, 32)) std::memcpy(phys(mar), info, std::min<std::uint32_t>(length, 32));
             break;
         }
-        case 0xE0: imm = 0; break;        // request error: none
-        case 0xE1:                       // audio stream play/stop
+        case kRequestError: imm = 0; break;   // none
+        case kAudioStream:
             streaming = !(cmd[0] & 0x00010000);
             stream_offset = cmd[1] << 2;
             stream_length = cmd[2];
             break;
-        case 0xE2: imm = 0; break;        // audio status: idle
-        case 0xE3: break;                 // stop motor
-        case 0xE4: break;                 // audio buffer configuration
+        case kAudioStatus: imm = 0; break;   // idle
+        case kStopMotor: break;
+        case kAudioBufferConfig: break;
         default:
             log("DI: unknown command %08x %08x %08x\n", cmd[0], cmd[1], cmd[2]);
             error = true;
@@ -152,7 +161,7 @@ struct DiscInterface final : Device {
         schedule_in(delay, [this, error] {
             length = 0;
             cr &= ~1u;
-            sr |= error ? 0x04 : 0x10;
+            sr |= error ? SR_DEINT : SR_TCINT;
             interrupts_changed();
         });
     }

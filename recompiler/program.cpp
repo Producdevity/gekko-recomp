@@ -121,7 +121,6 @@ bool build_program(const Image& image, const std::vector<FunctionSymbol>& symbol
         }
     for (auto& [a, v] : config.save_context) program.save_context.insert(a);
 
-    // Data words that point into text: jump-table and callback candidates.
     std::uint32_t text_lo = 0xFFFFFFFF, text_hi = 0;
     for (const auto& s : image.sections())
         if (s.text) {

@@ -1,11 +1,6 @@
-// Hollywood's registers as Broadway sees them at 0xCD000000: the IPC mailbox to IOS, the
-// interrupt flags and mask for Broadway, the Starlet timer and the GPIOs. Layout and the IPC
-// handshake follow WiiBrew's Hardware/IPC and Hardware/Hollywood Registers pages.
-//
-// A request: the PPC writes its physical address to PPCMSG and sets X1. IOS acknowledges
-// with Y2 and, when the request is done, writes the reply into it and passes its address in
-// ARMMSG with Y1. Y1 and Y2 interrupt Broadway when IY1 and IY2 allow it (IRQ 30, PI cause
-// bit 14). The PPC clears Y1 or Y2 by writing 1 to them and sets X2 after it read a reply.
+// Layout and IPC handshake after WiiBrew's Hardware/IPC and Hardware/Hollywood Registers pages.
+// The PPC writes a request's physical address to PPCMSG and sets X1. IOS acknowledges with Y2, and passes the finished
+// request's address in ARMMSG with Y1. The PPC clears Y1 or Y2 by writing 1 to them, and sets X2 after reading a reply.
 #include "wii/hollywood.hpp"
 
 #include "gcrt/runtime.hpp"
@@ -16,6 +11,10 @@
 namespace gcrt::hollywood {
 namespace {
 
+enum : std::uint32_t {
+    HW_IPC_PPCMSG = 0x000, HW_IPC_PPCCTRL = 0x004, HW_IPC_ARMMSG = 0x008, HW_IPC_ARMCTRL = 0x00C, HW_TIMER = 0x010,
+    HW_PPCIRQFLAG = 0x030, HW_PPCIRQMASK = 0x034, HW_GPIOB_IN = 0x0C8, LT_CHIPREVID = 0x5A0,
+};
 constexpr std::uint32_t X1 = 1, Y2 = 2, Y1 = 4, X2 = 8, IY1 = 0x10, IY2 = 0x20;
 constexpr std::uint32_t kIrqIpc = 1u << 30;
 constexpr std::uint64_t kReplyGapNs = 2000;
@@ -56,15 +55,15 @@ struct Hollywood final : Device {
 
     std::uint32_t read32(std::uint32_t o) override {
         switch (o) {
-        case 0x000: return ppc_msg;
-        case 0x004: return ctrl;
-        case 0x008: return arm_msg;
-        case 0x00C: return 0;
-        case 0x010: note_time_poll(); return static_cast<std::uint32_t>(now_ns() * 243 / 128000);   // 1.898 MHz
-        case 0x030: return irq_flags;
-        case 0x034: return irq_mask;
-        case 0x0C8: return regs[o / 4];   // GPIO inputs: buttons released, I2C acknowledged
-        case 0x5A0: return 0xCAFE0011u;    // LT_CHIPREVID
+        case HW_IPC_PPCMSG: return ppc_msg;
+        case HW_IPC_PPCCTRL: return ctrl;
+        case HW_IPC_ARMMSG: return arm_msg;
+        case HW_IPC_ARMCTRL: return 0;
+        case HW_TIMER: note_time_poll(); return static_cast<std::uint32_t>(now_ns() * 243 / 128000);   // 1.898 MHz
+        case HW_PPCIRQFLAG: return irq_flags;
+        case HW_PPCIRQMASK: return irq_mask;
+        case HW_GPIOB_IN: return regs[o / 4];   // zero: buttons released, I2C acknowledged
+        case LT_CHIPREVID: return 0xCAFE0011u;
         default:
             if (o >= sizeof regs) return 0;
             return regs[o / 4];
@@ -81,12 +80,12 @@ struct Hollywood final : Device {
         store(o & ~3u, low ? (v & 0xFFFF) : (v << 16), low ? 0xFFFFu : 0xFFFF0000u);
     }
 
-    // A write of the bits in mask; v is zero outside them.
+    // v is zero outside mask.
     void store(std::uint32_t o, std::uint32_t v, std::uint32_t mask) {
         const auto merge = [&](std::uint32_t old) { return (old & ~mask) | v; };
         switch (o) {
-        case 0x000: ppc_msg = merge(ppc_msg); break;
-        case 0x004:
+        case HW_IPC_PPCMSG: ppc_msg = merge(ppc_msg); break;
+        case HW_IPC_PPCCTRL:
             ctrl = (ctrl & ~(mask & (IY1 | IY2))) | (v & (IY1 | IY2));
             ctrl &= ~(v & (Y1 | Y2));
             if (v & X1) {
@@ -99,12 +98,12 @@ struct Hollywood final : Device {
             update();
             if (!(ctrl & (Y1 | Y2))) schedule_send(kReplyGapNs);
             break;
-        case 0x030:   // the IPC flag is a level: it comes back while Y1 or Y2 is still pending
+        case HW_PPCIRQFLAG:   // the IPC flag is a level: it comes back while Y1 or Y2 is pending
             irq_flags &= ~v;
             update();
             schedule_send(kReplyGapNs);
             break;
-        case 0x034: irq_mask = merge(irq_mask); interrupts_changed(); break;
+        case HW_PPCIRQMASK: irq_mask = merge(irq_mask); interrupts_changed(); break;
         default:
             if (o < sizeof regs) regs[o / 4] = merge(regs[o / 4]);
             if (verbosity > 1 && unknown_reported++ < 64) log("Hollywood: write %03x = %08x/%08x\n", o, v, mask);

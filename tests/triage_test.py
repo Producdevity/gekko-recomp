@@ -1,4 +1,3 @@
-# tools/triage.py: stop reasons, frames and DSP microcode read from headless output.
 import importlib.util
 import signal
 import sys

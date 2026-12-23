@@ -45,7 +45,7 @@ void fnv(std::uint64_t& h, std::uint32_t v) {
 constexpr std::uint8_t kAddr24 = 2, kAddr16 = 3, kAddr16Ha = 6, kRel24 = 10;
 constexpr std::uint8_t kNop = 201, kSection = 202, kEnd = 203;
 
-// Sites of the relocations against other modules that the import table still lists.
+// Reads the import table, which OSLink may cut down to the relocations still to be applied.
 void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8_t* sections, std::uint32_t count,
                 Module& module) {
     const std::uint32_t table = be32(h + 0x28), size = be32(h + 0x2C);
@@ -79,7 +79,6 @@ void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8
     merge_sites(module, {});
 }
 
-// An executable section's bytes with each site as site_word.
 void code_bytes(const GuestBytes& guest, const Module& module, const ModuleSection& s, std::vector<std::uint8_t>& out) {
     const std::uint8_t* bytes = guest(s.address, s.size);
     out.assign(bytes, bytes + s.size);
@@ -244,7 +243,7 @@ gcbe_program* translate_module(const Module& module, std::uint64_t key) {
         request.options.virtual_time = gcrt::virtual_time;
         request.options.zero_mem = gcrt::memory_zero_based();
         for (const auto& site : module.sites) request.options.sites.push_back(site.address);
-        // Reached only through sites once they are translated as such.
+        // Discovery cannot see these: sites are translated without their targets.
         for (std::uint32_t entry : {module.epilog, module.unresolved})
             if (entry) request.module_entries.push_back({entry, true});
         Stats stats;

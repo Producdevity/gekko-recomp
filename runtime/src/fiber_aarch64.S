@@ -1,4 +1,4 @@
-// AArch64 fiber switch for guest threads.
+// Fiber switch for guest threads.
 // void gcrt_fiber_switch(void** save_sp, void* load_sp)
 // void gcrt_fiber_start(void)   first frame of a new fiber: calls gcrt_fiber_main(x19)
 
@@ -47,7 +47,7 @@ SYM(gcrt_fiber_start):
     bl SYM(gcrt_fiber_main)
     brk #0
 
-// int gcrt_setjmp(void* buffer)   (22 words) -- returns 0 now, value from gcrt_longjmp
+// int gcrt_setjmp(void* buffer)   22 words; returns 0, then the value given to gcrt_longjmp
 // void gcrt_longjmp(void* buffer, int value)
     .p2align 4
     .globl SYM(gcrt_setjmp)
@@ -80,7 +80,7 @@ SYM(gcrt_longjmp):
     ldp d10, d11, [x0, #120]
     ldp d12, d13, [x0, #136]
     ldp d14, d15, [x0, #152]
-    // The buffer may sit below the new sp: read all of it first.
+    // The buffer may sit below the new sp, so all of it is read first.
     ldr x2, [x0, #96]
     mov sp, x2
     mov w0, w1

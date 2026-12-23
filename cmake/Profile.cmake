@@ -1,7 +1,5 @@
-# Profile-guided optimization, opt-in. GC_PROFILE_GENERATE builds an instrumented frontend whose
-# exit path writes the profile (frontend/src/frontend.cpp); GC_PROFILE_USE builds with a merged
-# profile. Both leave the toolchain's flags intact and need Clang. The code a frontend translates
-# at run time is not part of the profile.
+# The instrumented frontend writes its profile on exit (frontend/src/frontend.cpp). Code translated at run time is not
+# part of it.
 set(GC_PROFILE_GENERATE OFF CACHE BOOL "Build an instrumented binary that writes a Clang profile at exit")
 set(GC_PROFILE_RUNTIME "" CACHE FILEPATH "Clang profile runtime for the target (libclang_rt.profile-aarch64.a), linked into the instrumented binary")
 set(GC_PROFILE_USE "" CACHE FILEPATH "Merged .profdata from instrumented runs of these sources")
@@ -24,7 +22,6 @@ if(GC_PROFILE_USE)
     if(NOT EXISTS "${GC_PROFILE_USE}")
         message(FATAL_ERROR "GC_PROFILE_USE does not exist: ${GC_PROFILE_USE}")
     endif()
-    # Code the profile never reached is optimized as without it.
     add_compile_options("-fprofile-use=${GC_PROFILE_USE}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GC_PROFILE_USE}")
 endif()

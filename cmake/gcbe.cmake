@@ -1,5 +1,3 @@
-# Direct AArch64 backend: the on-device translator (gcbe), the loader that maps its output,
-# and runners and tests that use translated code instead of compiled C.
 option(GC_BACKEND "Build the AArch64 backend (gcbe), its loader and runners" ${PROJECT_IS_TOP_LEVEL})
 if(NOT GC_BACKEND)
     return()
@@ -25,7 +23,7 @@ add_library(gcbe_loader STATIC ${gcbe_root}/backend/loader.cpp)
 target_include_directories(gcbe_loader PUBLIC ${gcbe_root}/backend/include)
 target_link_libraries(gcbe_loader PUBLIC gcrt ${CMAKE_DL_LIBS})
 
-# Translation of the REL modules a game links at run time.
+# For REL modules, which a game links at run time.
 add_library(gcbe_modules STATIC ${gcbe_root}/backend/modules.cpp)
 target_link_libraries(gcbe_modules PUBLIC gcbe_loader gcbe_translator)
 
@@ -34,7 +32,7 @@ target_link_libraries(gc-headless-gcbe PRIVATE gcbe_modules)
 target_compile_definitions(gc-headless-gcbe PRIVATE GCRT_TRANSLATED)
 set_target_properties(gc-headless-gcbe PROPERTIES ENABLE_EXPORTS ON)
 
-# Translates a test DOL for both guest memory layouts: PREFIX.gcbe, PREFIX-base.gcbe.
+# PREFIX.gcbe and PREFIX-base.gcbe, one for each guest memory layout.
 function(gcbe_test_images prefix target dol symbols)
     foreach(layout "" "-base")
         add_custom_command(OUTPUT "${prefix}${layout}.gcbe"
@@ -71,7 +69,6 @@ if(GC_TESTS AND TARGET gc-ppc-gen)
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests-base.gcbe;${gcbe_ppc}/tests.gcbe")
 endif()
 
-# REL modules read from guest memory, as DOL images, discovered and translated.
 if(GC_TESTS)
     add_executable(gc-rel-modules-test ${gcbe_root}/tests/rel_modules_run.cpp)
     target_link_libraries(gc-rel-modules-test PRIVATE gcbe_modules)
@@ -81,8 +78,6 @@ if(GC_TESTS)
         "gc-rel-modules-test;${CMAKE_BINARY_DIR}/rel-modules-base")
 endif()
 
-# Runtime replacements of SDK functions against their translated guest code, which the test
-# copies from Luigi's Mansion's main.dol.
 set(GC_NATIVES_DOL "" CACHE FILEPATH "Luigi's Mansion (GLME01) main.dol for the natives test")
 set(GC_NATIVES_SMS_DOL "" CACHE FILEPATH "Super Mario Sunshine (GMSE01) main.dol for its natives in that test")
 set(GC_NATIVES_WII_DOL "" CACHE FILEPATH "New Super Mario Bros. Wii (SMNE01 rev 2) main.dol for its natives in that test")
@@ -117,7 +112,6 @@ foreach(t gcbe_translator gcbe gcbe_loader gcbe_modules)
     target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
 endforeach()
 
-# Differential test: random Gekko functions through the C path and the backend.
 if(GC_TESTS)
     set(gcbe_fuzz "${CMAKE_BINARY_DIR}/gcbe-fuzz")
     set(GCBE_FUZZ_SEED 1 CACHE STRING "Seed of the backend differential test program")
@@ -134,7 +128,6 @@ if(GC_TESTS)
     gcbe_add_layout_tests(gcbe_differential "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz.gcbe;${GCBE_FUZZ_SEED}"
         "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz-base.gcbe;${GCBE_FUZZ_SEED}")
 
-    # The same program with every function in exact mode (all registers synchronised).
     gekko_recompile(gc_gcbe_fuzz_exact DOL "${gcbe_fuzz}/fuzz.dol" SYMBOLS "${gcbe_fuzz}/symbols.txt" FILES 4 FLAGS --exact)
     gcbe_test_images("${gcbe_fuzz}/fuzz-exact" gcbe_fuzz_exact_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" --exact)
     add_executable(gc-gcbe-fuzz-exact ${gcbe_root}/tests/gcbe_fuzz_run.cpp)

@@ -1,5 +1,4 @@
-// Usage: gc-disc-compare A B -- reads both images through Starlet's disc readers and
-// reports the first differing offset.
+// Usage: gc-disc-compare A B -- reports the first offset at which two disc images differ.
 #include "starlet/disc/image.hpp"
 
 #include <algorithm>

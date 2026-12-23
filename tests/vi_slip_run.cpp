@@ -1,5 +1,4 @@
-// Slipping retrace (runtime/src/vi.cpp): a frame that overruns costs no more than the overrun,
-// and shorter frames after it catch up without passing the display's own rate.
+// A frame that overruns costs only the overrun, and shorter frames after it catch up without passing the display's rate.
 #include "gcrt/devices.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/os_thread.hpp"
@@ -58,7 +57,7 @@ int main() {
     if (!gcrt::memory_init()) return 1;
     gcrt::io_init();
 
-    // A thread asleep in a call made from the wait site.
+    // Asleep in a call made from the wait site.
     gcrt::write32(os::kActiveQueueHead, kThread);
     gcrt::write32(kThread + os::kContextR1, kFrames);
     gcrt::write32(kThread + os::kActiveNext, 0);

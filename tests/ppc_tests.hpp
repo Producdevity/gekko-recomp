@@ -1,7 +1,5 @@
-// Instruction-level tests: small Gekko routines with inputs and results worked out from
-// the PowerPC 750CL user's manual (Book I arithmetic, XER[CA], CR updates, rounding,
-// paired singles and quantization), independent of the recompiler's own code.
-// Shared by the image generator and the runner; routines are laid out in order.
+// Small Gekko routines for the image generator and the runner. The expected results are worked out from the PowerPC 750CL
+// user's manual, independent of the recompiler's code.
 #pragma once
 
 #include <cstdint>
@@ -14,7 +12,6 @@ namespace ppct {
 
 using W = std::uint32_t;
 
-// Encoders.
 inline W d(W op, W rt, W ra, std::int32_t imm) { return (op << 26) | (rt << 21) | (ra << 16) | (W(imm) & 0xFFFF); }
 inline W x(W rs, W ra, W rb, W xo, W rc = 0) { return (31u << 26) | (rs << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc; }
 inline W xo(W rt, W ra, W rb, W xo, W oe = 0, W rc = 0) { return (31u << 26) | (rt << 21) | (ra << 16) | (rb << 11) | (oe << 10) | (xo << 1) | rc; }
@@ -57,9 +54,8 @@ inline W psx(W frd, W fra, W frb, W xo10) { return (4u << 26) | (frd << 21) | (f
 inline W psq_l(W frd, W ra, W w, W i, std::int32_t o) { return (56u << 26) | (frd << 21) | (ra << 16) | (w << 15) | (i << 12) | (W(o) & 0xFFF); }
 inline W psq_st(W frs, W ra, W w, W i, std::int32_t o) { return (60u << 26) | (frs << 21) | (ra << 16) | (w << 15) | (i << 12) | (W(o) & 0xFFF); }
 
-// Results to check: GPRs, CR fields (LT GT EQ SO as a 4-bit value), XER[CA], FPR/PS1 bits.
-// The tests are translated in exact mode: returns write back every register, so results
-// in EABI scratch registers stay visible.
+// A CR field's value is LT GT EQ SO as 4 bits. The tests are translated in exact mode: returns write back every register,
+// so results in EABI scratch registers stay visible.
 struct Check {
     enum Kind { gpr, cr, ca, fpr, ps1, mem32 } kind;
     unsigned index;
@@ -74,12 +70,12 @@ struct Test {
     std::vector<Check> checks;
 };
 
-// Data area the tests address through r10.
+// The tests address it through r10.
 constexpr W kData = 0x80100000u;
-// A register file the runner maps at a hardware address.
+// The runner maps a register file here.
 constexpr W kDevice = 0xCC002000u;
 
-// Data area contents: 1.5f at +0x40, quantized bytes at +0x50, jump table at +0x80.
+// 1.5f at +0x40, quantized bytes at +0x50, jump table at +0x80.
 inline std::vector<std::uint8_t> data_image(W case0, W case1) {
     std::vector<std::uint8_t> d(0x100, 0);
     auto put = [&](unsigned at, W v) { d[at] = v >> 24; d[at + 1] = v >> 16; d[at + 2] = v >> 8; d[at + 3] = v; };
@@ -98,25 +94,23 @@ inline std::uint64_t bits(double v) { std::uint64_t u; __builtin_memcpy(&u, &v, 
 
 inline std::vector<Test> tests() {
     std::vector<Test> t;
-    // Carry chain: 64-bit add (r3:r4) + (r5:r6).
+    // (r3:r4) + (r5:r6).
     t.push_back({"add64", {xo(8, 4, 6, 10), xo(7, 3, 5, 138), blr},
                  {{3, 0x00000001}, {4, 0xFFFFFFFF}, {5, 0x00000002}, {6, 0x00000001}},
                  {}, {}, {{Check::gpr, 7, 0x00000004}, {Check::gpr, 8, 0x00000000}, {Check::ca, 0, 0}}});
-    // 64-bit subtract (r3:r4) - (r5:r6) = (1:0) - (0:1).
+    // (r3:r4) - (r5:r6) = (1:0) - (0:1).
     t.push_back({"sub64", {xo(8, 6, 4, 8), xo(7, 5, 3, 136), blr},
                  {{3, 1}, {4, 0}, {5, 0}, {6, 1}}, {}, {},
                  {{Check::gpr, 7, 0}, {Check::gpr, 8, 0xFFFFFFFF}, {Check::ca, 0, 1}}});
-    // addic carry out and subfic.
     t.push_back({"addic_subfic", {addic(4, 3, 1), subfic(5, 3, 0), blr}, {{3, 0xFFFFFFFF}}, {}, {},
                  {{Check::gpr, 4, 0}, {Check::gpr, 5, 1}, {Check::ca, 0, 0}}});
-    // Signed division by two with srawi + addze: -5 / 2 = -2.
+    // -5 / 2 = -2.
     t.push_back({"srawi_addze", {x(3, 4, 1, 824), xo(5, 4, 0, 202), blr}, {{3, 0xFFFFFFFB}}, {}, {},
                  {{Check::gpr, 4, 0xFFFFFFFD}, {Check::gpr, 5, 0xFFFFFFFE}, {Check::ca, 0, 0}}});
     // sraw by 40 sign-fills; srw by 32 clears; slw by 31.
     t.push_back({"shifts", {x(3, 4, 5, 792), x(3, 6, 7, 536), x(8, 9, 11, 24), blr},
                  {{3, 0x80000001}, {5, 40}, {7, 32}, {8, 3}, {11, 31}}, {}, {},
                  {{Check::gpr, 4, 0xFFFFFFFF}, {Check::ca, 0, 1}, {Check::gpr, 6, 0}, {Check::gpr, 9, 0x80000000}}});
-    // Rotates and masks.
     t.push_back({"rotate", {rlwinm(4, 3, 8, 24, 31), rlwinm(5, 3, 0, 28, 3), rlwimi(6, 3, 16, 0, 15), blr},
                  {{3, 0x12345678}, {6, 0xAAAABBBB}}, {}, {},
                  {{Check::gpr, 4, 0x12}, {Check::gpr, 5, 0x10000008}, {Check::gpr, 6, 0x5678BBBB}}});
@@ -124,41 +118,36 @@ inline std::vector<Test> tests() {
     t.push_back({"count_extend", {x(3, 4, 0, 26), x(5, 6, 0, 26), x(7, 8, 0, 954), x(7, 9, 0, 922), blr},
                  {{3, 0x00010000}, {5, 0}, {7, 0x000000F0}}, {}, {},
                  {{Check::gpr, 4, 15}, {Check::gpr, 6, 32}, {Check::gpr, 8, 0xFFFFFFF0}, {Check::gpr, 9, 0x000000F0}}});
-    // High multiplies and division.
+    // mulhwu, mulhw, divw, divwu, mullw.
     t.push_back({"mul_div", {xo(5, 3, 4, 11), xo(6, 3, 4, 75), xo(7, 8, 9, 491), xo(10, 11, 9, 459), xo(12, 3, 4, 235), blr},
                  {{3, 0x80000000}, {4, 2}, {8, 0xFFFFFFF9}, {9, 2}, {11, 7}}, {}, {},
                  {{Check::gpr, 5, 1}, {Check::gpr, 6, 0xFFFFFFFF}, {Check::gpr, 7, 0xFFFFFFFD}, {Check::gpr, 10, 3},
                   {Check::gpr, 12, 0}}});
-    // Compares into CR fields; record form of add sets cr0 from the signed result.
+    // The record form of add sets cr0 from the signed result.
     t.push_back({"compare", {cmpwi(1, 3, 0), cmplwi(5, 3, 0), cmpw(6, 3, 3), xo(5, 3, 4, 266, 0, 1), blr},
                  {{3, 0xFFFFFFFF}, {4, 0}}, {}, {},
                  {{Check::cr, 1, 0x8}, {Check::cr, 5, 0x4}, {Check::cr, 6, 0x2}, {Check::cr, 0, 0x8}}});
-    // Counted loop: r3 = 10 * 3 with mtctr/bdnz.
     t.push_back({"ctr_loop", {li(3, 0), li(4, 10), mtctr(4), addi(3, 3, 3), bdnz(-4), blr}, {}, {}, {},
                  {{Check::gpr, 3, 30}}});
-    // Conditional branch on cr0: r4 = r3 > 5 ? 1 : 2.
+    // r4 = r3 > 5 ? 1 : 2.
     t.push_back({"branch", {cmpwi(0, 3, 5), bc(12, 1, 12), li(4, 2), blr, li(4, 1), blr}, {{3, 9}}, {}, {},
                  {{Check::gpr, 4, 1}}});
-    // Store/load multiple and halfword sign extension through memory at r10.
     t.push_back({"memory", {stmw(29, 10, 0), li(29, 0), li(30, 0), lmw(29, 10, 0), li(5, -2), d(44, 5, 10, 16),
                             lha(6, 10, 16), x(7, 10, 0, 662), lwz(8, 10, 0), blr},
                  {{10, kData}, {29, 0x11112222}, {30, 0x33334444}, {31, 0x55556666}, {7, 0x11223344}}, {}, {},
                  {{Check::gpr, 29, 0x11112222}, {Check::gpr, 30, 0x33334444}, {Check::gpr, 6, 0xFFFFFFFE},
                   {Check::mem32, 0, 0x44332211}, {Check::gpr, 8, 0x44332211}}});
-    // mfcr / mtcrf round trip and CR logic.
     t.push_back({"cr_logic", {(31u << 26) | (3u << 21) | (0xFFu << 12) | (144u << 1),                 // mtcrf 0xFF,r3
                               (19u << 26) | (5u << 21) | (0u << 16) | (1u << 11) | (449u << 1),   // cror 5,0,1
                               (19u << 26) | (6u << 21) | (6u << 16) | (6u << 11) | (193u << 1),   // crclr 6
                               x(4, 0, 0, 19), blr},
                  {{3, 0x80000000 | 0x00000002}}, {}, {},
                  {{Check::gpr, 4, 0x84000002}}});
-    // Indirect call through CTR, return via LR, and LR save around a call.
     t.push_back({"call", {mflr(0), stw(0, 1, 4), d(37, 1, 1, -16), mtctr(3), bctrl, lwz(0, 1, 20), addi(1, 1, 16), mtlr(0),
                           addi(4, 4, 1), blr},
                  {{4, 41}}, {}, {}, {{Check::gpr, 4, 43}}});
-    // Callee for "call": r4 += 1.
     t.push_back({"callee", {addi(4, 4, 1), blr}, {}, {}, {}, {}});
-    // Floating point: single rounding, fused multiply-add, conversion with saturation.
+    // Single rounding, fused multiply-add, conversion with saturation.
     t.push_back({"float",
                  {fa(59, 3, 1, 2, 0, 21), fa(63, 4, 1, 2, 0, 21), fa(63, 5, 1, 1, 2, 29), fx(6, 0, 7, 15), fx(8, 0, 9, 15),
                   fa(63, 10, 7, 2, 1, 23), blr},
@@ -166,23 +155,21 @@ inline std::vector<Test> tests() {
                  {{Check::fpr, 3, bits(1.0)}, {Check::fpr, 4, bits(1.0 + 9.313225746154785e-10)},
                   {Check::fpr, 5, bits(1.0 + 9.313225746154785e-10)}, {Check::fpr, 6, 0xFFF80000FFFFFFFEull},
                   {Check::fpr, 8, 0xFFF800007FFFFFFFull}, {Check::fpr, 10, bits(9.313225746154785e-10)}}});
-    // fcmpu with NaN reports unordered.
     t.push_back({"fcmpu_nan", {fx(1u << 2, 1, 2, 0), blr}, {}, {{1, __builtin_nan("")}, {2, 1.0}}, {},
                  {{Check::cr, 1, 0x1}}});
-    // Single load fills both halves; paired add and merge.
+    // A single load fills both halves.
     t.push_back({"paired",
                  {lfs(1, 10, 0), ps(2, 1, 1, 0, 21), psx(3, 2, 1, 592), ps(4, 3, 1, 1, 14), blr},
                  {{10, kData + 0x40}}, {}, {},
                  {{Check::fpr, 1, bits(1.5)}, {Check::ps1, 1, bits(1.5)}, {Check::fpr, 2, bits(3.0)}, {Check::ps1, 2, bits(3.0)},
                   {Check::fpr, 3, bits(3.0)}, {Check::ps1, 3, bits(1.5)}, {Check::fpr, 4, bits(3.0 * 1.5 + 1.5)},
                   {Check::ps1, 4, bits(1.5 * 1.5 + 1.5)}}});
-    // Quantized load (u8, scale 4: value / 16) and store (s16, scale 2: value * 4, saturating).
+    // Load as u8 with scale 4 (value / 16), store as s16 with scale 2 (value * 4, saturating).
     t.push_back({"quantized", {psq_l(1, 10, 0, 2, 0x10), psq_st(1, 10, 0, 3, 0x20), lwz(5, 10, 0x20), blr},
                  {{10, kData + 0x40}}, {}, {{2, 0x04040000}, {3, 0x00000207}},
                  {{Check::fpr, 1, bits(2.0)}, {Check::ps1, 1, bits(15.0)}, {Check::gpr, 5, 0x0008003C}}});
-    // CodeWarrior's int-to-float conversion (stw 0x43300000, stw x ^ 0x80000000, lfd, fsub);
-    // a store into the slot or a change to a stored register after its store is still seen (fmr
-    // keeps the last lfd from moving above the change).
+    // CodeWarrior's int-to-float conversion. A store into the slot, or a change to a stored register after its store, must
+    // still be seen; the fmr keeps the last lfd from moving above the change.
     t.push_back({"int_to_float",
                  {addis(0, 0, 0x4330), stw(0, 1, 8), d(27, 3, 4, 0x8000), stw(4, 1, 12), lfd(1, 1, 8),
                   addis(5, 0, -0x8000), stw(0, 1, 16), stw(5, 1, 20), lfd(2, 1, 16), fa(63, 3, 1, 2, 0, 20),
@@ -191,7 +178,7 @@ inline std::vector<Test> tests() {
                  {{3, 0xFFFFFFFB}, {6, 0x66}}, {}, {},
                  {{Check::fpr, 1, 0x433000007FFFFFFBull}, {Check::fpr, 2, 0x4330000080000000ull}, {Check::fpr, 3, bits(-5.0)},
                   {Check::fpr, 4, 0x433000007FFFFF66ull}, {Check::fpr, 5, 0x433000007FFFFFFBull}, {Check::gpr, 4, 0x7FFFFFFC}}});
-    // The same accesses through a pointer that is a hardware register first and memory after.
+    // Through a pointer that is a hardware register first and memory after.
     t.push_back({"hardware",
                  {li(0, 2), mtctr(0), li(4, 0), li(6, 48),
                   cmpw(1, 6, 3),
@@ -207,16 +194,15 @@ inline std::vector<Test> tests() {
                   {Check::gpr, 10, kData}, {Check::gpr, 12, kData}, {Check::cr, 1, 0x8},
                   {Check::fpr, 2, bits(1.5)}, {Check::ps1, 2, bits(1.5)}, {Check::fpr, 3, bits(1.5)},
                   {Check::fpr, 4, bits(1.5)}, {Check::ps1, 4, bits(1.5)}}});
-    // Register writes keep their order although the first value takes longest.
+    // The first value takes longest, and the writes must keep their order.
     t.push_back({"hardware_order", {xo(4, 3, 5, 491), stw(4, 10, 0x60), stw(3, 10, 0x68), stw(5, 10, 0x64), stw(3, 10, 0x6C),
                                     d(40, 6, 10, 0x70), blr},
                  {{3, 100}, {5, 7}, {10, kDevice}}, {}, {}, {{Check::gpr, 4, 14}, {Check::gpr, 6, 0x0213}}});
-    // Run with addresses outside the address space by the runner.
+    // The runner passes addresses outside the address space.
     t.push_back({"outside", {lwz(4, 3, 0x40), lwz(5, 3, -0x40), blr}, {}, {}, {}, {}});
-    // Jump table: bctr to one of two targets selected by r3 (table in data at r10 + 0x80).
     t.push_back({"switch", {rlwinm(0, 3, 2, 0, 29), x(4, 10, 0, 23), mtctr(4), bctr, li(5, 100), blr, li(5, 200), blr},
                  {{3, 1}, {10, kData + 0x80}}, {}, {}, {{Check::gpr, 5, 200}}});
-    // Single-precision S-register chain, fsel on -0.0, fctiwz, fcmpu, stfs, fmadds rounded from double.
+    // S-register chain, fsel on -0.0, fctiwz, fcmpu, stfs, fmadds rounded from double.
     t.push_back({"single_regs",
                  {lfs(1, 10, 0x40), lfs(2, 10, 0x44), lfs(3, 10, 0x48), fa(59, 4, 1, 3, 2, 29),
                   fa(59, 5, 1, 1, 0, 21), fa(59, 6, 5, 1, 0, 18), fa(59, 7, 0, 6, 0, 24), lfs(8, 10, 0x4C),
@@ -227,7 +213,7 @@ inline std::vector<Test> tests() {
                   {Check::fpr, 6, bits(2.0)}, {Check::fpr, 7, bits(0.5)}, {Check::fpr, 9, bits(3.0)},
                   {Check::fpr, 10, bits(-3.0)}, {Check::fpr, 11, 0xFFF80000FFFFFFFDull},
                   {Check::cr, 2, 0x8}, {Check::mem32, 0x90, 0xC0400000u}}});
-    // Negated multiply-adds negate the result: an exact zero becomes -0 in double, single and paired form.
+    // An exact zero becomes -0 in double, single and paired form.
     t.push_back({"negated_zero",
                  {fa(63, 4, 1, 3, 2, 31), fa(63, 5, 1, 6, 2, 30), fa(59, 7, 1, 3, 2, 31), fa(59, 8, 1, 6, 2, 30),
                   ps(9, 1, 3, 2, 31), ps(10, 1, 6, 2, 30), blr},
@@ -235,8 +221,8 @@ inline std::vector<Test> tests() {
                  {{Check::fpr, 4, bits(-0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 7, bits(-0.0)},
                   {Check::ps1, 7, bits(-0.0)}, {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)},
                   {Check::fpr, 10, bits(-0.0)}}});
-    // Address forms: far positive/negative aligned, unaligned negative/far,
-    // negative 32-bit wrap-around index, reversed index/pointer operands, and ra == 0 indexed.
+    // Far positive and negative aligned, unaligned negative and far, negative index wrapping around 32 bits, reversed index and
+    // pointer operands, and ra == 0 indexed.
     t.push_back({"addressing",
                  {stw(3, 10, 0x5010), stw(4, 10, -0x40), stw(5, 10, -0x5000), stw(3, 10, -0x4FFC),
                   stw(4, 10, -0x101), stw(5, 10, -0x4E21), stw(3, 10, 0x4001), stw(4, 10, 0x4FFF),

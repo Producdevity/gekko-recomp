@@ -147,7 +147,6 @@ int main(int argc, char** argv) {
         if (!program.by_start.count(a)) die("hle target is not a function: " + h);
     for (auto& [a, v] : config.save_context) program.save_context.insert(a);
 
-    // Data words that point into text: jump-table and callback candidates.
     std::uint32_t text_lo = 0xFFFFFFFF, text_hi = 0;
     for (const auto& s : image.sections())
         if (s.text) {
@@ -165,7 +164,6 @@ int main(int argc, char** argv) {
     program.code_pointers.erase(std::unique(program.code_pointers.begin(), program.code_pointers.end()),
                                 program.code_pointers.end());
 
-    // Prototypes.
     {
         std::ofstream h(out + "/recomp_funcs.h");
         if (!h) die("cannot write to " + out);

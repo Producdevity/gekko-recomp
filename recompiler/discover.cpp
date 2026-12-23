@@ -51,7 +51,6 @@ bool is_call(std::uint32_t w) {
     return decode(i) == Op::b && i.lk();
 }
 
-// Execution never continues from this word to the next.
 bool ends_flow(std::uint32_t w) {
     Insn i{w};
     switch (decode(i)) {
@@ -69,7 +68,7 @@ std::uint32_t branch_target(Insn i, Op op, std::uint32_t pc) {
     return i.aa() ? static_cast<std::uint32_t>(i.bd()) : pc + i.bd();
 }
 
-// What a GPR holds as far as jump tables and code addresses are concerned.
+// What a GPR holds, as far as jump tables and code addresses need it.
 struct Value {
     enum Kind : std::uint8_t { unknown, constant, indexed, loaded } kind = unknown;
     std::uint32_t v = 0;   // constant; base of an indexed address; table of a loaded entry
@@ -92,7 +91,7 @@ private:
         bool valid = true;      // no invalid instruction reached
         bool complete = true;   // every indirect jump inside a stack frame resolved
         bool cond_return = false;
-        std::size_t found_from = 0, found_to = 0;   // what the analysis found, in found_
+        std::size_t found_from = 0, found_to = 0;   // range in found_
     };
     struct Regs {
         std::array<Value, 32> gpr{};
@@ -252,7 +251,7 @@ void Discovery::track(Insn i, Op op, Regs& r) {
         if (!(i.w & 0x00200000u)) r.bound = static_cast<int>(i.uimm());
         return;
     default:
-        // Conservative: whichever of the two fields is the destination loses its value.
+        // Either field may be the destination.
         g[i.rd()] = {};
         g[i.ra()] = {};
         return;
@@ -307,7 +306,7 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
                 continue;
             }
             if (r.frame) {
-                // A jump that leaves its stack frame behind stays in the function.
+                // A tail call would have released the stack frame, so this is a jump table not found.
                 ++round_.unresolved_jumps;
                 cur_.complete = false;
                 continue;
@@ -502,8 +501,8 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         if (with_pointers && removed.empty())
             for (const auto& [w, t] : pointers_)
                 if (!table_words_.count(w)) changed |= add(t, Found::pointer);
-        // Unreached code after a function, else the next frame setup after a flow end; analysed
-        // at once so the loop continues into the gap after it.
+        // Unreached code after a function, else the next frame setup after a flow end. Analysed
+        // at once: the loop then sees the gap after it.
         for (auto it = extents.begin(); it != extents.end(); ++it) {
             const Extent& e = it->second;
             if (!e.complete || !e.valid || suspect.count(it->first)) continue;

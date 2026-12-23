@@ -1,21 +1,8 @@
-// List scheduling of emitted A64 code for the Cortex-A53, a two-wide in-order core: within a
-// basic block, an instruction moves earlier when it can issue in a cycle that would otherwise go
-// unused. Latencies and issue resources follow LLVM's Cortex-A53 machine model
-// (AArch64SchedA53.td): integer results reach ALU operands after 1 cycle (2 for shifted and
-// multiply operands) but addresses, store data and branches after 3; loads 4, multiplies 4,
-// floating-point and SIMD 6, fused multiply-add 10. Two instructions issue per cycle, of which at
-// most one load/store, one branch, one multiply, one FP/SIMD ALU and one FP multiply/divide.
+// List scheduling for the Cortex-A53, a two-wide in-order core. Latencies and issue resources follow
+// LLVM's machine model (AArch64SchedA53.td).
 //
-// Before scheduling, values that live only within a block in a temporary or scratch register
-// (x12-x17, v28-v31) move to a caller-saved register that is free over their lifetime, so reuse of
-// the temporaries does not serialise independent instructions. Liveness is solved over the
-// function's blocks; calls and exits use the registers the calling convention passes (arguments,
-// results, callee-saved).
-//
-// Dependencies: registers (X0-X30, SP, V0-V31, NZCV) and memory. Accesses through x27 (gc_ctx),
-// SP (the frame) and x28 plus an index (guest memory) are disjoint from each other, and two
-// context or two frame accesses are disjoint when their byte ranges are. Literal-pool loads never
-// alias a store. Any other access is ordered against every store.
+// Values in a temporary (x12-x17, v28-v31) that end within their block first move to a free
+// caller-saved register, so that reuse of the temporary does not serialise independent instructions.
 #include "a64_sched.hpp"
 
 #include <algorithm>
@@ -27,6 +14,7 @@ namespace {
 
 enum Unit : std::uint8_t { U_ALU, U_MAC, U_DIV, U_LDST, U_BR, U_FPALU, U_FPMDS, U_COUNT };
 constexpr std::uint8_t kUnitWidth[U_COUNT] = {2, 1, 1, 1, 1, 1, 1};
+// Accesses of different classes never alias, except that M_OTHER may alias all but M_LIT.
 enum Cls : std::uint8_t { M_NONE, M_CTX, M_STACK, M_GUEST, M_LIT, M_OTHER };
 
 // Register numbers in the dependency tracker: X0-X30, 31 SP, 32-63 V0-V31, 64 NZCV.
@@ -375,8 +363,7 @@ bool conflict(const Info& a, const Info& b) {
     return a.off < b.off + b.size && b.off < a.off + a.size;
 }
 
-// Cycles, relative to the start of the next block, at which each register's value is complete,
-// and whether an integer-pipeline instruction produced it.
+// When each register's value is complete, in cycles from the start of the next block.
 struct State {
     std::array<int, kRegs> ready{};
     std::array<bool, kRegs> int_result{};
@@ -387,7 +374,7 @@ template <typename F> void each_x(std::uint32_t m, F f) {
     while (m) { unsigned r = static_cast<unsigned>(__builtin_ctz(m)); m &= m - 1; f(r); }
 }
 
-// Cycles after the producer issues until a consumer can issue that reads register `reg`.
+// Cycles from p's issue until c, which reads reg, can issue.
 int latency(const Info& p, const Info& c, unsigned reg) {
     int l = p.lat;
     if (reg < kV && p.int_result) {
@@ -413,8 +400,7 @@ constexpr std::size_t kWindow = 256;
 
 class Block {
 public:
-    // Schedules n instructions (a branch at the end stays there), starting from st and leaving
-    // in it the state after them. order receives the original indices in their new order.
+    // st: register state before the block, then after it. order: original indices in their new order.
     void run(const Info* info, std::size_t n, State& st, std::vector<std::uint32_t>& order) {
         n_ = n;
         edges_.clear();
@@ -423,7 +409,6 @@ public:
         height_.assign(n, 0);
         issue_.assign(n, 0);
         build(info, st);
-        // Successor lists, grouped by source.
         first_.assign(n + 1, 0);
         for (const Edge& e : edges_) ++first_[e.from + 1];
         for (std::size_t j = 0; j < n; ++j) first_[j + 1] += first_[j];
@@ -492,7 +477,6 @@ private:
             issue_[0] = std::max(ready_[0], 0);
             return;
         }
-        // Available instructions, highest priority first (height, then original order).
         std::vector<std::size_t>& avail = avail_;
         avail.clear();
         auto ahead = [&](std::size_t a, std::size_t b) {
@@ -525,7 +509,6 @@ private:
                 break;
             }
             if (best == n_) {
-                // Nothing issues in this cycle: continue at the first cycle where something can.
                 int next = cycle + 1;
                 int soonest = std::numeric_limits<int>::max();
                 for (std::size_t j : avail)
@@ -585,7 +568,6 @@ private:
     std::vector<std::size_t> avail_;
 };
 
-// Whether execution continues into the next instruction after this terminator.
 bool falls_through(std::uint32_t w) {
     if ((w & 0xFC000000u) == 0x14000000u) return false;              // b
     if ((w & 0xFF00001Fu) == 0x5400000Eu) return false;              // b.al
@@ -605,15 +587,14 @@ constexpr Mask kAll = range(0, 30) | range(32, 63);
 constexpr Mask kCallUses = range(0, 8) | range(27, 30) | range(32, 39) | range(48, 55);
 constexpr Mask kCallClobbers = range(0, 18) | range(30, 30) | range(32, 39) | range(48, 63);
 constexpr Mask kExitUses = range(0, 8) | range(19, 30) | range(32, 55);
-// Registers whose block-local values may move, and where they may move to (caller-saved).
+// Registers whose block-local values may move, and the caller-saved ones they may move to.
 constexpr Mask kRenamed = range(12, 17) | range(60, 63);
 constexpr Mask kFree = range(0, 17) | range(32, 39) | range(48, 63);
 
 Mask reads(const Info& c) { return (c.rx & 0x7FFFFFFFull) | (Mask(c.rv) << 32); }
 Mask writes(const Info& c) { return (c.wx & 0x7FFFFFFFull) | (Mask(c.wv) << 32); }
 
-// Registers live before instruction w, given those live after it. has_target: a branch whose
-// target is known (after then includes the target's live registers).
+// With has_target, after includes the registers live at the branch's target.
 Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
     if (c.barrier) return kAll;
     if (is_call(w)) return (after & ~kCallClobbers & ~writes(c)) | kCallUses | reads(c);
@@ -625,7 +606,6 @@ Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
     return (after & ~writes(c)) | reads(c);
 }
 
-// Rewrites the register fields of w that name register `from` (general or SIMD&FP) to `to`.
 std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to, bool simd) {
     for (unsigned f = 0; f < c.nf; ++f) {
         if (((c.fv >> f) & 1) != simd) continue;
@@ -635,9 +615,8 @@ std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to
     return w;
 }
 
-// Renames values that live only inside a block of n instructions out of the registers in
-// kRenamed when another free register breaks an earlier use. live_out: registers live after the
-// block; target: branch target of each instruction (-1: none).
+// Moves a block-local value out of a kRenamed register when a free register breaks its dependence
+// on an earlier use.
 void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after,
                   bool zero_mem) {
     // Only a temporary written again after an earlier use can gain.
@@ -662,9 +641,8 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
             const unsigned r = static_cast<unsigned>(__builtin_ctzll(m));
             m &= m - 1;
             const Mask bit = 1ull << r;
-            if (last_ref[r] < 0) continue;   // nothing earlier to break away from
-            // The value's lifetime: through readers and read-modify-writes up to the next
-            // instruction that only writes r.
+            if (last_ref[r] < 0) continue;
+            // The value lives until the next instruction that writes r without reading it.
             std::size_t last = j, k = j + 1;
             for (; k < n; ++k) {
                 const Mask rd = reads(info[k]), wr = writes(info[k]);
@@ -708,9 +686,8 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
     }
 }
 
-// Blocks and the registers live after each.
 struct Flow {
-    std::vector<std::size_t> start;   // and the end
+    std::vector<std::size_t> start;   // each block's first instruction, then the code's end
     std::vector<std::uint32_t> block_of;
     std::vector<Mask> live_in, live_out;
     Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end, const std::vector<bool>& leader, const std::vector<int>& target);
@@ -828,7 +805,7 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             const unsigned t = code[j] & 31, src = zero_mem ? ((code[j] >> 5) & 31) : ((code[j] >> 16) & 31);
             const std::uint32_t far = len == 2 ? code[j + 1] : 0;
             const Mask tbit = 1ull << t, sbit = 1ull << src;
-            // The last instruction that reads the address computed at k; end when it leaves the region.
+            // The last reader of the address computed at k; end when the address is modified or leaves the region.
             auto last_use = [&](std::size_t k) {
                 std::size_t last = k + len - 1;
                 for (std::size_t q = k + len; q < e; ++q) {

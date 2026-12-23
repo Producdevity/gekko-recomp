@@ -1,8 +1,5 @@
-// Writes the guest code of the replaced functions (recompiler/natives.hpp) as a DOL, so the
-// test can translate it with --no-natives and compare it with the runtime's versions. The code
-// is copied from Luigi's Mansion's main.dol, or Super Mario Sunshine's or New Super Mario Bros.
-// Wii's for their natives, from each native's address there, and must match the native's length
-// and hash. Natives of a game whose DOL is not given are left out.
+// Writes the guest code of the functions in recompiler/natives.hpp as a DOL, copied from each one's game, so the test can
+// translate it with --no-natives and compare. Natives of a game whose DOL is not given are left out.
 // Usage: gc-natives-gen GLME01-MAIN.dol OUT.dol OUT.symbols [--sunshine GMSE01-MAIN.dol] [--wii SMNE01-MAIN.dol]
 #include "../recompiler/natives.hpp"
 

@@ -1,6 +1,5 @@
 set(GC_STARLET_DIR "${GEKKO_RECOMP_ROOT}/third_party/starlet" CACHE PATH "Starlet checkout")
-# Dolphin's DSP interpreter as the audio DSP (GCRT_DSP_LLE, runtime/src/dsp_lle.hpp), from
-# Starlet's DSP replayer; needs DOLPHIN_DIR. Development builds only: the result is GPL.
+# See src/dsp_lle.hpp. For development only: the result is GPL.
 option(GC_DSP_LLE "Build Dolphin's DSP LLE into the runtime (needs DOLPHIN_DIR)" OFF)
 if(GC_DSP_LLE)
     set(STARLET_DSP_REPLAY ON CACHE BOOL "" FORCE)
@@ -44,8 +43,7 @@ endif()
 
 # gekko_recompile(<target> (DOL <dol> | DISC <iso>) [SYMBOLS <symbols.txt>] [CONFIG <cfg>] [FILES <n>]
 #              [RECOMPILER <path>] [FLAGS <gekko-recomp flags>...])
-# Recompiles a DOL at build time into a static library of C sources. Without SYMBOLS the
-# recompiler finds the functions in the DOL.
+# Without SYMBOLS the recompiler finds the functions in the DOL.
 function(gekko_recompile target)
     cmake_parse_arguments(GC "" "DOL;DISC;SYMBOLS;CONFIG;FILES;RECOMPILER" "FLAGS" ${ARGN})
     if(GC_DISC)
@@ -97,6 +95,5 @@ function(gekko_recompile target)
     add_library(${target} STATIC ${sources} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/linked_program.cpp")
     target_include_directories(${target} PRIVATE "${out}")
     target_link_libraries(${target} PUBLIC gcrt)
-    # Guest code keeps exact IEEE semantics: no contraction or reassociation.
     target_compile_options(${target} PRIVATE -O2 -ffp-contract=off -fno-strict-aliasing -w)
 endfunction()

@@ -1,17 +1,6 @@
-// Direct AArch64 backend. Each guest function becomes one host function
-// `void f(gc_ctx*)` with the same synchronisation contract as the C emitter: guest registers
-// live in host registers or frame slots, and at calls and returns exactly the EABI-visible
-// state is written back to and reloaded from the gc_ctx (tail branches and indirect jumps
-// also synchronise the scratch condition fields and XER[CA]). Direct calls between translated
-// functions hand arguments and results over in host registers instead (Summary); arguments
-// that are not results are then undefined after the call, as under the EABI.
-//
-// Per program: a fixed point chooses each function's register convention. Per function:
-// decode, record each instruction's register uses and definitions by running the code
-// generator in analysis mode, solve liveness, assign host registers by weighted use, then
-// generate code. Slow paths (device registers, safepoints, quantized formats) go after the
-// function body, followed by its literal pool and jump tables. The host code of body and slow
-// paths is then scheduled for the Cortex-A53 (a64_sched.cpp).
+// Each guest function becomes a host function void(gc_ctx*). Direct calls between them enter behind it
+// and pass arguments and results in host registers (Summary). Register uses come from running the code
+// generator in analysis mode (analyzing_) before the run that emits code.
 //
 // Single-precision registers, shared frame and register use, the zero-based memory layout and
 // shared entry code come from kirklandsig's h700-ports (https://github.com/kirklandsig/h700-ports).
@@ -65,19 +54,14 @@ struct VSet {
     static VSet all() { VSet s; s.a = ~0ull; s.b = 0x1F; s.f = ~0ull; return s; }
 };
 
-// EABI volatile state, as in emit.cpp: r0, r3-r12 plus shared r1, r2, r13; f0-f13 (both halves);
-// CR fields 0, 1, 5, 6, 7; LR, CTR and XER.
+// The same masks as emit.cpp, which gives the reasons.
 constexpr std::uint32_t kVolatileGpr = 0x00001FF9u, kSharedGpr = 0x00002006u, kVolatileFpr = 0x00003FFFu;
 constexpr std::uint32_t kVolatileCr = 0xFFF000FFu;
-// At calls: CR0, CR5-CR7 and XER[CA] are scratch under the EABI (no argument travels in
-// them); CR1 stays, it flags floating-point arguments to varargs calls. At returns the
-// caller can read only the results (r3/r4, f1/f2) and the shared r1, r2 and r13.
 constexpr std::uint32_t kAbiCr = 0x000000F0u;
 constexpr std::uint32_t kRetGpr = 0x0000201Eu, kRetFpr = 0x00000006u;
 enum class Sync { full, call, ret };
-// Direct calls between translated functions hand r1, r3-r10 and f1-f8 (both halves) over in host
-// registers when the callee reads them, and the callee hands r1, r3, r4, f1 and f2 back in the same
-// registers when it may have changed them (Summary); everything else goes through the context.
+// What direct calls may pass in host registers: r1, r3-r10 and f1-f8 to the callee, r1, r3, r4, f1
+// and f2 back, FPRs with both halves. Everything else goes through the context.
 constexpr std::uint32_t kPassGpr = 0x000007FAu, kPassFpr = 0x000001FEu;
 constexpr std::uint32_t kPassRetGpr = 0x0000001Au, kPassRetFpr = 0x00000006u;
 
@@ -128,10 +112,8 @@ unsigned ctx_off_i(unsigned v) {
 bool ctx_word_i(unsigned v) { return v < V_CR || v == V_LR || v == V_CTR; }
 unsigned ctx_off_f(unsigned v) { return v < V_P ? offsetof(gc_ctx, f) + 8 * v : offsetof(gc_ctx, ps1) + 8 * (v - V_P); }
 
+// Set by the external entry (host callers, the function table) and never changed behind it.
 constexpr unsigned kXC = 27, kXM = 28;      // gc_ctx*, guest memory base or &gc_hot (callee-saved)
-// Translated functions call each other at their internal entry with x27/x28 already set and
-// never change them; the external entry (host callers, the function table) sets them first and
-// moves the passed registers between the context and their host registers around the body.
 constexpr unsigned kT0 = 16, kT1 = 17;      // temporaries
 constexpr unsigned kScrI[4] = {12, 13, 14, 15};
 constexpr unsigned kScrF[4] = {28, 29, 30, 31};
@@ -155,19 +137,17 @@ const char* const kImportNames[I_COUNT] = {
     "gc_call_site", "gc_hot",
 };
 
-// Register convention of a function's internal entry: values passed in host registers (`in`) and
-// values returned in host registers (`out`). Fixed: runtime replacements and exact functions, which
-// keep both empty. writes_sda: bit 0 r2, bit 1 r13 written by the function or its callees.
+// Register convention of a function's internal entry: the values passed (in) and returned (out) in
+// host registers.
 struct Summary {
     VSet in, out;
     // Values whose context copy the function, or anything it calls, may read before writing.
     VSet reads = VSet::all();
-    std::uint8_t writes_sda = 3;
-    bool fixed = false;
+    std::uint8_t writes_sda = 3;   // written by the function or its callees: bit 0 r2, bit 1 r13
+    bool fixed = false;            // runtime replacements and exact functions: in and out stay empty
 };
 
-// A direct call or tail branch: the callee, the passable values modified before it, and the
-// results demanded after it.
+// A direct call or tail branch: the passable values modified before it, the results demanded after it.
 struct Site {
     std::size_t callee;
     VSet modified, demanded;
@@ -190,7 +170,7 @@ enum PathFlags : unsigned { P_FLUSH = 1, P_FLUSH_ALL = 2, P_RELOAD = 4, P_RELOAD
 constexpr int kFall = -2, kExit = -1;
 
 struct Path {
-    int target = kFall;   // instruction index, kFall (next instruction) or kExit
+    int target = kFall;   // instruction index, kFall or kExit
     unsigned flags = 0;
     VSet uses, defs;
     int callee = -1;      // direct call or tail branch to this function (its internal entry)
@@ -218,9 +198,8 @@ public:
     Compiler(const gcr::Program& p, const gcr::Function& f, const Options& o, const std::vector<Summary>& sums)
         : p_(p), f_(f), opt_(o), sums_(sums), in_(sums[p.by_start.at(f.start)].in), out_regs_(sums[p.by_start.at(f.start)].out) {}
     FunctionCode run();   // literals still to be placed
-    // Given everyone's current conventions: the passable values live at the entry (in), the
-    // results modified on every path to every exit (out), and for each direct call or tail
-    // branch the callee and the passable values modified there.
+    // Under the current conventions, in: passable values live at the entry; out: results modified on
+    // every path to every exit.
     Summary summarize(std::vector<Site>& sites);
 
 private:
@@ -270,11 +249,9 @@ private:
         if (d != src) a_.mov(d, src);
         ci(v, d);
     }
-    // Deferred byte swaps: a GPR loaded from guest memory keeps the bytes as loaded until its
-    // first use, so the swap does not stall on the load. 1: rev, 2: rev16, 3: rev16 + sxth.
-    // Labels, calls, flushes and every instruction other than pure ones and loads/stores
-    // materialise them first; cold paths see the state of their hot instruction and swap
-    // into a scratch register.
+    // Deferred byte swaps: a GPR loaded from guest memory keeps the bytes as loaded until its first
+    // use, so the swap does not stall on the load. 1: rev, 2: rev16, 3: rev16 + sxth. Cold paths see
+    // the state of their hot instruction and swap into a scratch register.
     std::uint8_t pend_[32] = {};
     bool cold_mode_ = false;
     void swap_value(unsigned rd, unsigned rn, unsigned kind) {
@@ -292,7 +269,7 @@ private:
         swap_value(r, r, pend_[n]);
         pend_[n] = 0;
     }
-    // Before instruction k_: values dead from here on are dropped without a swap.
+    // Values dead from instruction k_ on are dropped without a swap.
     void resolve_all() {
         for (unsigned n = 0; n < 32; ++n) {
             if (!pend_[n]) continue;
@@ -340,7 +317,7 @@ private:
     void path(int target, unsigned flags, VSet uses = {}, VSet defs = {}, int callee = -1);
     std::vector<VSet> observed(bool callers, bool callee_reads) const;
     VSet sync(const Path& p) const { return (p.flags & P_RET) ? ret_ : (p.flags & P_ABI) ? abi_ : mask_; }
-    // What a call may overwrite: r2 and r13 stay live across calls whose callee cannot write them.
+    // r2 and r13 stay live across a call whose callee does not write them.
     VSet clobbers(const Path& p) const {
         VSet s = sync(p);
         if (f_.exact || !(p.flags & P_ABI)) return s;
@@ -349,33 +326,29 @@ private:
         if (!(w & 2)) s.a &= ~(1ull << (V_R + 13));
         return s;
     }
-    // Index of the translated function starting at target (-1: none).
     int callee_at(std::uint32_t target) const {
         auto it = p_.by_start.find(target);
         return it == p_.by_start.end() ? -1 : static_cast<int>(it->second);
     }
-    // Moves passed values between their homes and their host registers (to_regs: homes to
-    // registers, before calls and returns; otherwise after entries and calls).
+    // to_regs: from their homes to the registers they travel in; otherwise back.
     void arg_moves(const VSet& s, bool to_regs);
-    // Before a direct call or tail branch: the callee's passed values into their registers.
     void pass(const VSet& in) {
         arg_moves(in - info_[k_].from_context, true);
         load_context(info_[k_].from_context, arg_reg_i, arg_reg_f);
     }
-    // Loads values from the context into the registers that reg_i and reg_f give them.
     template <class I, class F> void load_context(const VSet& s, I reg_i, F reg_f);
-    // Context accesses in ascending order; neighbours become one load or store pair.
+    // Accesses come in ascending order; neighbours become one load or store pair.
     struct ContextRun { int reg = -1; unsigned off = 0; unsigned size = 0; bool load = false, fp = false; } run_;
     void context_access(bool load, bool fp, unsigned reg, unsigned off);
     void context_end();
-    // After a call whose callee returns `got` in registers, this function returns `out_regs_`:
-    // moves the difference through the context, then returns.
+    // Returns after a call that left `got` in registers, moving the difference to out_regs_ through
+    // the context.
     void return_after_call(const VSet& got);
 
     void add_imm32(unsigned rd, unsigned rn, std::int32_t v);
     unsigned ea_d(unsigned ra, std::int32_t d, bool copy);
     unsigned ea_x(unsigned ra, unsigned rb, bool copy);
-    // Stack and small-data bases never address hardware; neither do known RAM addresses.
+    // Stack and small-data bases never address hardware.
     bool needs_io_check(unsigned ra, bool indexed, std::int32_t d = 0, unsigned rb = 0) const {
         if (site_) return false;   // another module's data
         if (indexed) return !opt_.io_faults || ((io_regs_ >> ra | io_regs_ >> rb) & 1);
@@ -384,22 +357,22 @@ private:
         if (!constant(ra, base)) return !opt_.io_faults || ((io_regs_ >> ra) & 1);
         return gc_is_io(base + static_cast<std::uint32_t>(d));
     }
-    // Registers this function points at hardware registers (lis 0xCC00 and what it computes from
-    // it), or stores through twice in a row at one offset (the gather pipe, passed as a pointer).
-    // They keep the check: a fault is for the rare pointer that comes from elsewhere.
+    // Registers that keep the check: those holding a hardware address (lis 0xCC00 and what is computed
+    // from it), and those stored through twice in a row at one offset (a gather pipe pointer). Faults
+    // are for the rare pointer that comes from elsewhere.
     std::uint32_t io_regs_ = 0;
     // Whether a store is followed by another to the same address with no read of it in between.
     bool refills(std::size_t k) const;
     void find_io_regs();
     // A guest access: [xm_, Wea, UXTW], or an offset from the host address of a guest base.
-    // unknown: unchecked, and the pointer could be a hardware register's.
+    // unknown: unchecked, and might reach a hardware register.
     struct Ref { unsigned reg; bool host; std::int32_t off; bool unknown; };
     Ref ref_d(unsigned ra, std::int32_t d, unsigned size, bool update, bool check);
     Ref ref_x(unsigned ra, unsigned rb, bool update, bool check) { return {ea_x(ra, rb, update), opt_.zero_mem, 0, !check}; }
     void access(const Ref& r, unsigned code, bool load, bool fp, unsigned rt);
     std::vector<std::pair<std::size_t, std::uint8_t>> refs_;   // positions and a64::RefKind of such accesses
-    // Known register values (lis/addi/ori chains), reset at labels and calls. The same
-    // tracking runs during analysis, so recorded uses match the generated code.
+    // Known register values (lis/addi/ori chains). Analysis tracks them too, so that the recorded uses
+    // match the generated code.
     struct Known { bool known = false; std::uint32_t value = 0; };
     Known known_[32];
     bool known_reg(unsigned r, std::uint32_t& v) const {
@@ -414,8 +387,8 @@ private:
     void forget_all() { for (auto& k : known_) k.known = false; }
     void track(std::size_t k);
     void track_defs(std::size_t k);
-    // What io_regs_ still hold where the tracking restarts, at labels and after calls: a loop's
-    // stores to the gather pipe stay in line although its address was loaded before the loop.
+    // What io_regs_ hold where tracking restarts (labels, after calls), so that a loop's stores to a
+    // gather pipe address loaded before the loop stay in line.
     std::map<std::size_t, std::vector<std::pair<unsigned, std::uint32_t>>> carried_;
     void carry_io_constants();
     void analyze_instructions();
@@ -426,7 +399,7 @@ private:
             for (const auto& [r, value] : it->second) known_[r] = {true, value};
     }
     bool pure(Op op, Insn i) const;
-    // Left out when all its results are dead: pure instructions, and the loads that restore registers.
+    // Pure instructions, and the loads that restore registers.
     bool droppable(Op op, Insn i) const { return pure(op, i) || ((op == Op::lmw || op == Op::psq_l) && i.ra() == 1); }
     bool dropped(std::size_t k) const {
         return (info_[k].defs & info_[k].after) == VSet{} && droppable(ops_[k], insns_[k]);
@@ -452,7 +425,7 @@ private:
     void set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, bool fp);
     void record(unsigned reg);
     bool test_mask(unsigned src, unsigned dst, std::uint32_t mask, unsigned rotate);
-    // XER[SO] |= XER[OV]; reads come before the write so analysis sees SO as used.
+    // SO is read before it is written, so that analysis records it as used.
     void sticky_overflow() {
         unsigned so = ri(V_SO), ov = ri(V_OV);
         unsigned sd = wi(V_SO);
@@ -473,14 +446,14 @@ private:
     void emit_psq(Insn i, Op op);
     void gather_append(unsigned size, const std::function<void(unsigned at)>& store, int other, int cont);
     void gather_inline(unsigned size, const std::function<void(unsigned at, unsigned offset)>& store);
-    // Consecutive stores to the pipe share kScrI[0..2] (buffer, fill, end) and one update of the
-    // fill: gathered_ bytes are stored but not counted yet. close_gather counts them, before any
-    // instruction that could look at the pipe, use those registers or leave the block.
+    // Consecutive pipe stores share kScrI[0..2] (buffer, fill, end) and one update of the fill:
+    // gathered_ bytes are stored but not counted yet. close_gather counts them before anything that
+    // could look at the pipe, use those registers or leave the block.
     unsigned gathered_ = 0;
     void close_gather();
     bool pipe_store(std::size_t k) const;
     bool keeps_gather(std::size_t k) const;
-    // A D-form access whose address is known to be the write-gather pipe.
+    // The address is known to be the write-gather pipe.
     bool fifo_address(unsigned ra, std::int32_t d) const {
         std::uint32_t base;
         return !site_ && ra != 0 && constant(ra, base) && base + static_cast<std::uint32_t>(d) == 0xCC008000u;
@@ -525,8 +498,7 @@ private:
     a64::Asm a_;
     FunctionCode out_;
     bool analyzing_ = false;
-    // Leaf functions (no guest calls, everything in caller-saved registers) have no frame;
-    // slow paths push one around their runtime calls.
+    // Leaf functions have no frame; slow paths push one around their runtime calls.
     bool leaf_ = false;
     unsigned xc_ = kXC, xm_ = kXM;
 
@@ -559,10 +531,8 @@ private:
     Flags flags_;
 };
 
-// Load scheduling for the in-order A53 (3-cycle load-to-use): within a basic block, each
-// load moves above earlier instructions it does not depend on, so its value (and its
-// deferred byte swap) is ready when used. Positions, labels and branches stay; only which
-// instruction sits at a position changes. Anything not decoded below is a barrier.
+// Load scheduling for the in-order A53 (3-cycle load-to-use): each load moves up within its block past
+// instructions it does not depend on. Labels and branches keep their positions.
 namespace {
 struct Effects {
     std::uint32_t gr = 0, gw = 0, fr = 0, fw = 0;   // GPRs and FPRs (both halves) read/written
@@ -663,7 +633,6 @@ void Compiler::decode() {
         // Not decoded further: no pass may rely on its immediate (emit_site).
         if (ops_[k] != Op::b && site(pcs_[k])) ops_[k] = Op::invalid;
     }
-    // Labels: branch targets inside the function and indirect-jump candidates (emit.cpp body()).
     for (std::size_t k = 0; k < n_; ++k) {
         std::uint32_t pc = f_.start + 4 * static_cast<std::uint32_t>(k);
         Insn i = insns_[k];
@@ -704,10 +673,9 @@ void Compiler::path(int target, unsigned flags, VSet uses, VSet defs, int callee
     cur().paths.push_back(p);
 }
 
-// Values whose context copy may be read from each instruction on before being written: by
-// instructions, by callees (their passed values, and with callee_reads their Summary::reads), at
-// exits the backend cannot see through, and with callers by this function's callers, which see
-// the return set after it returns. A direct call writes only the results it returns in registers.
+// Values whose context copy may be read from each instruction on before it is written. callers: also
+// by this function's callers after it returns. callee_reads: also Summary::reads of its callees.
+// A direct call writes only the results it returns in registers.
 std::vector<VSet> Compiler::observed(bool callers, bool callee_reads) const {
     auto callee = [&](int c) {
         const Summary& s = sums_[static_cast<std::size_t>(c)];
@@ -833,9 +801,9 @@ void Compiler::analyze() {
     }
     // Values passed in registers are not in the context: they count as written at the entry.
     written_ |= in_;
-    // Demand: values read by instructions, passed to callees or returned in registers, but not
-    // the ones only stored by flushes. A result a callee returns in a register stays in one only
-    // where it is demanded after the call; elsewhere it is stored to the context there.
+    // Values read by instructions, passed to callees or returned in registers, without those only
+    // flushes store. A callee's result stays in a register where it is demanded and goes to the
+    // context elsewhere.
     const int next = ended_ ? -1 : callee_at(f_.end);
     demand_.assign(n_ + 1, VSet{});
     if (next >= 0) demand_[n_] = sums_[static_cast<std::size_t>(next)].in;
@@ -866,9 +834,8 @@ void Compiler::analyze() {
         const VSet& t = p.target == kFall ? demand_[k + 1] : demand_[static_cast<std::size_t>(p.target)];
         return sums_[static_cast<std::size_t>(p.callee)].out & t;
     };
-    // Values modified since the last synchronisation with the context ("dirty"). A flush
-    // stores only those: the context already holds every other value, so storing it again
-    // would change nothing (the C path stores all written values).
+    // Values modified since the last synchronisation. A flush stores only these: the context already
+    // holds the others.
     std::vector<VSet> dirty(n_ + 1);
     dirty[0] = in_;
     for (bool changed = true; changed;) {
@@ -892,8 +859,8 @@ void Compiler::analyze() {
             }
         }
     }
-    // Values modified on every path since the entry or the last synchronisation. Results that
-    // hold this at every return and tail branch are returned in registers (Summary::out).
+    // Values modified on every path since the entry or the last synchronisation. Results in here at
+    // every return and tail branch can be returned in registers (Summary::out).
     std::vector<VSet> must(n_ + 1);
     std::vector<char> reached(n_ + 1, 0);
     must[0] = in_;
@@ -935,8 +902,7 @@ void Compiler::analyze() {
             if (p.flags & P_FLUSH) f |= written_ & sync(p) & out;
             if (p.flags & P_FLUSH_ALL) f |= written_ & out;
             if (p.callee >= 0) {
-                // Values the callee reads travel in registers; the context copy is needed only
-                // when this function reloads the value after the call. Exact functions store all.
+                // Passed values need a context copy only when this function reloads them after the call.
                 const Summary& s = sums_[static_cast<std::size_t>(p.callee)];
                 const VSet wanted = (p.flags & P_RELOAD) ? demand_[k + 1] : out_regs_;
                 sites_.push_back({static_cast<std::size_t>(p.callee), out & written_ & pass, wanted & pass_set(true)});
@@ -951,9 +917,8 @@ void Compiler::analyze() {
                     }
                     f = f - s.in;
                 }
-                // A passed value that is not modified here since the last call is in the context. The
-                // conventions (summarize) still count it as read here, so a wrapper's arguments keep
-                // travelling in registers.
+                // A passed value not modified here since the last call is in the context. summarize still
+                // counts it as read here, so that a wrapper's arguments keep travelling in registers.
                 if (!f_.exact && !want_reads_) {
                     info_[k].from_context = s.in - out;
                     p.uses |= s.in & out;
@@ -992,7 +957,7 @@ void Compiler::analyze() {
             if (l != in.context_after) { in.context_after = l; changed = true; }
         }
     }
-    // Falling off the end continues in the next function.
+    // Index n_: falling off the end into the next function.
     info_[n_].flush = ended_ ? VSet{} : (written_ & mask_ & dirty[n_]);
     end_uses_ = info_[n_].flush;
     if (next >= 0) {
@@ -1128,10 +1093,9 @@ void Compiler::allocate() {
     VSet need = end_uses_;
     auto live_defs = [](const Info& in) {
         VSet defs = in.defs;
-        // set_field_from_flags skips dead bits. Reserving four homes at every
-        // compare can otherwise force an unrelated GPR into the stack frame.
+        // set_field_from_flags skips dead bits; homes for them could push an unrelated GPR into the frame.
         if (in.from_flags) defs.a &= 0xFFFFFFFFull | in.after.a;
-        // Dead ps1 writes are skipped in generate(); they need no register or interference.
+        // Dead ps1 writes are skipped in generate().
         defs.f &= 0xFFFFFFFFull | (in.after.f & ~0xFFFFFFFFull);
         return defs;
     };
@@ -1156,9 +1120,8 @@ void Compiler::allocate() {
     need |= info_[n_].live_in;
     for (unsigned v = 0; v < NI; ++v) ireg_[v] = islot_[v] = -1;
     for (unsigned v = 0; v < NF; ++v) freg_[v] = fslot_[v] = -1;
-    // Values that are live, or written, at the same instruction need different registers; others can
-    // share one. An instruction's results count together with everything it reads, as emitters write
-    // some results before their last read.
+    // Values live or written at the same instruction need different registers. Results also conflict with
+    // everything the instruction reads: emitters write some of them before their last read.
     std::vector<VSet> near(NI), near_f(NF);
     VSet last;
     auto together = [&](const VSet& s) {
@@ -1172,7 +1135,7 @@ void Compiler::allocate() {
         together(dropped(k) ? in.after : in.live_in | live_defs(in) | in.after);
     }
     together(info_[n_].live_in);
-    // Values live across calls need callee-saved registers; everything else prefers caller-saved ones.
+    // Values live across calls need callee-saved registers; the others prefer caller-saved ones.
     auto run = [&](unsigned count, auto has, auto apart, auto crossing, int (*pref)(unsigned), const std::vector<std::uint64_t>& w,
                    const std::vector<unsigned>& caller, const std::vector<unsigned>& callee, int* reg, int* slot) {
         std::vector<unsigned> order;
@@ -1235,15 +1198,14 @@ void Compiler::layout_frame() {
     callee_f_.assign(cf.begin(), cf.end());
     xc_ = kXC;
     xm_ = kXM;
-    unsigned off = 16;   // FP/LR only. The C entry owns the save of x27/x28.
+    unsigned off = 16;   // FP/LR; the C entry saves x27/x28
     off += 8 * static_cast<unsigned>((callee_i_.size() + 1) & ~std::size_t(1));
     off += 8 * static_cast<unsigned>((callee_f_.size() + 1) & ~std::size_t(1));
     for (unsigned v = 0; v < NF; ++v)
         if (fslot_[v] >= 0) { fslot_[v] = static_cast<int>(off); off += 8; }
     for (unsigned v = 0; v < NI; ++v)
         if (islot_[v] >= 0) { islot_[v] = static_cast<int>(off); off += 4; }
-    // Save/restore pairs never nest within one translated frame. Lay out each
-    // call's live registers consecutively in the same area, doubles first.
+    // Save/restore pairs never nest within a frame, so all of them share one area, doubles first.
     save_offset_ = (off + 7) & ~7u;
     for (const Info& in : info_) {
         if (!in.saves) continue;
@@ -1493,8 +1455,8 @@ void Compiler::arg_moves(const VSet& s, bool to_regs) {
         else if (fslot_[v] >= 0) sf.push_back({a, static_cast<unsigned>(fslot_[v])});
         else if (to_regs) throw std::runtime_error("passed value without a home");
     }
-    // Registers into frame slots first, frame slots into registers last; register moves in
-    // between, in an order that reads each source before it is overwritten.
+    // Registers to frame slots, then register moves that read each source before it is overwritten, then
+    // frame slots to registers.
     if (!to_regs) {
         for (auto& [r, off] : si) a_.strw(r, a64::SP, off);
         for (auto& [r, off] : sf) a_.strd(r, a64::SP, off);
@@ -1561,8 +1523,7 @@ VSet Compiler::caller_saved(const Info& in) const {
 }
 
 void Compiler::transfer_saved(const VSet& keep, bool load) {
-    // The integer homes all contain 32-bit guest values, including LR/CTR.
-    // Full-width host callee saves are handled separately in the prologue.
+    // Integer homes hold 32-bit guest values, LR and CTR included.
     unsigned off = save_offset_;
     unsigned regs[NI], count = 0;
     auto transfer = [&](bool fp) {
@@ -1826,7 +1787,7 @@ unsigned Compiler::ea_x(unsigned ra, unsigned rb, bool copy) {
     return kT0;
 }
 
-// A CR-only branch with no other way in can use the preceding NZCV directly.
+// The CR bit tested by a branch at k that can use the preceding compare's NZCV directly, else 32.
 unsigned Compiler::branch_bit(std::size_t k) const {
     if (k >= n_ || label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) return 32;
     Op op = ops_[k];
@@ -1848,8 +1809,8 @@ void Compiler::set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, b
             if (!info_[k_ + 1].after.has_i(V_CR + tested)) skip = 1u << (tested % 4);
         } else if (fp && k_ + 2 < n_ && ops_[k_ + 1] == Op::cror &&
                    !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k_ + 1))) {
-            // fcmp / cror / branch for ordered <= or >=. FCMP sets C=V=1,
-            // N=Z=0 on unordered, so LS and GE both exclude NaNs.
+            // fcmp, cror, branch: ordered <= or >=. Unordered sets C=V=1 and N=Z=0, so LS and GE both
+            // exclude NaNs.
             const Insn o = insns_[k_ + 1];
             const unsigned a = o.ra(), b = o.rb(), d = o.rd();
             const unsigned bits = (1u << (a % 4)) | (1u << (b % 4));
@@ -1888,9 +1849,8 @@ void Compiler::record(unsigned reg) {
     set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
 }
 
-// With the integer result dead and just equality (and possibly SO) observed,
-// test the selected bits where they were before the rotate. For a pending
-// word load the mask can also absorb the byte swap.
+// With the integer result dead and only equality (and SO) observed, tests the selected bits where they
+// were before the rotate. For a pending word load the mask can also absorb the byte swap.
 bool Compiler::test_mask(unsigned src, unsigned dst, std::uint32_t mask, unsigned rotate) {
     if (analyzing_ || info_[k_].after.has_i(V_R + dst) || !only_eq(0)) return false;
     if (rotate) mask = (mask >> rotate) | (mask << (32 - rotate));
@@ -1923,7 +1883,7 @@ bool Compiler::only_eq(unsigned field) const {
     return !live.has_i(V_CR + field * 4) && !live.has_i(V_CR + field * 4 + 1);
 }
 
-// The rest of addic(.) once its sum is in r and the carry in the flags.
+// The rest of addic(.): the sum is in r, the carry in the flags.
 void Compiler::finish_carry(unsigned v, unsigned r, bool rc) {
     const unsigned c = wi(V_CA);
     a_.cset(c, a64::HS);
@@ -1934,8 +1894,7 @@ void Compiler::finish_carry(unsigned v, unsigned r, bool rc) {
     record(ri(v));
 }
 
-// An instruction a later link rewrites: translated as usual, except that its immediate is read
-// from guest memory each time.
+// An instruction a later link rewrites: its immediate is read from guest memory each time.
 void Compiler::emit_site(std::uint32_t pc, Insn i) {
     const Op op = gcr::decode(i);
     const unsigned d = i.rd(), a = i.ra();
@@ -2154,8 +2113,7 @@ void Compiler::emit_store(Insn i, Op op) {
     });
 }
 
-// lmw/stmw: stack and small-data bases never address hardware registers; other bases are
-// checked once and a hardware address is reported as an illegal access.
+// A hardware address is reported as an illegal access.
 void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
     unsigned d = i.rd(), a = i.ra();
     unsigned ea = ea_d(a, i.simm(), true);
@@ -2205,7 +2163,7 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
 
 void Compiler::emit_string(Insn i, bool load) {
     unsigned d = i.rd(), a = i.ra(), nb = i.rb() ? i.rb() : 32;
-    // Byte by byte (rare instructions); the base stays in kT0 and is re-read after calls.
+    // Byte by byte: these instructions are rare. The base stays in kT0 and is read again after calls.
     auto base = [&] {
         if (a) a_.mov(kT0, ri(V_R + a));
         else a_.movz(kT0, 0);
@@ -2259,11 +2217,9 @@ void Compiler::emit_string(Insn i, bool load) {
     }
 }
 
-// An lfd from a stack slot that the two latest word stores in its block filled, with both
-// stored registers unchanged since (CodeWarrior's int-to-float conversion stores
-// 0x43300000:x and loads them as a double; the Cortex-A53 cannot forward two word stores to
-// one doubleword load). Between them only pure instructions, loads, and stack stores outside
-// the slot. Scans the scheduled order; labels are positions.
+// Whether an lfd reads a stack slot that two word stores in its block filled from registers hi and lo,
+// unchanged since: CodeWarrior's int-to-float conversion (0x43300000:x). The Cortex-A53 cannot forward
+// two word stores to one doubleword load.
 bool Compiler::stacked_double(std::int32_t d, unsigned& hi, unsigned& lo) const {
     auto label = [this](std::size_t at) { return label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(at)) != 0; };
     if (label(k_)) return false;
@@ -2466,10 +2422,8 @@ void Compiler::emit_fstore(Insn i, Op op) {
     });
 }
 
-// In a cold hardware-register path with the address in kT0: a store to the write-gather
-// pipe (0xCC008000) appends its bytes to gc_gp; store writes the size bytes at the address
-// in its register. A full batch goes to gc_gather_burst, which keeps the bytes past its
-// last complete burst. Other addresses continue at other.
+// On a cold path with the address in kT0: a store to the write-gather pipe (0xCC008000) appends to
+// gc_gp, other addresses continue at other. store writes the size bytes at the address in register at.
 void Compiler::gather_append(unsigned size, const std::function<void(unsigned at)>& store, int other, int cont) {
     const unsigned gp = opt_.zero_mem ? kXM : kScrI[0], fill = kScrI[1], at = kScrI[2];
     a_.movz(fill, 0x8000);
@@ -2491,8 +2445,8 @@ void Compiler::gather_append(unsigned size, const std::function<void(unsigned at
     jmp(cont);
 }
 
-// A store whose address is known to be the write-gather pipe appends in line; store writes
-// the size bytes at offset from the register (any of kScrI[3], kT0, kT1 hold the value).
+// For an address known to be the write-gather pipe. store writes the size bytes at offset from register
+// at; the value may be in kScrI[3], kT0 or kT1.
 void Compiler::gather_inline(unsigned size, const std::function<void(unsigned at, unsigned offset)>& store) {
     const unsigned gp = opt_.zero_mem ? kXM : kScrI[0], fill = kScrI[1], at = kScrI[2];
     if (!gathered_) {
@@ -2536,8 +2490,8 @@ bool Compiler::pipe_store(std::size_t k) const {
     }
 }
 
-// Whether instruction k can stand inside a run of pipe stores: another such store, or one that
-// has no slow path, sets no condition or carry bits and needs no scratch register for its operands.
+// Whether k can stand inside a run of pipe stores: another one, or an instruction without a slow path,
+// condition or carry results, or operands in scratch registers.
 bool Compiler::keeps_gather(std::size_t k) const {
     const Insn i = insns_[k];
     if (pipe_store(k)) return true;
@@ -2564,9 +2518,8 @@ void Compiler::emit_psq(Insn i, Op op) {
     }
     const Ref at = indexed ? ref_x(a, i.rb(), update, check) : ref_d(a, i.psq_d(), w ? 4 : 8, update, check);
     int generic = new_label(), cont = new_label();
-    // The float format is handled inline, and so are single values through GQR2-5, where the SDK
-    // keeps its integer casts (OSFastCast: u8, u16, s8, s16, unscaled). Other formats go through
-    // the runtime's helper. GQR0 always holds floats (mtspr GQR0 checks).
+    // Inline: the float format, and single values through GQR2-5, where the SDK keeps its integer casts
+    // (OSFastCast: u8, u16, s8, s16, unscaled). GQR0 is always float (mtspr checks).
     const bool cast = w && q >= 2 && q <= 5;
     if (cast) {
         a_.ldrw(kT1, xc_, offsetof(gc_ctx, gqr) + 4 * q);
@@ -2621,9 +2574,8 @@ void Compiler::emit_psq(Insn i, Op op) {
                 access(at, 3, true, true, fd);
                 a_.rev32_8b(fd, fd);
                 a_.fcvtl_2d(fd, fd);
-                // An adjacent store can use the converted pair as-is. Require
-                // a register home, a single incoming path and no helper on
-                // either access. Keep both conversions even for a plain copy.
+                // A psq_st right after can use the converted pair as it is. Both conversions stay even for
+                // a plain copy.
                 bool split = true;
                 if (!analyzing_ && !site_ && op == Op::psq_l && !q && !check && freg_[V_F + d] >= 0 &&
                     k_ + 1 < n_ && ops_[k_ + 1] == Op::psq_st && !site(pcs_[k_ + 1]) &&
@@ -2681,7 +2633,7 @@ void Compiler::emit_psq(Insn i, Op op) {
             unsigned x0 = rf_d(V_F + d, 30);
             a_.fmov(30, x0);
             if (!w) { unsigned x1 = rf(V_P + d, 31); a_.fmov(31, x1); }
-            // Float quantization to the write-gather pipe (GX matrix and vertex uploads).
+            // GX matrix and vertex uploads store floats to the write-gather pipe.
             int io = new_label();
             a_.ldrw(kScrI[3], xc_, offsetof(gc_ctx, gqr) + 4 * q);
             a_.tst_imm(kScrI[3], 0x7u);
@@ -2727,7 +2679,7 @@ void Compiler::emit_psq(Insn i, Op op) {
 void Compiler::emit_arith(Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb();
     bool oe = i.oe();
-    // Sets C from XER[CA] (C = CA because CA is 0 or 1).
+    // C = CA, as CA is 0 or 1.
     auto carry_in = [&] { unsigned c = ri(V_CA); a_.cmp_imm(c, 1); };
     auto carry_out = [&] { unsigned c = wi(V_CA); a_.cset(c, a64::HS); ci(V_CA, c); };
     auto overflow = [&] {
@@ -3400,8 +3352,8 @@ void Compiler::emit_spr(std::uint32_t, Insn i, Op op) {
         } else if (spr == 8 || spr == 9) {
             set_i(spr == 8 ? V_LR : V_CTR, ri(V_R + d));
         } else if (spr == 912) {
-            // psq with GQR0 assume the float format (the EABI keeps GQR0 zero); anything else
-            // stops in the runtime.
+            // psq through GQR0 assumes the float format: the EABI keeps GQR0 zero. Another value stops
+            // in the runtime.
             unsigned v = ri(V_R + d);
             int bad = new_label(), cont = new_label();
             a_.tst_imm(v, 0x00070007u);
@@ -3417,7 +3369,7 @@ void Compiler::emit_spr(std::uint32_t, Insn i, Op op) {
                 a_.mov(2, v);
                 a_.movx(0, xc_);
                 a_.movz(1, 912);
-                call_import(I_MTSPR);   // stops
+                call_import(I_MTSPR);
                 restore(keep);
                 jmp(cont);
             });
@@ -3471,8 +3423,7 @@ void Compiler::emit_spr(std::uint32_t, Insn i, Op op) {
             write_msr();
             return;
         }
-        // gc_mtmsr only delivers events on a rising MSR[EE]. A write
-        // with EE clear cannot do so, regardless of the previous value.
+        // gc_mtmsr delivers events only on a rising MSR[EE]: a write with EE clear needs no call.
         const int enable = new_label(), cont = new_label();
         fix(enable, F_IMM14);
         a_.tbz(kT0, 15, 0, true);
@@ -3567,8 +3518,8 @@ void Compiler::branch_if(bool when_taken, unsigned bo, unsigned bi, bool test_ct
         bool branch_when_set = ((bo & 8) != 0) == goto_if_ok;
         if (!analyzing_ && flags_.branch == k_ && flags_.bit == bi) {
             const Cond c = flags_.cond;
-            // Only the immediately preceding compare can be removed. Any
-            // CSETs for other live bits, spill code or swaps keep the old path.
+            // Only a compare directly before the branch can be removed; CSETs, spills or swaps between
+            // them keep it.
             if (c == a64::EQ && a_.pos()) {
                 const auto w = a_.code.back();
                 const unsigned reg = (w >> 5) & 31;
@@ -3610,7 +3561,7 @@ void Compiler::branch_if(bool when_taken, unsigned bo, unsigned bi, bool test_ct
     }
 }
 
-// A loop that only rereads memory through unchanged address registers (emit.cpp).
+// The same rule as in emit.cpp.
 bool Compiler::is_spin_loop(std::uint32_t target, std::uint32_t branch) const {
     if (branch - target > 12 * 4) return false;
     std::uint32_t loaded = 0, addressing = 0;
@@ -3660,11 +3611,9 @@ void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {
     }
     int slow = new_label();
     if (opt_.virtual_time) {
-        // The running context's attention flag is independent of the guest
-        // clock. Start both reads before waiting for either result.
+        // Both reads start before either result is needed.
         const unsigned attention = kScrI[3];
-        // Only the guest thread writes the deadline. No callback can
-        // intervene between incrementing the count and testing the deadline.
+        // Only the guest thread writes the deadline, so it cannot change between counting and testing.
         if (opt_.zero_mem) {
             constexpr unsigned steps = offsetof(gc_hot_state, steps);
             static_assert(steps + 8 == offsetof(gc_hot_state, step_deadline) && steps <= 504);
@@ -3681,8 +3630,7 @@ void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {
             load_import(kT0, I_DEADLINE);
             a_.ldrx(kT0, kT0, 0);
         }
-        // Continue only when steps < deadline AND attn == 0. At or past
-        // the deadline CCMP supplies Z=0, forcing the same safepoint.
+        // Continues only when steps < deadline and attn == 0; at the deadline CCMP clears Z.
         a_.cmp(kT1, kT0, true);
         a_.ccmp_imm(attention, 0, 0, a64::LO);
         if (!analyzing_) jcc(a64::EQ, guest_label(target));
@@ -4450,8 +4398,8 @@ bool Compiler::pure(Op op, Insn i) const {
 }
 
 void Compiler::external_entry() {
-    // Keep the C address and the call to the body here, so a stack walk still identifies
-    // the function. The two other branches are linked to shared adapters at image layout.
+    // The call to the body stays here so that a stack walk identifies the function. translate() links the
+    // other two branches to shared adapters.
     out_.entries.push_back(static_cast<std::uint32_t>(a_.pos()));
     a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -32);
     a_.bl(0);   // set x27/x28 and load arguments
@@ -4472,8 +4420,7 @@ void Compiler::generate() {
     external_entry();
     out_.entry = static_cast<std::uint32_t>(a_.pos());
     if (!f_.wrap.empty()) {
-        // The wrapper can call the original from arbitrary C code. Give it a
-        // separate C entry that establishes x27/x28 and bypasses the wrapper.
+        // The wrapper calls the original from C, so that needs its own external entry.
         const int original = new_label();
         a_.movx(0, kXC);
         fix(original, F_ADR);
@@ -4517,10 +4464,9 @@ void Compiler::generate() {
         }
         restart_tracking(k);
         if (gathered_ && !keeps_gather(k)) close_gather();
-        // Its register may hold another value from here on.
+        // A dead value's register may hold another value from here on.
         for (unsigned v = 0; v < 32; ++v)
             if (pend_[v] && !info_[k].live_in.has_i(V_R + v)) pend_[v] = 0;
-        // Pure instructions whose results are all dead are dropped.
         const Info& in = info_[k];
         const bool dead = dropped(k);
         if (!dead && !keeps_pending(ops_[k], insns_[k])) resolve_all();
@@ -4587,9 +4533,8 @@ bool Compiler::finish() {
     return true;
 }
 
-// Host instruction scheduling (a64_sched.cpp) of the body and slow paths, before the tables and
-// literals: blocks start where labels that branches, tables or entries use are bound. Patch sites
-// move with their instructions.
+// Runs before tables and literals are appended. Everything that records a code position moves with
+// its instruction.
 void Compiler::schedule_code() {
     std::size_t end = a_.pos();
     std::vector<bool> leader;
@@ -4743,8 +4688,8 @@ void place_literals(FunctionCode& fc, std::uint32_t start, std::map<std::string,
     fc.loads.clear();
 }
 
-// Runs work(0) .. work(count - 1) on every core. The caller's thread takes part and is the only one
-// to report progress. work returns false to stop the rest.
+// The caller's thread takes part and is the only one to report progress. work returns false to stop
+// the rest.
 bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work, const std::function<void(std::size_t)>& progress) {
     std::atomic<std::size_t> next{0}, done{0};
     std::atomic<bool> ok{true};
@@ -4809,15 +4754,10 @@ void function_error(const gcr::Function& f, const std::exception& e, std::string
     error = b + std::string(e.what());
 }
 
-// Register conventions of the internal entries, a fixed point over direct calls and tail
-// branches starting from empty sets. A function takes a passable value in its register when
-// the value is live at its entry and modified before half or more of its call sites (those
-// callers hold it in a register anyway; values most callers leave alone, like the unused
-// argument registers a varargs prologue saves, stay in the context). It returns a result in its
-// register when the result is modified on every path to every exit and half or more of the
-// call sites use it. A function is analysed again when a convention it uses, or its own,
-// changes; everything only grows, so this ends. Any convention is valid as long as callers and
-// callee use the same one.
+// Chooses the register conventions as a fixed point over direct calls and tail branches. A value travels
+// in a register when at least half of the call sites modify it (arguments) or demand it (results).
+// Others, like the unused argument registers a varargs prologue saves, stay in the context. Conventions
+// only grow, so this ends, and any is valid as long as callers and callee agree.
 bool summarize_all(const gcr::Program& program, const Options& options, std::vector<Summary>& sums,
                    const Progress& progress, std::size_t total, std::string& error) {
     const auto& functions = program.functions;
@@ -4875,7 +4815,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     r1.add_i(V_R + 1);
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) sums[n].in = sums[n].out = r1;
-    // Analyses n; true when its call sites changed.
+    // moved: n's call sites changed.
     std::mutex failure;
     auto analyse = [&](std::size_t n, bool& moved) {
         Summary s;
@@ -4924,8 +4864,8 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         if (moved)
             for (std::size_t c : callees(n)) update(c);
     }
-    // What a function reads includes what its callees read. Each function's last analysis
-    // saw the final conventions: a change to one requeues the function and its callers.
+    // A function also reads what its callees read. Every last analysis saw the final conventions, as a
+    // change requeues the function and its callers.
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) {
             sums[n].reads = own[n].reads;
@@ -4951,9 +4891,9 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     return true;
 }
 
-// The C stubs save FP/LR before calling the argument adapter. It returns to the
-// stub with the internal register convention set up. The result adapter undoes
-// the frame and returns to the original C caller. Only the GPR/FPR masks vary.
+// Shared by all external entries with the same convention. An entry saves FP/LR and calls the input
+// adapter, which loads x27/x28 and the arguments; the output adapter stores the results, undoes the
+// frame and returns to the C caller.
 struct Adapters {
     explicit Adapters(bool zero) : zero_mem(zero) {}
     bool zero_mem;
@@ -4967,8 +4907,7 @@ struct Adapters {
         auto [it, fresh] = index.try_emplace(Key{s.a, s.f}, static_cast<std::uint32_t>(4 * a.pos()));
         if (!fresh) return it->second;
         if (load) {
-            // The C entry establishes the data base once for the entire
-            // translated call chain. Keep a literal in range of each adapter.
+            // Keeps an address literal for x28 in range of each adapter.
             if (zero_mem && (hot_slots.empty() || 4 * a.pos() + 12 - hot_slots.back() > (1u << 20))) {
                 if (a.pos() & 1) a.emit(0);
                 hot_slots.push_back(static_cast<std::uint32_t>(4 * a.pos()));

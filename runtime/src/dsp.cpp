@@ -1,7 +1,5 @@
-// DSP interface: mailboxes, control/status, ARAM DMA, audio DMA, and the audio interface.
-// The DSP itself is not emulated: its boot ROM handshake is reproduced and the uploaded
-// microcode is identified by a hash of its IRAM image, then served by Starlet's host model.
-// GCRT_DSP_LLE runs Dolphin's DSP interpreter instead (dsp_lle.hpp).
+// The DSP and audio interfaces. The boot ROM's handshake is reproduced here and Starlet models the microcode, or
+// GCRT_DSP_LLE runs Dolphin's DSP interpreter (dsp_lle.hpp).
 #include "gcrt/devices.hpp"
 #include "gcrt/dsp.hpp"
 #include "gcrt/gx.hpp"
@@ -25,17 +23,15 @@ namespace {
 
 using starlet::dsp::Microcode;
 
-// GCRT_DSP_RECORD=FILE records what the CPU hands the DSP model (tools/dsp_replay in Starlet).
-// The model then runs on the CPU thread, so the record keeps its order.
+// GCRT_DSP_RECORD=FILE records what the CPU hands the DSP model, for Starlet's tools/dsp_replay.
 starlet::dsp::Recorder recorder(kRamSize);
 #ifdef GCRT_DSP_LLE
 std::unique_ptr<DspLle> lle;
 #endif
 
-// Recording, the LLE comparison and virtual time need the model on the CPU thread, so its
-// work falls between the CPU events that bound it; GCRT_DSP_INLINE=1 asks for that too.
-// Recording and the LLE probe also need every word the microcode reads.
-// GCRT_NOMIX=1 renders no voices (diagnostics).
+// The model runs on the CPU thread, in order with the CPU's events, for recording, the LLE comparison, virtual
+// time and GCRT_DSP_INLINE=1. Recording and GCRT_DSP_PROBE need every word the microcode reads.
+// GCRT_NOMIX=1 renders no voices.
 starlet::dsp::Options model_options() {
     starlet::dsp::Options options;
     options.verbosity = verbosity;
@@ -52,28 +48,37 @@ enum : std::uint16_t {
     CR_RES = 0x1, CR_PIINT = 0x2, CR_HALT = 0x4, CR_AIDINT = 0x8, CR_AIDINTMSK = 0x10, CR_ARINT = 0x20,
     CR_ARINTMSK = 0x40, CR_DSPINT = 0x80, CR_DSPINTMSK = 0x100, CR_DSPDMA = 0x200, CR_INIT = 0x800,
 };
+enum : std::uint32_t {
+    AI_PSTAT = 0x1, AI_AFR = 0x2, AI_AIINTMSK = 0x4, AI_AIINT = 0x8, AI_SCRESET = 0x20, AI_DMA_32KHZ = 0x40,
+};
+constexpr std::uint32_t kAramMode = 0x16;
+
+enum BootMail : std::uint32_t {
+    kIramMainAddress = 0x80F3A001, kIramLength = 0x80F3A002, kIramAddress = 0x80F3C002, kDramLength = 0x80F3B002,
+    kInitVector = 0x80F3D001,
+};
+constexpr std::size_t kBootMailCount = 10;
+constexpr std::uint32_t kBootRomGreeting = 0x8071FEED, kOsInitGreeting = 0x80544348;
 
 // Clearing the init bit has the DSP run 4 KiB of code loaded from 0x01000000.
 constexpr std::uint32_t kInitCodeAddress = 0x01000000;
-// The OS's audio init code (__OSInitAudioSystem, 128 bytes) mails 0x80544348 and halts.
+// __OSInitAudioSystem's code, which mails kOsInitGreeting and halts.
 constexpr std::uint32_t kOsInitCodeHash = 0x0F13C74C;
 constexpr std::uint32_t kOsInitCodeSize = 0x80;
 
-// The thread that delivers mails to the model: the guest's, from its first microcode on.
+// The guest thread, from its first microcode on.
 std::thread::id mail_thread;
 
-// The boot ROM's handshake, then the uploaded microcode's host model. Mails, interrupts and
-// DMA go to `out`: the CPU, or with the LLE the comparison.
+// Mails, interrupts and DMA go to `out`: the CPU, or the comparison with the LLE.
 struct ModelDsp {
     starlet::dsp::Host* out = nullptr;
     bool booted = false, running = false;
-    // The DSP runs code the CPU had it load instead of its boot ROM.
+    // Code the CPU had it load, instead of the boot ROM.
     bool loaded_code = false;
     std::vector<std::uint32_t> boot_mails;
     std::unique_ptr<Microcode> ucode;
 
-    // Static destruction may come while the model still renders on its thread, after the
-    // event queue it posts interrupts to; the process ends with it.
+    // At exit the model may still be rendering on its thread and posting to an event queue that is already gone.
     ~ModelDsp() { ucode.release(); }
 
     void reset() {
@@ -94,7 +99,6 @@ struct ModelDsp {
         if (!booted && !halted && !running) start();
         if ((v & CR_PIINT) && ucode) ucode->cpu_interrupt();
     }
-    // The boot ROM greets the CPU and waits for the task upload parameters.
     void start() {
         if (verbosity > 2) log("DSP: start (running %d)\n", running);
         if (running) return;
@@ -104,32 +108,30 @@ struct ModelDsp {
         if (loaded_code && phys_ok(kInitCodeAddress, kOsInitCodeSize)) {
             const std::uint32_t hash = starlet::dsp::microcode_hash(phys(kInitCodeAddress), kOsInitCodeSize);
             if (hash == kOsInitCodeHash) {
-                out->send_mail(0x80544348, false);
+                out->send_mail(kOsInitGreeting, false);
                 return;
             }
             log("DSP: init code %08x not modelled; the boot ROM greets instead\n", hash);
         }
-        out->send_mail(0x8071FEED, false);
+        out->send_mail(kBootRomGreeting, false);
     }
     void receive(std::uint32_t mail) {
         if (!booted) {
             boot_mails.push_back(mail);
-            // 0x80F3A001 iram_mmem, 0x80F3C002 iram_addr, 0x80F3A002 iram_length,
-            // 0x80F3B002 dram, 0x80F3D001 init vector: ten mails in all.
-            if (boot_mails.size() == 10) boot();
+            if (boot_mails.size() == kBootMailCount) boot();
             return;
         }
         if (ucode) ucode->mail(mail);
         else if (verbosity > 1) log("DSP: mail %08x to unknown microcode\n", mail);
     }
     void boot() {
-        // Boot ROM parameters as (command, value) pairs, in whatever order the game sends them.
+        // (command, value) pairs, in whatever order the game sends them.
         std::uint32_t iram_mmem = 0, iram_length = 0, init_vector = 0;
         for (std::size_t i = 0; i + 1 < boot_mails.size(); i += 2) {
             switch (boot_mails[i]) {
-            case 0x80F3A001: iram_mmem = boot_mails[i + 1]; break;
-            case 0x80F3A002: iram_length = boot_mails[i + 1]; break;
-            case 0x80F3D001: init_vector = boot_mails[i + 1]; break;
+            case kIramMainAddress: iram_mmem = boot_mails[i + 1]; break;
+            case kIramLength: iram_length = boot_mails[i + 1]; break;
+            case kInitVector: init_vector = boot_mails[i + 1]; break;
             default: break;
             }
         }
@@ -153,14 +155,13 @@ struct DspInterface final : Device {
     std::uint16_t regs[0x40] = {};
     std::uint32_t to_dsp = 0;
     bool to_dsp_pending = false;
-    // Queued mails and whether each raises the DSP interrupt. Microcode writes the next
-    // mail only once the CPU has read the previous one, so the interrupt belongs to the
-    // moment a mail reaches the mailbox.
+    // Queued mails and whether each raises the DSP interrupt, which it does on reaching the mailbox: microcode
+    // writes a mail only once the CPU has read the previous one.
     std::deque<std::pair<std::uint32_t, bool>> from_dsp;
     bool from_dsp_valid = false;
     std::uint32_t from_dsp_current = 0;
     ModelDsp model;
-    // With the LLE: the model runs on the same input for the comparison, or not at all.
+    // Off when the LLE runs without the comparison.
     bool model_enabled = true;
     EventId ai_event = 0;
     AudioSink sink;
@@ -184,8 +185,7 @@ struct DspInterface final : Device {
         case 0x02: return to_dsp & 0xFFFF;
         case 0x04:
             if (verbosity > 3) log("DSP: poll mail valid %d queued %zu\n", from_dsp_valid, from_dsp.size());
-            // A DSP thread's mails wait for a safepoint, which the SDK's poll loops may not
-            // reach: an empty mailbox lets due events deliver them.
+            // A DSP thread's mails wait for a safepoint, which the SDK's poll loops may not reach.
             if (!from_dsp_valid && from_dsp.empty()) run_due_events();
             if (!from_dsp_valid) next_mail();
             return from_dsp_valid ? ((from_dsp_current >> 16) | 0x8000) : (from_dsp_current >> 16) & 0x7FFF;
@@ -198,7 +198,7 @@ struct DspInterface final : Device {
             return lo;
         }
         case 0x0A: return regs[5] & ~CR_RES;
-        case 0x16: return regs[0x16 / 2] | 1;   // ARAM mode: initialised
+        case kAramMode: return regs[kAramMode / 2] | 1;   // initialised
         case 0x3A: return ai_blocks_left();
         default: return o < 0x80 ? regs[o / 2] : 0;
         }
@@ -301,11 +301,9 @@ struct DspInterface final : Device {
         gx_before_dma(mm, length, to_main);
         if (verbosity > 3) log("ARAM DMA %s main %08x aram %08x len %x mode %04x\n", to_main ? "->main" : "->aram", mm, ar, length, regs[0x12 / 2]);
         if (to_main && mm < 0x3100) log("ARAM DMA into low memory: %08x+%x from %08x\n", mm, length, ar);
-        // 16 MiB of internal ARAM and no expansion. The size register's mode (2 MiB << mode)
-        // sets how the controller decodes addresses for the internal chip; past that is the
-        // expansion bus, where writes are lost and reads return zero. In the 32 MiB mode a
-        // 16 MiB chip ignores address bit 22: the older SDK's size probe looks for exactly
-        // that alias; the newer one only tests for expansion memory above 16 MiB.
+        // 16 MiB of internal ARAM, no expansion. The mode sets the chip size the controller decodes for
+        // (2 MiB << mode); past it, writes are lost and reads return zero. In the 32 MiB mode a 16 MiB chip ignores
+        // address bit 22, the alias the older SDK's size probe looks for.
         std::uint32_t mode = regs[0x12 / 2] & 7;
         std::uint32_t decoded = 0x200000u << std::min<std::uint32_t>(mode, 4);
         std::uint8_t* a = aram();
@@ -334,9 +332,8 @@ struct DspInterface final : Device {
         interrupts_changed();
     }
 
-        // ---- Audio DMA ----
     std::uint64_t ai_started = 0, ai_period = 0, ai_due = 0;
-    unsigned rate() const { return (ai_cr & 0x40) ? 32000 : 48000; }
+    unsigned rate() const { return (ai_cr & AI_DMA_32KHZ) ? 32000 : 48000; }
     std::uint32_t ai_blocks() const { return regs[0x36 / 2] & 0x7FFF; }
     std::uint32_t ai_blocks_left() const {
         if (!(regs[0x36 / 2] & 0x8000) || !ai_period) return 0;
@@ -368,8 +365,8 @@ struct DspInterface final : Device {
                 samples[i] = static_cast<std::int16_t>((p[i * 2] << 8) | p[i * 2 + 1]);
             sink(samples.data(), frames, rate());
         }
-        // Blocks follow each other at the sample rate: a late event shortens the next block's
-        // wait instead of delaying every later block. A block or more behind restarts the clock.
+        // A late event shortens the next block's wait, so blocks keep the sample rate; a block or more behind
+        // restarts the clock.
         const std::uint64_t now = now_ns();
         if (ai_due + ai_period <= now) ai_due = now;
         ai_started = ai_due;
@@ -389,7 +386,7 @@ DspInterface dsp;
 struct Api final : starlet::dsp::Host {
     void send_mail(std::uint32_t mail, bool interrupt) override {
         if (std::this_thread::get_id() != mail_thread && mail_thread != std::thread::id()) {
-            // A render thread's mail (later JASystem, Wii AX): the mailbox is the guest's.
+            // From a render thread (later JASystem, Wii AX); the mailbox belongs to the guest's.
             schedule_at(now_ns(), [this, mail, interrupt] { send_mail(mail, interrupt); });
             wake_guest();
             return;
@@ -408,7 +405,7 @@ struct Api final : starlet::dsp::Host {
     }
     std::uint8_t* main_memory(std::uint32_t address, std::uint32_t size) override {
         if (!phys_ok(address, size)) return nullptr;
-        // The frame's aux buffers may still be with ReverbHiExp's worker; only the microcode waits for it.
+        // ReverbHiExp's worker may still have the frame's aux buffers.
         reverb_join();
         recorder.main_access(address, phys(address), size);
         return phys(address);
@@ -419,8 +416,7 @@ struct Api final : starlet::dsp::Host {
 Api api;
 
 #ifdef GCRT_DSP_LLE
-// The model beside the LLE: it reads main memory as the LLE left it, and its outputs go to
-// the comparison only.
+// The model beside the LLE reads main memory as the LLE left it; its outputs go to the comparison only.
 struct CompareApi final : starlet::dsp::Host {
     void send_mail(std::uint32_t mail, bool interrupt) override { lle->model_mail(mail, interrupt); }
     void raise_interrupt() override { lle->model_interrupt(); }
@@ -443,15 +439,13 @@ struct CompareApi final : starlet::dsp::Host {
 CompareApi compare_api;
 #endif
 
-// Audio interface registers (0xCC006C00). The streaming sample counter runs at the
-// streaming rate (AFR: 48 or 32 kHz) while PSTAT is set.
 struct AudioInterface final : Device {
     std::uint32_t scnt_base = 0;
     std::uint64_t scnt_since = 0;
     const char* name() const override { return "AI"; }
-    unsigned stream_rate() const { return (dsp.ai_cr & 0x2) ? 48000 : 32000; }
+    unsigned stream_rate() const { return (dsp.ai_cr & AI_AFR) ? 48000 : 32000; }
     std::uint32_t counter() const {
-        if (!(dsp.ai_cr & 0x1)) return scnt_base;
+        if (!(dsp.ai_cr & AI_PSTAT)) return scnt_base;
         return scnt_base + static_cast<std::uint32_t>((now_ns() - scnt_since) * stream_rate() / 1000000000ull);
     }
     std::uint32_t read32(std::uint32_t o) override {
@@ -471,12 +465,12 @@ struct AudioInterface final : Device {
         switch (o) {
         case 0x00: {
             std::uint32_t current = counter();
-            bool was_playing = dsp.ai_cr & 0x1;
-            std::uint32_t status = (dsp.ai_cr & 0x8) & ~(v & 0x8);   // AIINT: write one to clear
-            dsp.ai_cr = status | (v & ~0x28u);                         // SCRESET is a strobe
-            scnt_base = (v & 0x20) ? 0 : current;
-            if ((v & 0x1) && (!was_playing || (v & 0x20))) scnt_since = now_ns();
-            else if (v & 0x1) scnt_since = now_ns();
+            bool was_playing = dsp.ai_cr & AI_PSTAT;
+            std::uint32_t status = (dsp.ai_cr & AI_AIINT) & ~(v & AI_AIINT);   // cleared by writing one
+            dsp.ai_cr = status | (v & ~(AI_AIINT | AI_SCRESET));
+            scnt_base = (v & AI_SCRESET) ? 0 : current;
+            if ((v & AI_PSTAT) && (!was_playing || (v & AI_SCRESET))) scnt_since = now_ns();
+            else if (v & AI_PSTAT) scnt_since = now_ns();
             interrupts_changed();
             break;
         }
@@ -486,7 +480,7 @@ struct AudioInterface final : Device {
         default: break;
         }
     }
-    std::uint32_t irq() override { return ((dsp.ai_cr & 0x8) && (dsp.ai_cr & 0x4)) ? PI_AI : 0; }
+    std::uint32_t irq() override { return ((dsp.ai_cr & AI_AIINT) && (dsp.ai_cr & AI_AIINTMSK)) ? PI_AI : 0; }
 };
 AudioInterface ai;
 

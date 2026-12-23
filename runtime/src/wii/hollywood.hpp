@@ -6,7 +6,7 @@
 namespace gcrt::hollywood {
 
 void init();
-// Queues a finished IOS request (physical address) for the PPC; replies go out one at a time.
+// Queues a finished IOS request (physical address) for the PPC.
 void reply(std::uint32_t request);
 
 } // namespace gcrt::hollywood

@@ -1,6 +1,3 @@
-// Hollywood's IPC handshake with IOS (runtime/src/wii/hollywood.cpp): a request acknowledged
-// with Y2, answered with Y1, and half-word writes that leave the other half's write-1-to-clear
-// bits alone. Also which physical ranges a Wii and a GameCube have.
 #include "gcrt/devices.hpp"
 #include "gcrt/gx_starlet.hpp"
 #include "gcrt/io.hpp"
@@ -43,7 +40,7 @@ public:
     void log(const char* line) override { std::printf("%s\n", line); }
 } host;
 
-// Events that run schedule more; each pass runs those due by then.
+// Events that run schedule more, so this takes several passes.
 void run_for(std::uint64_t ns) {
     for (int pass = 0; pass < 8; ++pass) {
         gcrt::advance_virtual_time(gcrt::now_ns() + ns);
@@ -97,7 +94,7 @@ void handshake() {
     check(!(gcrt::read32(kCtrl) & (Y1 | Y2)) && (gcrt::read32(kCtrl) & IY) == IY, "Y1 clears and the masks stay");
 }
 
-// A backend made before the console is known, as the front ends do, loads palettes from MEM2.
+// The front ends make the backend before the console is known.
 void palettes() {
     struct Palette final : gcrt::GxRenderer {
         std::uint8_t bytes[32] = {};

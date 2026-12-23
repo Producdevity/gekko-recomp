@@ -1,5 +1,4 @@
-// Compares the runtime's replacements of SDK functions with the translated guest code they
-// replace, bit for bit, over random and special-value inputs.
+// Compares the runtime's replacements of SDK functions with the translated guest code, over random and special values.
 #include "../recompiler/natives.hpp"
 #include "gcrt/runtime.hpp"
 #include "gcbe/loader.h"
@@ -55,9 +54,8 @@ std::uint64_t bits(double d) {
     std::memcpy(&u, &d, 8);
     return u;
 }
-// As the differential fuzz: any two NaNs are equal (neither the translated code nor the
-// host compiler follows Gekko's NaN propagation, and the compiler may swap commutative
-// operands, which picks a different NaN).
+// Neither the translated code nor the host compiler follows Gekko's NaN propagation, and the compiler may swap commutative
+// operands, which picks a different NaN.
 bool same_double(double a, double b) { return bits(a) == bits(b) || (std::isnan(a) && std::isnan(b)); }
 bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size) {
     for (std::uint32_t o = 0; o < size; o += 4) {
@@ -76,7 +74,7 @@ bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size
 constexpr std::uint32_t kArea = 0x80300000u, kA = 0x80300000u, kB = 0x80300100u,
                         kOut = 0x80300200u, kTable = 0x80301000u, kName = 0x80302000u, kData = 0x80303000u,
                         kSda2 = 0x80310000u, kStack = 0x80380000u;
-constexpr std::uint32_t kAreaSize = 0x10000;   // arguments, tables, records and small-data constants
+constexpr std::uint32_t kAreaSize = 0x10000;   // also holds tables, records and small-data constants
 constexpr std::uint32_t kFifo = 0xCC008000u;
 
 void put_float(std::uint32_t at, float f) {
@@ -90,7 +88,7 @@ void put_double(std::uint32_t at, double d) {
     gcrt::write32(at, static_cast<std::uint32_t>(w >> 32));
     gcrt::write32(at + 4, static_cast<std::uint32_t>(w));
 }
-// The guest's name hash, written from its description, to plant matching entries.
+// Written from the hash's description, to plant matching entries.
 std::uint32_t name_hash(const char* s) {
     std::uint32_t h = 0;
     for (; *s; ++s) {
@@ -99,16 +97,15 @@ std::uint32_t name_hash(const char* s) {
     }
     return h;
 }
-// A name set: set[1] -> table {+4 count, +8 data base, +12 record size, entries from +16:
-// +0 hash, +4 mask, +8 field offset (16 bits), +10 shift}, and a NUL-terminated name.
+// set[1] -> table {+4 count, +8 data base, +12 record size, entries from +16: {+0 hash, +4 mask, +8 field offset (16 bits),
+// +10 shift}}.
 void lookup_case(gc_ctx& g, unsigned run) {
     gcrt::write32(kA + 4, kTable);
     const std::int32_t count = run % 17 == 0 ? -static_cast<std::int32_t>(rng() % 3) : static_cast<std::int32_t>(rng() % 41);
     gcrt::write32(kTable + 4, static_cast<std::uint32_t>(count));
     gcrt::write32(kTable + 8, kData - kTable);
     gcrt::write32(kTable + 12, 4 * (1 + rng() % 8));
-    // Half the runs keep the previous name at the same address (the natives cache its hash),
-    // the others write a new one there.
+    // Half the runs keep the name at the same address, since the native caches its hash.
     static char name[16] = {};
     if (run % 2 == 0) {
         const unsigned length = rng() % 12;
@@ -129,8 +126,8 @@ void lookup_case(gc_ctx& g, unsigned run) {
     g.r[3] = kA;
     g.r[4] = kName;
 }
-// FindEntryByKey's world: r13 + 0xD00 -> an object whose word 2 is the table base; 128
-// 16-byte entries from base + 4 {+0 object, +4 type}; objects hold their key at +0x808.
+// r13 + 0xD00 -> an object whose word 2 is the table base; 128 16-byte entries from base + 4 {+0 object, +4 type}; objects
+// hold their key at +0x808.
 void entry_case(gc_ctx& g, unsigned run) {
     constexpr std::uint32_t kSda = 0x80308000u, kHolder = 0x80304000u, kBase = 0x80305000u, kObjects = 0x80309000u;
     g.r[13] = kSda;
@@ -147,8 +144,8 @@ void entry_case(gc_ctx& g, unsigned run) {
     for (std::uint32_t k = 0; k < 32; ++k) gcrt::write32(kObjects + 0x10 * k + 0x808, rng() % 8);
     g.r[3] = key;
 }
-// ReverbHiExp's world: bufferUpdate {L, R, S} of 96 samples each, the bus input and output
-// blocks it may name, and the state's 24 delay lines of 64 singles, which some runs overlap.
+// bufferUpdate {L, R, S} of 96 samples each, the bus input and output blocks it may name, and the state's 24 delay lines
+// of 64 singles, which some runs overlap.
 void reverb_case(gc_ctx& g, unsigned run) {
     constexpr std::uint32_t kUpdate = 0x80300000u, kBusIn = 0x80300010u, kBusOut = 0x80300020u,
                             kSamples = 0x80300100u, kState = 0x80301000u, kLines = 0x80302000u;
@@ -216,8 +213,7 @@ void hle_AuxFxEnter(gc_ctx*, uint32_t);
 
 namespace {
 #ifdef GCBE_NATIVES_SMS_DOL
-// Super Mario Sunshine's data sections, for its natives' constants and tables (r2 = its SDA2
-// base, set by __init_registers).
+// r2 is Sunshine's SDA2 base, set by __init_registers.
 constexpr std::uint32_t kSunshineSda2 = 0x80416BA0u;
 bool load_sunshine_data() {
     std::FILE* f = std::fopen(GCBE_NATIVES_SMS_DOL, "rb");
@@ -235,8 +231,8 @@ bool load_sunshine_data() {
     return true;
 }
 #endif
-// Arguments for sinf and cosf: the angles games pass (radians up to a few turns, degrees
-// converted, accumulated phases), then extremes and arbitrary bit patterns.
+// The angles games pass (radians up to a few turns, degrees converted, accumulated phases), then extremes and arbitrary
+// bit patterns.
 float pick_angle(unsigned run) {
     switch (run % 8) {
     case 0: return pick_float();
@@ -251,8 +247,7 @@ float pick_angle(unsigned run) {
     default: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-5f;  // +-10
     }
 }
-// Arguments for sqrt: sums of squares of singles, any bit pattern, squares and their neighbours,
-// denormals and the special values.
+// Sums of squares of singles, any bit pattern, squares and their neighbours, denormals and the special values.
 double pick_double(unsigned run) {
     std::uint64_t u = std::uint64_t(rng()) << 32 | rng();
     double d;
@@ -275,10 +270,9 @@ double pick_double(unsigned run) {
 } // namespace
 
 #ifdef GCBE_NATIVES_WII
-// ReverbHiExp deferred to its join (GCRT_REVERB=defer): two calls on one reverb as the last FX of
-// a bus, then the join, leave what two translated calls leave; a deferred call changes nothing
-// before the join, and only the last FX of a bus with no bus send, called through
-// FxReverbHi::UpdateBuffer from AuxCallbackFunc, is deferred.
+// Two deferred calls (GCRT_REVERB=defer) on one reverb and then the join leave what two translated calls leave, and nothing
+// changes before the join. Only the last FX of a bus with no bus send, called through FxReverbHi::UpdateBuffer from
+// AuxCallbackFunc, is deferred.
 unsigned reverb_order() {
     constexpr std::uint32_t kReverbHiExp = 0x801A3880u, kAuxFunc = 0x8030C000u, kManager = 0x80320000u,
                             kState = 0x80301000u, kLink = kState - 64;
@@ -333,7 +327,7 @@ unsigned reverb_order() {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
-    // Only reverb_order's calls qualify; the others run as the guest orders them.
+    // Only reverb_order's calls qualify; the others run in the guest's order.
     setenv("GCRT_REVERB", "defer", 1);
     if (!gcrt::memory_init()) return 1;
     char error[256];

@@ -1,6 +1,6 @@
-// REL modules: two modules laid out in guest memory as OSLink leaves them, read back, turned
-// into DOL images, searched for functions and translated. A third, with relocations against a
-// module not linked yet, is translated once and run before and after its sites change.
+// REL modules as OSLink leaves them in guest memory are read back, turned into DOL images, searched for functions and
+// translated. The one with relocations against a module not linked yet is translated once and run before and after its
+// sites change.
 // Usage: gc-rel-modules-test WORKDIR
 #include "a64_translate.hpp"
 #include "discover.hpp"
@@ -85,14 +85,14 @@ const std::uint8_t* guest_mem1(std::uint32_t address, std::uint32_t size) {
     return gcrt::host(address);
 }
 
-// One relocation entry: offset from the previous one, type, section, addend.
+// offset is from the previous entry's address.
 void reloc(std::uint32_t& at, std::uint16_t offset, std::uint8_t type, std::uint8_t section) {
     put_guest32(at, std::uint32_t(offset) << 16 | std::uint32_t(type) << 8 | section);
     put_guest32(at + 4, 0);
     at += 8;
 }
 
-// OSLink of module 6, as far as module 5 sees it: its sites get the callee and data addresses.
+// OSLink of module 6, as far as module 5 sees it.
 void link_other(std::uint32_t text, std::uint32_t callee, std::uint32_t load, std::uint32_t store) {
     put_guest32(text + 0x0C, bl(text + 0x0C, callee));
     put_guest32(text + 0x10, 0x3C600000u | ((load + 0x8000) >> 16));   // lis r3, load@ha
@@ -126,7 +126,7 @@ void run_sites(const std::string& dir) {
     put_guest32(sections + 4, 0);
     put_guest32(sections + 8, text | 1);
     put_guest32(sections + 12, sizeof code);
-    // Imports: the DOL and module 5 itself are resolved; module 6 is not linked yet.
+    // The DOL and module 5 itself are resolved; module 6 is not linked yet.
     std::uint32_t rel = c + 0x180;
     put_guest32(imports, 0);
     put_guest32(imports + 4, rel);
@@ -213,8 +213,7 @@ int main(int argc, char** argv) {
     }
     const std::uint32_t a = 0x80010000u, a_sections = a + 0x100, text = a + 0x200, ctors = a + 0x400,
                         data = a + 0x420, bss = 0x80020000u;
-    // Module A: prolog (calls internal), epilog, unresolved, a function reached only through
-    // .ctors, one reached by the prolog's bl, one called through a vtable in .data.
+    // Module A. by_ctor is reached only through .ctors, internal by the prolog's bl, by_vtable through a vtable in .data.
     const std::uint32_t prolog = text, epilog = text + 0x20, unresolved = text + 0x24, by_ctor = text + 0x28,
                         internal = text + 0x30, by_vtable = text + 0x38;
     const std::uint32_t code[] = {
@@ -299,7 +298,6 @@ int main(int argc, char** argv) {
         std::uint8_t sha[20];
         gcbe_dol_sha1(program, sha);
         check(gcbe_cache_valid(request.out.c_str(), sha, gcbe_flags(program)), "the image is a valid cache");
-        // A port update that changes the config translates again.
         request.config = std::string(argv[1]) + "/module.cfg";
         std::uint8_t before[20], after[20];
         std::ofstream(request.config) << "# one\n";
@@ -308,7 +306,7 @@ int main(int argc, char** argv) {
         gcbe::source_sha1(dol, request, after);
         check(std::memcmp(before, after, 20) != 0, "a changed config changes the source key");
         check(!gcbe_cache_valid(request.out.c_str(), after, gcbe_flags(program)), "an image made without the config is stale");
-        // A build with other natives: the image names a symbol this executable lacks.
+        // The image names a symbol this executable lacks, as after a build with other natives.
         std::ifstream in(request.out, std::ios::binary);
         std::vector<char> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         gcbe_header h;

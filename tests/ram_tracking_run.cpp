@@ -1,5 +1,3 @@
-// Write generations (runtime/src/memory.cpp) of MEM1 and a Wii's MEM2: queries protect pages,
-// writes through either mirror or from another thread advance them, and system calls can still write.
 #include "gcrt/runtime.hpp"
 
 #include <cstdio>
@@ -55,8 +53,7 @@ int main() {
     close(fd);
     unlink(path);
 
-    // A query over pages in mixed states protects each unprotected run; writes to every
-    // page of the range then fault once each.
+    // Each unprotected run is protected again, so a write to every page then faults once.
     const std::uint32_t c = 0x00300000u, page = static_cast<std::uint32_t>(sysconf(_SC_PAGESIZE));
     gcrt::ram_range_generation(c + 2 * page, 1);
     gcrt::write32(0x80000000u + c + 2 * page, 1);
@@ -67,9 +64,8 @@ int main() {
     check(gcrt::ram_tracking_faults() == faults + 4, "one fault per protected page");
     for (std::uint32_t k = 0; k < 4; ++k) check(gcrt::ram_range_generation(c + k * page, 4) > g5, "every page of a mixed range advances");
 
-    // A page written between three queries in a row is left unprotected: its queries report
-    // no generation (callers compare bytes) and its writes stop faulting, until it has been
-    // left alone for 65536 queries.
+    // Written between three queries in a row, a page is left unprotected until 65536 queries have passed: no generation, so
+    // callers compare bytes, and no faults.
     const std::uint32_t d = 0x00400000u;
     for (int k = 0; k < 3; ++k) {
         check(gcrt::ram_range_generation(d, 16) != 0, "a written page keeps a generation at first");
@@ -84,7 +80,6 @@ int main() {
     gcrt::write32(0x80000000u + d, 10);
     check(gcrt::ram_tracking_faults() == before + 1, "and its writes fault again");
 
-    // MEM2 pages, through both of its mirrors and from a system call.
     const std::uint32_t m = gcrt::kMem2Physical + 0x02000000u;
     const std::uint64_t m1 = gcrt::ram_range_generation(m, 0x3000);
     check(m1 != 0 && gcrt::ram_range_generation(m, 0x3000) == m1, "MEM2 ranges have a stable generation");

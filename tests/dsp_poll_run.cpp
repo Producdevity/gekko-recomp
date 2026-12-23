@@ -1,6 +1,5 @@
-// A poll of an empty DSP-to-CPU mailbox runs due events (runtime/src/dsp.cpp): mails a
-// DSP thread posts reach the mailbox through an event, and SDK poll loops may never reach
-// a safepoint.
+// Mails from a DSP thread arrive through an event, and an SDK poll loop may never reach a safepoint, so polling the empty
+// mailbox has to run due events.
 #include "gcrt/devices.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"

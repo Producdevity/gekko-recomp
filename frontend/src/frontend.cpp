@@ -61,7 +61,7 @@ std::uint64_t thread_cpu_ns() {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
 }
-// Starlet's GL submission thread, recorded when it binds the context.
+// Starlet's GL submission thread, known once it binds the context.
 std::atomic<bool> gl_known{false};
 pthread_t gl_pthread;
 clockid_t gl_clock;
@@ -77,17 +77,15 @@ std::uint64_t process_cpu_ns() {
     return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
 }
 
-// Time the guest thread spends decoding and drawing the GX stream.
-// CPU time spent in the GX backend, on whichever thread runs it.
+// CPU time in the GX backend, on whichever thread runs it.
 std::atomic<std::uint64_t> gx_cpu_ns{0};
 
-// The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
-// 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
-// guest has not within 500 ms; either saves the memory cards first.
 #ifdef GCRT_PROFILE_GENERATE
 extern "C" int __llvm_profile_write_file(void);
 #endif
 
+// The frontend ends a port with SIGTERM, and gptokeyb's exit chord sends SIGKILL 3 s later. The guest thread exits at its
+// next retrace, or Starlet's quit thread does after 500 ms; either saves the memory cards first.
 void handle_quit() {
     namespace host = starlet::host;
     host::install_quit_signals();
@@ -100,15 +98,15 @@ void handle_quit() {
             (now_ns() - start) / 1e6);
     });
 #ifdef GCRT_PROFILE_GENERATE
-    // The process leaves through _Exit, which skips the profile runtime's exit handler.
+    // _Exit skips the profile runtime's exit handler.
     host::on_quit([] { __llvm_profile_write_file(); });
 #endif
     host::exit_after_quit(std::chrono::milliseconds(500));
 }
 
 #ifdef PORT_HAS_OVERLAY
-// The settings menu and performance overlay (sbc-port-overlay). Its calls are serialized by
-// a mutex: events arrive on the thread that pumps SDL, frames on Starlet's GL thread.
+// The settings menu and performance overlay. The mutex serializes its calls: events arrive on the thread that pumps SDL,
+// frames on Starlet's GL thread.
 namespace overlay {
 
 std::timed_mutex mutex;
@@ -118,7 +116,7 @@ std::atomic<bool> shutdown_requested{false};
 std::mutex done_mutex;
 std::condition_variable done_cv;
 bool done = false;
-// Opens the controllers SDL has announced, before the library sees their device-add event.
+// Runs before the library sees SDL's device-add event.
 std::function<void()> open_controllers;
 
 std::string exe_dir() {
@@ -131,12 +129,12 @@ std::string exe_dir() {
 
 void* resolve(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
-// Menu closed: the settings are saved once, after the frame that closed it.
+// The settings are saved once, after the frame that closed the menu.
 void paused(std::uint32_t visible, void*) {
     if (!visible) save_pending = true;
 }
 
-// GL thread, context current. Idempotent.
+// GL thread, context current.
 void init(const char* title, void (*on_ready)()) {
     static bool attempted = false;
     if (attempted) return;
@@ -179,7 +177,7 @@ void init(const char* title, void (*on_ready)()) {
         shutdown_requested = true;
         std::unique_lock<std::mutex> wait(done_mutex);
         if (done_cv.wait_for(wait, std::chrono::milliseconds(300), [] { return done; })) return;
-        // No frame presented in time: keep the settings, and let the process exit end the rest.
+        // No frame came in time: save the settings and leave the rest to the process exit.
         std::unique_lock<std::timed_mutex> lock(mutex, std::chrono::milliseconds(100));
         if (lock.owns_lock() && ready && spo_config_dirty()) spo_config_save();
     });
@@ -198,7 +196,7 @@ void event(const SDL_Event& e) {
     if (ready) spo_handle_sdl_event(&e);
 }
 
-// GL thread, immediately before the buffer swap.
+// GL thread, right before the buffer swap.
 void frame(SDL_Window* window) {
     if (!ready) return;
     int w = 0, h = 0;
@@ -235,7 +233,7 @@ void frame(SDL_Window* window) {
 } // namespace overlay
 #endif
 
-// SDL's events on the thread that owns them; exits once a quit is requested.
+// Call on the thread that owns SDL's events.
 void poll_quit() {
 #ifdef PORT_HAS_OVERLAY
     starlet::host::poll_events([](const SDL_Event& e) { overlay::event(e); });
@@ -250,15 +248,15 @@ void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, i
 class StarletRenderer final : public GxRenderer {
 public:
     explicit StarletRenderer(sg::GlesRenderer& r, int efb_height) : r_(r), efb_height_(efb_height) {}
-    // Development: GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
+    // GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
     std::string efb_dump;
     unsigned copies = 0;
     void draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
         try {
             r_.draw_direct(state, d, memory, sg::TextureCmprModel::gx_candidate_v1);
         } catch (const std::exception& e) {
-            // A draw Starlet rejects before submission is skipped; the first of each kind
-            // is logged with its state. A failed GL context ends the run.
+            // A draw Starlet rejects is skipped, and the first of each kind logged with its state. A failed GL context ends
+            // the run.
             static const bool strict = std::getenv("GCRT_GX_STRICT") != nullptr;
             const bool fatal_error = r_.failed();
             if (rejected_[e.what()]++ && !strict && !fatal_error) return;
@@ -329,7 +327,7 @@ private:
     std::map<std::string, unsigned> rejected_;
 };
 
-// Measures the time spent in the GX backend; on_attach runs on the GX thread first.
+// on_attach runs on the GX thread before anything else.
 class TimedBackend final : public GxBackend {
 public:
     explicit TimedBackend(GxBackend* inner) : inner_(inner) {}
@@ -378,7 +376,7 @@ struct Display {
         if (!gl) fatal("cannot create an OpenGL ES 3.1 context: %s", SDL_GetError());
         if (SDL_GL_SetSwapInterval(1) != 0) log("Display: no vsync (%s)\n", SDL_GetError());
     }
-    // A second context for a presentation thread; the renderer's own then runs without the window.
+    // A second context, for a presentation thread; the renderer's own then runs without the window.
     SDL_GLContext presenter() {
         SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
         SDL_GLContext shared = SDL_GL_CreateContext(window);
@@ -392,8 +390,7 @@ struct Display {
     }
 };
 
-// Starlet's push output: a write that does not fit its 120 ms ring is dropped, which keeps
-// latency bounded when the game runs ahead.
+// A write that does not fit Starlet's 120 ms ring is dropped, which bounds the latency when the game runs ahead.
 struct Audio {
     starlet::host::AudioOutput output;
     bool reported = false;
@@ -412,14 +409,13 @@ struct Audio {
 
 struct Pads {
     InputScript script;
-    // --nav PLAN: port 0 follows a route plan steered by guest RAM (tools/nav.hpp).
+    // --nav PLAN: port 0 follows a route plan (tools/nav.hpp).
     gcnav::Controller nav;
     bool navigating = false;
-    void (*adjust)(PadState&) = nullptr;   // GameInfo::pad
+    void (*adjust)(PadState&) = nullptr;
     std::uint64_t start = now_ns();
 
-    // GameCube places on the handheld: A south, B west, X east, Y north; L the left shoulder or
-    // trigger, R the right trigger, Z the right shoulder; axial stick dead zone of 12%.
+    // GameCube positions: A south, B west, X east, Y north.
     static starlet::host::GameCubeMapping mapping() {
         using starlet::host::bit;
         using starlet::host::Input;
@@ -444,8 +440,7 @@ struct Pads {
         return m;
     }
     std::unique_ptr<starlet::host::Controllers> controllers;
-    // SDL's controller state changes only when events are pumped (once per field, in the
-    // retrace handler), so the port 0 state is sampled there instead of on every SI poll.
+    // SDL's controller state changes only when events are pumped, once per field, so it is not sampled at every SI poll.
     PadState sampled;
     bool have_sample = false;
     void update() {
@@ -523,7 +518,6 @@ std::uint32_t be32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
 }
 
-// A bar across the middle of the screen, filled to the given fraction.
 void draw_progress(SDL_Window* window, double fraction) {
     int w = 0, h = 0;
     SDL_GL_GetDrawableSize(window, &w, &h);
@@ -543,7 +537,7 @@ void draw_progress(SDL_Window* window, double fraction) {
     SDL_GL_SwapWindow(window);
 }
 
-// The program list shipped beside the executable (the port folder), or empty.
+// Empty when the port ships none.
 std::string shipped_program_list() {
     char path[4096];
     const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
@@ -553,10 +547,8 @@ std::string shipped_program_list() {
     return access(list.c_str(), R_OK) == 0 ? list : std::string();
 }
 
-// Builds the listed programs the cache lacks before the game starts, behind a progress
-// bar (first launch, new lists, driver updates): beside the running game a Mali link
-// stalls the GL thread, and draws of programs not built yet are skipped. Programs
-// missing from every list then build in the background.
+// Builds the listed programs the cache lacks behind a progress bar. Beside the running game a Mali link stalls the GL
+// thread, and draws whose program isn't built are skipped. Unlisted programs then build in the background.
 void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
     auto s = renderer.program_builder();
     while (s.running && !s.planned) {
@@ -576,8 +568,7 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
     renderer.build_programs_in_background();
 }
 
-// The game's code from the player's disc: cache/<ID>.gcbe while it was made from this
-// disc's executable by this translator, otherwise translated now with a progress bar.
+// Uses cache/<ID>.gcbe if this translator made it from this disc's executable; otherwise translates now.
 bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
                         const std::string& cache, Program& program, std::string& error) {
     const std::uint64_t opened = now_ns();
@@ -656,8 +647,8 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
 }
 #endif
 
-// The guest thread limits the speed, and without this it waited for a core 3-4% of the time in NSMBW on an H700
-// (2.5% with it). New threads inherit the priority, so call it once the others exist.
+// The guest thread limits the speed: in NSMBW on an H700 it waited for a core 3-4% of the time, and 2.5% with this. New
+// threads inherit the priority, so call it once the others exist.
 void raise_guest_priority() { setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), -5); }
 
 } // namespace
@@ -674,10 +665,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     double seconds = 0;
     unsigned capture_every = 60;
     bool windowed = false, profile = false;
-    double profile_from = 0;   // --profile-from: sample only after this many seconds
-    bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
-    bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
-    bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
+    double profile_from = 0;   // seconds before sampling starts
+    bool profile_gx = false;   // sample the GX thread instead of the guest
+    bool profile_gl = false;   // sample Starlet's GL submission thread
+    bool no_draw = false;      // decode GX without drawing
     unsigned draw_rate = game.draw_rate;
     Pads pads;
     pads.adjust = game.pad;
@@ -696,7 +687,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             std::string error;
             if (!pads.script.parse(value(), error)) fatal("%s", error.c_str());
         } else if (a == "--env") {
-            // Development: sets NAME=VALUE in the environment (device launchers pass arguments only).
+            // For device launchers that pass only arguments.
             const std::string kv = value();
             const auto eq = kv.find('=');
             if (eq == std::string::npos) fatal("--env needs NAME=VALUE");
@@ -735,8 +726,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     int width = 0, height = 0;
     SDL_GL_GetDrawableSize(display.window, &width, &height);
     log("Display: %dx%d\n", width, height);
-    // The game's code: compiled in, or translated from the disc before the renderer takes
-    // the GL context to its submission thread.
+    // Before the renderer takes the GL context to its submission thread.
     Program program = game.program;
 #ifdef GCRT_WITH_GCBE
     if (!program.functions) {
@@ -762,15 +752,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     limits.direct.snapshot_scale = 1;
     limits.direct.program_cache = cache;
     limits.direct.program_lists = {cache + "/programs.list"};
-    // The port's list of the game's programs, prebuilt at first launch.
     if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
     static sg::GlesRenderer renderer(limits);
-    // Captures read the presented image back before it is swapped out, on the GL thread.
+    // Read back on the GL thread, before the image is swapped out.
     static std::mutex capture_mutex;
     static std::string capture_path;
     renderer.set_swap([&display, &game] {
 #ifdef PORT_HAS_OVERLAY
-        overlay::init(game.title, game.overlay_ready);   // GL_INLINE runs: no submission thread bound the context
+        overlay::init(game.title, game.overlay_ready);   // for GCRT_GL_INLINE, where no submission thread bound the context
         overlay::frame(display.window);
 #endif
         std::string path;
@@ -803,8 +792,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     gx.draw_rate = draw_rate;
     if (draw_rate) log("GX: at most %u frames drawn per second\n", draw_rate);
     static TimedBackend backend(starlet_backend(&adapter, gx));
-    // Decoding and recording run on the GX thread (GCRT_GX_INLINE=1: on the guest thread);
-    // GL calls and swaps run on Starlet's submission thread (GCRT_GL_INLINE=1: inline).
+    // GCRT_GX_INLINE=1 decodes on the guest thread, GCRT_GL_INLINE=1 makes the GL calls there or on the GX thread.
     const bool gx_thread = !std::getenv("GCRT_GX_INLINE");
     const bool present_thread = game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
     const SDL_GLContext presenter = present_thread ? display.presenter() : nullptr;
@@ -887,7 +875,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         }
         int dw = 0, dh = 0;
         SDL_GL_GetDrawableSize(display.window, &dw, &dh);
-        // Presentation follows the commands queued so far, on the renderer's thread.
+        // On the renderer's thread, after the commands queued so far.
         gx_post([vi_xfb = xfb, dw, dh] {
             std::uint64_t t = thread_cpu_ns();
             const std::uint32_t xfb = shown_xfb(vi_xfb);
@@ -902,7 +890,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             }
             gx_cpu_ns += thread_cpu_ns() - t;
         });
-        // Frame pacing: fields between new display copies, as the screen shows them.
+        // Fields between new display copies, as the screen shows them.
         static std::uint64_t paced_copies = 0, paced_field = 0;
         static unsigned slowest = 0, late = 0, paced = 0;
         if (const std::uint64_t copies = gx_stats().display_copies; copies != paced_copies) {
@@ -982,7 +970,6 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         }
     };
     std::string error;
-    // Input scripts and route plans count from the boot, after translation and shader preparation.
     pads.start = now_ns();
     boot(options, error);
     log("%s: %s\n", game.title, error.c_str());

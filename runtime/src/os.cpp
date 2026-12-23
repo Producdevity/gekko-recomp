@@ -1,23 +1,12 @@
-// Dolphin OS threads and exceptions over recompiled code.
-//
-// The game's own scheduler (OSThread.c) runs recompiled. Only the two context primitives
-// are replaced: OSSaveContext and OSLoadContext. Every guest thread runs on its own host
-// fiber, so a recompiled call chain stays on the stack it started on.
-//
-//  - A call site of OSSaveContext sets a resume point (gcrt_setjmp) in the caller's
-//    frame and binds it to the saved OSContext by a token written into its SRR0.
-//  - OSLoadContext(ctx) finds the token: the resume point belongs to the current fiber
-//    (unwind to it) or to a suspended one (switch to that fiber, which then unwinds).
-//    A context without a token was set up by OSCreateThread: a new fiber starts at SRR0
-//    with the registers stored in the context and returns into its LR (OSExitThread).
-//  - Interrupts are taken only at safepoints (loop back-edges, MSR[EE] being set, spin
-//    loops). Delivery saves the interrupted state into the current OSContext as the
-//    exception vector would, binds a resume point the same way, and calls the handler
-//    registered in the OS exception table on a copy of the registers.
-//  - Mario Party 4's coroutines (gcsetjmp, gclongjmp) work the same way, keyed by the jump
-//    buffer. A buffer that no longer holds what gcsetjmp stored (a new process: lr and sp
-//    set by hand) starts a fiber at its lr instead. Such a fiber is freed once no resume
-//    point refers to it.
+// The game's own OSThread.c runs recompiled; only OSSaveContext and OSLoadContext are replaced. Each guest thread
+// has its own host fiber, so a recompiled call chain stays on the stack it started on.
+// - A call site of OSSaveContext sets a resume point (gcrt_setjmp), bound to the OSContext by a token in its SRR0.
+//   OSLoadContext resumes the point the token names, on this fiber or its own. A context without a token comes from
+//   OSCreateThread: a new fiber starts at SRR0 and returns into the context's LR (OSExitThread).
+// - Interrupts are delivered at safepoints: the state goes into the current OSContext, bound the same way, and the
+//   handler from the OS exception table runs on a copy of the registers.
+// - Mario Party 4's coroutines (gcsetjmp, gclongjmp) bind resume points to jump buffers. A buffer whose lr and sp were
+//   set by hand starts a fiber, which is freed once no resume point refers to it.
 #include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 #include "gcrt/os_thread.hpp"
@@ -43,6 +32,8 @@ constexpr std::uint32_t kCtxSrr0 = 0x198, kCtxSrr1 = 0x19C, kCtxState = 0x1A2, k
 constexpr std::uint32_t kCtxCr = 0x80, kCtxLr = 0x84, kCtxCtr = 0x88, kCtxXer = 0x8C, kCtxFpr = 0x90, kCtxFpscr = 0x194;
 constexpr std::uint32_t kCtxPsf = 0x1C8;
 constexpr std::uint16_t kStateExc = 2;
+constexpr std::uint32_t kCurrentContext = 0x800000C0, kExceptionTable = 0x80003000;
+constexpr std::uint32_t kExternalInterrupt = 4, kDecrementer = 8;
 constexpr std::size_t kFiberStack = 4u * 1024 * 1024;
 
 struct Fiber {
@@ -53,14 +44,14 @@ struct Fiber {
     gc_jmp pending{};
     int pending_value = 1;
     bool has_pending = false;
-    bool jmp = false;   // started by gclongjmp
+    bool jmp = false;
 };
 
 struct Resume {
     Fiber* fiber = nullptr;
     std::uint32_t token = 0;
     gc_jmp jb{};
-    gc_ctx* regs = nullptr;              // the call site's registers
+    gc_ctx* regs = nullptr;              // the call site's
     bool armed = false;                  // set at the call site, taken by gcsetjmp
     std::uint32_t jmp_lr = 0, jmp_sp = 0;   // what gcsetjmp stored in the buffer
 };
@@ -69,13 +60,13 @@ Fiber boot;
 Fiber* current = &boot;
 Fiber* left = nullptr;   // the fiber that last switched away
 std::unordered_map<std::uint32_t, Resume> resumes;    // by OSContext or jump buffer address
-std::unordered_map<std::uint32_t, Fiber*> homes;      // fiber started for an OSContext
+std::unordered_map<std::uint32_t, Fiber*> homes;      // by the OSContext they started from
 std::uint32_t next_token = 0;
 std::uint32_t next_fiber_id = 1;
 std::uint64_t fibers = 1;
 
 std::uint32_t make_token() {
-    // Low physical addresses never hold code, so a token cannot be mistaken for an entry point.
+    // No code is this low, so a token can't be mistaken for an entry point.
     next_token = (next_token + 1) & 0x000FFFFF;
     return 0x00100000u | next_token;
 }
@@ -112,7 +103,7 @@ void load_registers(gc_ctx* c, std::uint32_t ctx) {
     c->ca = (xer >> 29) & 1;
     c->bc = xer & 0x7F;
     c->fpscr = read32(ctx + kCtxFpscr);
-    // As OSSaveContext: GQR0 is not part of a context (the EABI keeps it zero).
+    // As in OSSaveContext, GQR0 is not part of a context (the EABI keeps it zero).
     for (unsigned n = 1; n < 8; ++n) c->gqr[n] = read32(ctx + kCtxGqr + n * 4);
     for (unsigned n = 0; n < 32; ++n) {
         c->f[n] = gc_u2d(gc_ld64(gc_mem, ctx + kCtxFpr + n * 8));
@@ -135,19 +126,19 @@ bool referenced(const Fiber* f) {
     return false;
 }
 
-// A gclongjmp fiber that no resume point refers to can never run again.
+// Without a resume point a gclongjmp fiber can never run again.
 void reap(Fiber* f) {
     if (f && f->jmp && f != current && !referenced(f)) release(f);
 }
 
-// On arriving on a fiber: frees the one that switched here if it can never run again.
+// Call on arriving on a fiber: frees the one that switched here if it can never run again.
 void arrived() {
     Fiber* f = left;
     left = nullptr;
     reap(f);
 }
 
-// A new resume point at key on the current fiber, replacing the previous one.
+// Replaces the resume point at key.
 Resume& bind(std::uint32_t key) {
     Resume& r = resumes[key];
     Fiber* old = r.fiber;
@@ -190,8 +181,7 @@ Fiber* create(std::uint32_t ctx) {
     return f;
 }
 
-// Switch to another fiber. Returns when some fiber switches back here; then unwinds to
-// the resume point that the switching fiber selected.
+// Returns when a fiber switches back here, then unwinds to the resume point that fiber selected.
 void switch_to(Fiber* next) {
     Fiber* self = current;
     current = next;
@@ -206,7 +196,7 @@ void switch_to(Fiber* next) {
     }
 }
 
-// Resumes r with value as setjmp's result, on this fiber or by switching to its own.
+// value becomes setjmp's result.
 [[noreturn]] void resume(Resume r, int value) {
     if (r.fiber == current) gcrt_longjmp(&r.jb, value);
     r.fiber->pending = r.jb;
@@ -235,9 +225,9 @@ void load_context(std::uint32_t ctx) {
 }
 
 __attribute__((noinline)) void deliver(gc_ctx* c, std::uint32_t exception) {
-    std::uint32_t ctx = read32(0x800000C0) | 0x80000000u;
+    std::uint32_t ctx = read32(kCurrentContext) | 0x80000000u;
     if (ctx == 0x80000000u) fatal("exception %u with no current OSContext (PI cause %08x mask %08x, lr %08x)", exception, pi_cause(), pi_mask(), c->lr);
-    std::uint32_t handler = read32(0x80003000u + exception * 4);
+    std::uint32_t handler = read32(kExceptionTable + exception * 4);
     if (!handler) fatal("exception %u with no handler", exception);
     save_registers(c, ctx);
     Resume& r = bind(ctx);
@@ -254,7 +244,7 @@ __attribute__((noinline)) void deliver(gc_ctx* c, std::uint32_t exception) {
     }
 }
 
-// Delivers pending interrupts while MSR[EE] allows; true if any was taken.
+// True if any interrupt was taken.
 bool deliver_pending(gc_ctx* c) {
     if (!(gc_msr & MSR_EE) || !interrupt_check.exchange(false, std::memory_order_acq_rel)) return false;
     bool any = false;
@@ -265,9 +255,9 @@ bool deliver_pending(gc_ctx* c) {
         }
         if (decrementer_pending()) {
             clear_decrementer();
-            deliver(c, 8);
+            deliver(c, kDecrementer);
         } else if (pi_cause() & pi_mask()) {
-            deliver(c, 4);
+            deliver(c, kExternalInterrupt);
         } else {
             break;
         }
@@ -276,16 +266,14 @@ bool deliver_pending(gc_ctx* c) {
     return any;
 }
 
-// Mario Party 4's jump buffer: lr, cr, r1, r2, pad, r13..r31, then f14..f31 and fpscr
-// (as mffs leaves it) as doubles.
+// Mario Party 4's jump buffer. The FPRs and fpscr, as mffs leaves it, are doubles.
 constexpr std::uint32_t kJmpLr = 0, kJmpCr = 4, kJmpSp = 8, kJmpToc = 12, kJmpGpr = 20, kJmpFpr = 96, kJmpFpscr = 240;
 
 bool stale(std::uint32_t buffer, const Resume& r) {
     return r.jmp_lr && (read32(buffer + kJmpLr) != r.jmp_lr || read32(buffer + kJmpSp) != r.jmp_sp);
 }
 
-// Drops the gcsetjmp resume points whose buffers were overwritten, as by a freed process,
-// and the fibers left without any.
+// Drops the resume points whose buffers were overwritten, as by a freed process, and the fibers left without any.
 void collect() {
     std::vector<Fiber*> loose;
     for (auto it = resumes.begin(); it != resumes.end();) {
@@ -340,9 +328,8 @@ std::atomic<std::uint64_t> idle_total_ns{0}, idle_gx_ns{0};
 IdleTime idle_time() { return {idle_total_ns.load(), idle_gx_ns.load()}; }
 
 namespace {
-// Development (GCRT_IDLE_WHY=1): idle time by what the guest's threads wait in, logged every
-// 10 s; a waiting thread is keyed by its priority, wait queue and the return addresses on its
-// saved stack.
+// GCRT_IDLE_WHY=1 logs every 10 s what the guest's threads waited in, keyed by priority, wait queue and the return
+// addresses on their saved stacks.
 std::string waiting_threads() {
     namespace ot = os_thread;
     std::string key;
@@ -387,8 +374,8 @@ void gcrt_fiber_main(void* p) {
     auto* f = static_cast<Fiber*>(p);
     gc_ctx* c = &f->regs;
     if (f->jmp) {
-        // gclongjmp branches to the buffer's lr with lr pointing there too: a function
-        // started this way starts over whenever it returns.
+        // gclongjmp branches to the buffer's lr with lr pointing there too, so the function starts over whenever
+        // it returns.
         for (;;) {
             c->lr = f->entry;
             gc_call(c, f->entry);
@@ -473,8 +460,8 @@ void hle_gclongjmp(gc_ctx* c) {
     fatal("gclongjmp returned");
 }
 
-// For code that only reconfigures the MMU or caches (RealMode with Config24MB/Config48MB
-// BAT setup): guest addresses are not translated, so there is nothing to do.
+// For code that only sets up the MMU or caches, as RealMode with Config24MB or Config48MB: guest addresses are
+// not translated.
 void hle_Nop(gc_ctx*) {}
 
 __attribute__((noinline)) void gc_safepoint(gc_ctx* c) {
@@ -487,7 +474,7 @@ __attribute__((noinline)) void gc_safepoint(gc_ctx* c) {
 __attribute__((noinline)) void gc_spin(gc_ctx* c) {
     gc_attn = 0;
     c->attn = 0;
-    // The guest is waiting: let the GP catch up with everything submitted so far.
+    // Lets the GP catch up with everything submitted so far.
     gx_flush();
     run_due_events();
     vi_guest_idle();

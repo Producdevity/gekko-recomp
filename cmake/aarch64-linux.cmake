@@ -1,5 +1,4 @@
-# Cross build for Linux AArch64 handhelds (Cortex-A53) with LLVM against a target sysroot.
-# Set GC_SYSROOT, GC_CLANG, GC_CLANGXX and GC_LLD.
+# Cross build for Cortex-A53 handhelds. Set GC_SYSROOT, GC_CLANG, GC_CLANGXX and GC_LLD.
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 foreach(required GC_SYSROOT GC_CLANG GC_CLANGXX GC_LLD)
@@ -14,7 +13,7 @@ set(CMAKE_ASM_COMPILER "${GC_CLANG}")
 set(CMAKE_C_COMPILER_TARGET aarch64-linux-gnu)
 set(CMAKE_CXX_COMPILER_TARGET aarch64-linux-gnu)
 set(CMAKE_ASM_COMPILER_TARGET aarch64-linux-gnu)
-# Cortex-A53 tuning with its multiply-accumulate (835769) and ADRP (843419) errata workarounds.
+# The -mfix flags work around errata 835769 (multiply-accumulate) and 843419 (ADRP).
 set(gc_cpu_flags "-mcpu=cortex-a53 -mfix-cortex-a53-835769")
 set(CMAKE_C_FLAGS_INIT "--no-default-config --gcc-toolchain=${GC_SYSROOT}/usr ${gc_cpu_flags}")
 set(CMAKE_CXX_FLAGS_INIT "--no-default-config --gcc-toolchain=${GC_SYSROOT}/usr ${gc_cpu_flags}")

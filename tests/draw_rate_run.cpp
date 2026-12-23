@@ -1,5 +1,3 @@
-// Draw rate (runtime/src/gx_starlet.cpp): a frame with a draw pass draws or not as
-// begin_draw_pass answered the game, any other frame by the GX thread's own rule.
 #include "gcrt/gx.hpp"
 #include "gcrt/gx_starlet.hpp"
 #include "gcrt/io.hpp"
@@ -24,7 +22,7 @@ void bp(std::uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8) byte(value >> shift & 0xFF);
 }
 void display_copy() { bp(0x52004000u); }
-// Frames drawn since the last call. Pads the last 32-byte burst with NOPs.
+// Since the last call. NOPs fill up the last 32-byte burst.
 unsigned drawn() {
     static std::uint64_t before = 0;
     for (int i = 0; i < 32; ++i) byte(0);
@@ -42,7 +40,7 @@ int main() {
     const std::unique_ptr<gcrt::GxBackend> every_frame(gcrt::starlet_backend(nullptr, {}));
     check(gcrt::begin_draw_pass() && gcrt::begin_draw_pass(), "without a rate every pass runs");
 
-    // No gap to wait for: only "never two in a row" holds frames back.
+    // No gap to wait for: only the rule against two frames in a row holds frames back.
     gcrt::StarletOptions options;
     options.draw_rate = 1000000000;
     const std::unique_ptr<gcrt::GxBackend> backend(gcrt::starlet_backend(nullptr, options));
@@ -67,7 +65,6 @@ int main() {
     for (int i = 0; i < 7; ++i) display_copy();
     check(drawn() == 4, "frames without a pass draw every second one");
 
-    // Whatever the GX thread would have done, also after a frame without a pass.
     unsigned passes = 0;
     for (int i = 0; i < 20; ++i) {
         const bool run = gcrt::begin_draw_pass();
@@ -81,7 +78,6 @@ int main() {
     }
     check(passes == 10, "every second pass runs");
 
-    // The answers stay with their frames when the GX thread runs behind.
     passes = 0;
     for (int i = 0; i < 9; ++i) {
         passes += gcrt::begin_draw_pass();
@@ -89,7 +85,6 @@ int main() {
     }
     check(drawn() == passes, "queued frames keep their answers");
 
-    // A requested pass waits for one to come, runs right after a drawn one, and runs once.
     while (!gcrt::begin_draw_pass()) display_copy();
     display_copy();
     drawn();
@@ -107,7 +102,6 @@ int main() {
     display_copy();
     check(drawn() == 1, "a frame requested earlier draws");
 
-    // A gap that is not over holds back any other pass.
     options.draw_rate = 1;
     const std::unique_ptr<gcrt::GxBackend> slow(gcrt::starlet_backend(nullptr, options));
     check(!gcrt::begin_draw_pass() && !gcrt::begin_draw_pass(), "passes wait for the gap");

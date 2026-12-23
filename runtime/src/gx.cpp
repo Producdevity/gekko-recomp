@@ -1,13 +1,7 @@
-// Write-gather pipe, command processor and pixel engine registers.
-//
-// CPU writes to 0xCC008000 gather into 32-byte bursts that land in main memory at the
-// CPU FIFO write pointer, as the hardware does: display lists recorded with
-// GXBeginDisplayList are just such a FIFO. While the command processor reads the CPU FIFO
-// (GP link and read enabled), each burst also goes to the backend. Synchronously, the
-// backend consumes it at once. With a GX thread (gx_init's threaded), the bytes queue to a
-// worker that runs the backend, like the console's GP reading its FIFO behind the CPU: the
-// guest waits only where the console's CPU observes GP results (CP status reads, EFB
-// access, a full queue), and draw-done and token events reach it as interrupts.
+// CPU writes gather into 32-byte bursts that land in main memory at the CPU FIFO write pointer; display lists are
+// recorded the same way. While the command processor reads that FIFO, the bursts also go to the backend: at once, or
+// queued to the GX thread (gx_init's threaded). The guest then waits only where a console's CPU observes the GP (CP
+// status reads, EFB access, a full queue), and draw-done and token events reach it as interrupts.
 #include "gcrt/gx.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
@@ -26,16 +20,22 @@
 namespace gcrt {
 namespace {
 
+enum : std::uint32_t {
+    CP_CONTROL = 0x02, CP_FIFO_BASE = 0x20, CP_FIFO_END = 0x24, CP_FIFO_DISTANCE = 0x30, CP_FIFO_WRITE = 0x34,
+    CP_FIFO_READ = 0x38,
+};
+constexpr std::uint16_t kReadEnable = 0x1, kGpLink = 0x10, kGpIdle = 0x0C;
+enum : std::uint16_t { PE_TOKEN_ENABLE = 0x1, PE_FINISH_ENABLE = 0x2, PE_TOKEN = 0x4, PE_FINISH = 0x8 };
+
 GxBackend* backend = nullptr;
 GxSyncStats sync_stats;
-// Token values whose interrupt handler has read the EFB: later interrupts with them take a
-// snapshot. Set on the guest thread, read on the GX thread.
+// Tokens whose interrupt handler has read the EFB; gx_token takes a snapshot for them. Set on the guest thread, read
+// on the GX thread.
 std::atomic<std::uint64_t> peek_tokens[1024];
 bool reads_efb(std::uint16_t token) { return peek_tokens[token >> 6].load(std::memory_order_relaxed) >> (token & 63) & 1; }
-// Per token value, the EFB pixels its handler read in its latest interrupt: bit 56 valid,
-// then y1, x1, y0, x0 (10 bits each, inclusive) above the token's 16 bits. Its snapshots
-// read back only that rectangle widened by kRegionMargin; reads outside it wait for the GX
-// thread and stay exact. GCRT_SNAPSHOT_FULL=1 reads back the whole EFB.
+// Per token, the EFB rectangle its handler read in its latest interrupt: bit 56 valid, then y1, x1, y0, x0 (10 bits
+// each, inclusive) above the token. Snapshots read back that rectangle widened by kRegionMargin; reads outside it
+// wait for the GX thread. GCRT_SNAPSHOT_FULL=1 reads back the whole EFB.
 constexpr int kRegionMargin = 32;
 std::atomic<std::uint64_t> peek_bounds[4096];
 void learn_bounds(std::uint16_t token, int x0, int y0, int x1, int y1) {
@@ -51,18 +51,17 @@ int token_snapshot(std::uint16_t token) {
     return backend->snapshot(x0 - kRegionMargin, y0 - kRegionMargin, x1 - x0 + 1 + 2 * kRegionMargin, y1 - y0 + 1 + 2 * kRegionMargin);
 }
 std::vector<std::uint8_t> pending;
-// Small enough that the backend has nearly caught up when the guest waits for draw done
-// (NSMBW World 1-1 on an H700: 32 KB 39.5 ticks/s, 4 KB 44.9).
+// Small, so that the backend has nearly caught up when the guest waits for draw done (NSMBW World 1-1 on an H700:
+// 32 KB 39.5 ticks/s, 4 KB 44.9).
 constexpr std::size_t kFeedThreshold = 4 * 1024;
-// The GP read pointer: the FIFO address after the last byte the backend consumed. Queued
-// bytes carry the address after them and the read-pointer epoch they were queued in.
+// The FIFO address after the last byte the backend consumed.
 std::atomic<std::uint32_t> gp_read{0};
 std::atomic<unsigned> gp_epoch{0};
 std::uint32_t pending_end = 0;
 
-// The GX thread: runs the backend on queued FIFO bytes and tasks, in order.
+// The GX thread.
 struct Worker {
-    // Bytes the guest may run ahead of the worker, about a frame of commands.
+    // How far the guest may run ahead: about a frame of commands.
     static constexpr std::size_t kQueueLimit = 512 * 1024;
     struct Item {
         std::vector<std::uint8_t> bytes;
@@ -128,17 +127,16 @@ struct CommandProcessor final : Device {
         regs[lo / 2] = static_cast<std::uint16_t>(v);
         regs[lo / 2 + 1] = static_cast<std::uint16_t>(v >> 16);
     }
-    bool linked() const { return (regs[1] & 0x11) == 0x11; }
-    // The read pointer (0x38) or read-write distance (0x30) of the linked FIFO, as far as
-    // the GX thread got, without waiting for it.
+    bool linked() const { return (regs[CP_CONTROL / 2] & (kReadEnable | kGpLink)) == (kReadEnable | kGpLink); }
+    // For the linked FIFO, as far as the GX thread got, without waiting for it.
     std::uint32_t progress(unsigned lo) {
         gx_flush();
         const std::uint32_t read = gp_read.load(std::memory_order_acquire);
-        if (lo == 0x38) return read;
-        const std::uint32_t write = pair(0x34), size = pair(0x24) + 32 - pair(0x20);
+        if (lo == CP_FIFO_READ) return read;
+        const std::uint32_t write = pair(CP_FIFO_WRITE), size = pair(CP_FIFO_END) + 32 - pair(CP_FIFO_BASE);
         return write >= read ? write - read : write + size - read;
     }
-    // A high half read latches the pointer for the low half read after it (GXGetFifoPtrs).
+    // A high half read latches the value for the low half read after it (GXGetFifoPtrs).
     std::uint32_t latch = 0;
     unsigned latched = 0;
     std::uint32_t read16(std::uint32_t o) override {
@@ -151,16 +149,16 @@ struct CommandProcessor final : Device {
             return high ? value >> 16 : value & 0xFFFF;
         }
         gx_drain();
-        if (o == 0x00) return 0x0C;          // GP idle for reads and commands
+        if (o == 0x00) return kGpIdle;
         return o < 0x80 ? regs[o / 2] : 0;
     }
     void write16(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x80) return;
         regs[o / 2] = static_cast<std::uint16_t>(v);
-        // A new read pointer (GXSetGPFifo): bytes still queued no longer move it.
-        if (o == 0x38 || o == 0x3A) {
+        // GXSetGPFifo: bytes still queued no longer move the read pointer.
+        if (o == CP_FIFO_READ || o == CP_FIFO_READ + 2) {
             gp_epoch.fetch_add(1, std::memory_order_relaxed);
-            gp_read.store(pair(0x38), std::memory_order_release);
+            gp_read.store(pair(CP_FIFO_READ), std::memory_order_release);
         }
     }
     std::uint32_t irq() override { return 0; }
@@ -169,9 +167,9 @@ struct CommandProcessor final : Device {
 struct PixelEngine final : Device {
     std::uint16_t regs[0x40] = {};
     std::uint16_t token = 0;
-    // The EFB snapshot of the delivered token, until its interrupt is acknowledged.
+    // For the delivered token, until its interrupt is acknowledged.
     int snapshot = -1;
-    // The pixels its handler has read so far (x0 > x1: none yet).
+    // What its handler has read so far (x0 > x1: nothing yet).
     int read_x0 = 1, read_y0 = 1, read_x1 = 0, read_y1 = 0;
     void note_read(int x, int y) {
         if (read_x0 > read_x1) { read_x0 = read_x1 = x; read_y0 = read_y1 = y; }
@@ -184,8 +182,7 @@ struct PixelEngine final : Device {
         snapshot = -1;
         gx_post([s] { backend->release_snapshot(s); });
     }
-    // Inside the token interrupt's handler: the token is pending with its interrupt enabled.
-    bool in_token_handler() const { return (regs[5] & 0x5) == 0x5; }
+    bool in_token_handler() const { return (regs[5] & (PE_TOKEN | PE_TOKEN_ENABLE)) == (PE_TOKEN | PE_TOKEN_ENABLE); }
     const char* name() const override { return "PE"; }
     std::uint32_t read16(std::uint32_t o) override {
         gx_flush();
@@ -195,20 +192,22 @@ struct PixelEngine final : Device {
     void write16(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x80) return;
         if (o == 0x0A) {
-            std::uint16_t status = regs[5] & 0xC;
-            status &= ~(v & 0xC);
-            regs[5] = static_cast<std::uint16_t>(status | (v & 0x3));
-            if ((v & 0x4) && snapshot >= 0) drop_snapshot();
+            std::uint16_t status = regs[5] & (PE_TOKEN | PE_FINISH);
+            status &= ~(v & (PE_TOKEN | PE_FINISH));
+            regs[5] = static_cast<std::uint16_t>(status | (v & (PE_TOKEN_ENABLE | PE_FINISH_ENABLE)));
+            if ((v & PE_TOKEN) && snapshot >= 0) drop_snapshot();
             release();
             interrupts_changed();
             return;
         }
         regs[o / 2] = static_cast<std::uint16_t>(v);
     }
-    // Events wait while an enabled PE interrupt is pending: the SDK handlers clear their
-    // bit by writing back the whole register, which would drop a second pending bit.
+    // Events wait while an enabled PE interrupt is pending: the SDK handlers acknowledge theirs by writing back the
+    // whole register, which would drop a second pending bit.
     std::deque<std::function<void()>> deferred;
-    bool blocked() const { return ((regs[5] & 0x4) && (regs[5] & 0x1)) || ((regs[5] & 0x8) && (regs[5] & 0x2)); }
+    bool token_irq() const { return (regs[5] & PE_TOKEN) && (regs[5] & PE_TOKEN_ENABLE); }
+    bool finish_irq() const { return (regs[5] & PE_FINISH) && (regs[5] & PE_FINISH_ENABLE); }
+    bool blocked() const { return token_irq() || finish_irq(); }
     void raise(std::function<void()> e) {
         if (blocked() || !deferred.empty()) deferred.push_back(std::move(e));
         else e();
@@ -222,8 +221,8 @@ struct PixelEngine final : Device {
     }
     std::uint32_t irq() override {
         std::uint32_t r = 0;
-        if ((regs[5] & 0x4) && (regs[5] & 0x1)) r |= PI_PE_TOKEN;
-        if ((regs[5] & 0x8) && (regs[5] & 0x2)) r |= PI_PE_FINISH;
+        if (token_irq()) r |= PI_PE_TOKEN;
+        if (finish_irq()) r |= PI_PE_FINISH;
         return r;
     }
 };
@@ -231,8 +230,7 @@ struct PixelEngine final : Device {
 CommandProcessor cp;
 PixelEngine pe;
 
-// Development (GCRT_GX_TRACE): recent gather bursts and CPU FIFO changes, printed when the
-// backend rejects the stream.
+// GCRT_GX_TRACE: recent gather bursts and CPU FIFO changes, printed when the backend rejects the stream.
 struct TraceEntry {
     char kind;
     std::uint32_t a, b, c;
@@ -279,9 +277,9 @@ struct Pipe final : GatherPipe {
         }
         set_cpu_fifo_write(wptr | wrap);
         if (linked) {
-            cp.set_pair(0x34, wptr);
-            cp.set_pair(0x38, wptr);
-            cp.set_pair(0x30, 0);
+            cp.set_pair(CP_FIFO_WRITE, wptr);
+            cp.set_pair(CP_FIFO_READ, wptr);
+            cp.set_pair(CP_FIFO_DISTANCE, 0);
             const std::size_t n = pending.size();
             pending.resize(n + 32 * count);
             std::memcpy(pending.data() + n, bytes, 32 * count);
@@ -356,7 +354,7 @@ void gx_trace_dump() {
 void gx_flush() {
     if (gc_gp.fill >= 32) gc_gather_burst();
     if (pending.empty()) return;
-    // Development (GCRT_GX_COST_NS): charge guest time per GX byte, to reproduce slow hosts.
+    // GCRT_GX_COST_NS: guest time charged per GX byte, to reproduce slow hosts.
     static const std::uint64_t cost = std::getenv("GCRT_GX_COST_NS") ? std::strtoull(std::getenv("GCRT_GX_COST_NS"), nullptr, 10) : 0;
     if (cost) {
         std::uint64_t ns = cost * pending.size();
@@ -421,7 +419,7 @@ void gx_before_dma(std::uint32_t physical, std::uint32_t size, bool write) {
 }
 
 namespace {
-// Pixel-engine events found by the GX thread reach the guest at its next safepoint.
+// From the GX thread, at the guest's next safepoint.
 void on_guest(std::function<void()> change) {
     if (worker && worker->on_worker()) {
         schedule_at(now_ns(), std::move(change));
@@ -431,9 +429,8 @@ void on_guest(std::function<void()> change) {
     }
 }
 
-// Guest thread: PE events in stream order. One with a snapshot waits until the snapshot is
-// read back, and later events wait behind it; after kSnapshotWait it is delivered anyway
-// and its handler's EFB reads wait for the readback instead.
+// PE events in stream order (guest thread). One with a snapshot waits for its readback, and later events wait behind
+// it. After kSnapshotWait it is delivered anyway, and its handler's EFB reads wait for the readback.
 constexpr std::uint64_t kSnapshotWait = 100000000;
 struct Ordered {
     int snapshot;
@@ -449,8 +446,8 @@ void pump() {
         Ordered& o = ordered.front();
         if (o.snapshot >= 0 && !backend->snapshot_ready(o.snapshot)) {
             if (now_ns() < o.deadline) {
-                // Readbacks land as later GPU work is submitted. With the GX thread idle
-                // (the guest waits for this token) none follows, so wait for the readback there.
+                // Readbacks land as later GPU work is submitted. None follows when the GX thread is idle because the
+                // guest waits for this token.
                 if (!o.forced && !gx_busy()) {
                     o.forced = true;
                     ++sync_stats.forced_tokens;
@@ -487,16 +484,14 @@ void deliver(int snapshot, std::function<void()> event) {
 void gx_draw_done() {
     on_guest([] {
         deliver(-1, [] {
-            pe.regs[5] |= 0x8;
+            pe.regs[5] |= PE_FINISH;
             interrupts_changed();
         });
     });
 }
 
-// Once a token's interrupt handler has read the EFB, interrupts with that token snapshot
-// it: the handler runs when the GPU has reached the token, as the console's interrupt
-// follows its GP, instead of the guest waiting at its first read for everything queued
-// since. Other tokens are delivered at once.
+// A token whose handler reads the EFB gets a snapshot, and its interrupt runs once the GPU has reached the token, as on
+// the console. The guest would otherwise wait at its first read for everything queued since.
 // GCRT_SYNC_LIVE=1 keeps the live reads, for A/B checks.
 void gx_token(std::uint16_t token, bool interrupt) {
     static const bool live = std::getenv("GCRT_SYNC_LIVE") != nullptr;
@@ -511,7 +506,7 @@ void gx_token(std::uint16_t token, bool interrupt) {
             pe.read_x0 = 1; pe.read_x1 = 0;
             if (snapshot >= 0) ++sync_stats.snapshot_tokens;
             if (interrupt) {
-                pe.regs[5] |= 0x4;
+                pe.regs[5] |= PE_TOKEN;
                 interrupts_changed();
             }
         });

@@ -1,5 +1,3 @@
-// Controller replies (runtime/src/si.cpp) in each format a game can poll for: how the C stick
-// and the triggers share the last four bytes.
 #include "gcrt/devices.hpp"
 #include "gcrt/input.hpp"
 #include "gcrt/io.hpp"

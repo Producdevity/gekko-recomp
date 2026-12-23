@@ -1,5 +1,3 @@
-// Processor state outside the per-thread register file: MSR, special registers,
-// time base, decrementer, locked-cache DMA, and dispatch of computed branches.
 #include <atomic>
 #include "gcrt/runtime.hpp"
 
@@ -40,20 +38,26 @@ void log(const char* format, ...) {
 }
 
 namespace {
+enum Spr : std::uint32_t {
+    SPR_DEC = 22, SPR_TBL = 268, SPR_TBU = 269, SPR_TBL_WRITE = 284, SPR_TBU_WRITE = 285, SPR_PVR = 287, SPR_GQR0 = 912,
+    SPR_HID2 = 920, SPR_WPAR = 921, SPR_DMAU = 922, SPR_DMAL = 923, SPR_HID0 = 1008,
+};
+constexpr std::uint32_t kDmaTrigger = 0x2, kDmaLoad = 0x10;
+
 std::uint32_t sprs[1024];
 std::uint64_t tb_offset = 0;          // timebase = ticks(now) + offset
-std::uint64_t dec_written_tb = 0;     // timebase when DEC was written
+std::uint64_t dec_written_tb = 0;
 std::uint32_t dec_value = 0xFFFFFFFFu;
 bool dec_armed = false;
 EventId dec_event = 0;
 bool dec_fired = false;
 
-// One entry per word from table_base, MEM1 included; pages stay untouched until written.
+// One entry per guest word from table_base; its pages stay unmapped until written.
 gc_func* table = nullptr;
 std::size_t table_size = 0, table_bytes = 0;
 std::uint32_t table_base = 0;
-// Indirect calls in front of the table, whose entries for a few hundred hot targets are spread
-// over megabytes and miss the cache and the TLB.
+// In front of the table, whose entries for a few hundred hot targets are spread over megabytes and miss the
+// cache and the TLB.
 struct Recent {
     std::uint32_t address;
     gc_func func;
@@ -62,9 +66,8 @@ Recent recent[2048];
 std::function<void()> module_sync;
 } // namespace
 
-// Virtual time for deterministic runs: guest time advances by kStepNs per loop back-edge
-// counted by the recompiled code, and jumps forward when every guest thread waits.
 namespace {
+// Per loop back-edge. When every guest thread waits, time jumps to the next event.
 constexpr std::uint64_t kStepNs = 20;
 std::uint64_t virtual_base = 1000000000ull, counted_steps = 0;
 }
@@ -88,7 +91,7 @@ void set_virtual_deadline(std::uint64_t when_ns) {
     std::uint64_t now = now_ns();
     gc_step_deadline = when_ns <= now ? gc_steps : gc_steps + (when_ns - now + kStepNs - 1) / kStepNs;
 }
-// Ticks per nanosecond: 81/2000 (40.5 MHz) on GameCube, 243/4000 (60.75 MHz) on Wii.
+// 40.5 MHz on a GameCube, 60.75 MHz on a Wii.
 std::uint64_t ns_to_ticks(std::uint64_t ns) {
     if (wii()) return ns / 4000 * 243 + ns % 4000 * 243 / 4000;
     return ns / 2000 * 81 + ns % 2000 * 81 / 2000;
@@ -137,7 +140,7 @@ static void write_dec(std::uint32_t value) {
     dec_fired = false;
     if (dec_event) cancel(dec_event);
     dec_event = 0;
-    // The exception is requested when the count passes zero into negative values.
+    // The exception is requested when the count goes negative.
     if (static_cast<std::int32_t>(value) < 0) {
         dec_fired = true;
         raise_attention();
@@ -151,9 +154,8 @@ static void write_dec(std::uint32_t value) {
     });
 }
 
-// Locked-cache DMA (HID2[LCE], DMA_U/DMA_L).
 static void locked_cache_dma() {
-    std::uint32_t u = sprs[922], l = sprs[923];
+    std::uint32_t u = sprs[SPR_DMAU], l = sprs[SPR_DMAL];
     std::uint32_t lines = ((u & 0x1F) << 2) | ((l >> 2) & 3);
     if (!lines) lines = 128;
     std::uint32_t mem = u & 0xFFFFFFE0u, cache = l & 0xFFFFFFE0u;
@@ -161,16 +163,16 @@ static void locked_cache_dma() {
     std::uint32_t bytes = lines * 32;
     if ((cache & 0x3FFF) + bytes > 0x4000) bytes = 0x4000 - (cache & 0x3FFF);
     if (!phys_ok(mem, bytes)) fatal("locked-cache DMA outside RAM: %08x", mem);
-    if (l & 0x10) std::memcpy(lc, phys(mem), bytes);     // LD: memory to cache
+    if (l & kDmaLoad) std::memcpy(lc, phys(mem), bytes);
     else std::memcpy(phys(mem), lc, bytes);
-    sprs[923] &= ~2u;
+    sprs[SPR_DMAL] &= ~kDmaTrigger;
 }
 
 void cpu_init(const Program& program) {
     std::memset(sprs, 0, sizeof sprs);
-    sprs[287] = 0x00083214;   // PVR: Gekko
-    sprs[1008] = 0x0011C464;  // HID0 as the IPL leaves it: caches and BHT enabled
-    sprs[920] = 0xE0000000;   // HID2: LSQE, WPE, PSE
+    sprs[SPR_PVR] = 0x00083214;    // Gekko
+    sprs[SPR_HID0] = 0x0011C464;   // as the IPL leaves it: caches and BHT enabled
+    sprs[SPR_HID2] = 0xE0000000;   // LSQE, WPE, PSE
     set_timebase(0);
     std::uint32_t lo = 0x80000000u, hi = 0x80000000u + kRamSize;
     for (unsigned i = 0; i < program.count; ++i) {
@@ -243,27 +245,27 @@ void gc_jump(gc_ctx* c, uint32_t target, uint32_t from) {
 
 uint32_t gc_mfspr(gc_ctx*, uint32_t n) {
     switch (n) {
-    case 22: return read_dec();
-    case 268: return static_cast<uint32_t>(timebase());
-    case 269: return static_cast<uint32_t>(timebase() >> 32);
-    case 921: return sprs[921] & ~1u;   // WPAR: gather buffer always drained
+    case SPR_DEC: return read_dec();
+    case SPR_TBL: return static_cast<uint32_t>(timebase());
+    case SPR_TBU: return static_cast<uint32_t>(timebase() >> 32);
+    case SPR_WPAR: return sprs[SPR_WPAR] & ~1u;   // the gather buffer always reads as drained
     default: return sprs[n & 1023];
     }
 }
 
 void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
     switch (n) {
-    case 912:
-        // Translated code handles psq with GQR0 as the float format, which the EABI keeps.
+    case SPR_GQR0:
+        // Translated code takes GQR0 for the float format, which the EABI keeps.
         if (value & 0x00070007u) fatal("GQR0 set to %08x: quantized formats in GQR0 are not supported", value);
         c->gqr[0] = value;
         return;
-    case 22: write_dec(value); return;
-    case 284: set_timebase((timebase() & 0xFFFFFFFF00000000ull) | value); return;
-    case 285: set_timebase((timebase() & 0xFFFFFFFFull) | (std::uint64_t(value) << 32)); return;
-    case 923:
-        sprs[923] = value;
-        if (value & 2) locked_cache_dma();
+    case SPR_DEC: write_dec(value); return;
+    case SPR_TBL_WRITE: set_timebase((timebase() & 0xFFFFFFFF00000000ull) | value); return;
+    case SPR_TBU_WRITE: set_timebase((timebase() & 0xFFFFFFFFull) | (std::uint64_t(value) << 32)); return;
+    case SPR_DMAL:
+        sprs[SPR_DMAL] = value;
+        if (value & kDmaTrigger) locked_cache_dma();
         return;
     default: sprs[n & 1023] = value; return;
     }
@@ -271,7 +273,7 @@ void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
 
 uint32_t gc_mftb(uint32_t tbr) {
     std::uint64_t t = timebase();
-    return tbr == 269 ? static_cast<uint32_t>(t >> 32) : static_cast<uint32_t>(t);
+    return tbr == SPR_TBU ? static_cast<uint32_t>(t >> 32) : static_cast<uint32_t>(t);
 }
 
 void hle_OSGetTime(gc_ctx* c) {

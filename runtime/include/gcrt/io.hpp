@@ -1,4 +1,3 @@
-// Hooks between the register dispatcher and the graphics pipeline.
 #pragma once
 
 #include "gcrt/recomp.h"
@@ -8,13 +7,11 @@
 
 namespace gcrt {
 
-// Writes to the CPU's write-gather pipe (0xCC008000), in program order.
-// The write-gather pipe behind 0xCC008000. Its open burst is gc_gp (recomp.h), which
-// recompiled stores append to directly; each full burst comes here.
+// The write-gather pipe at 0xCC008000. Recompiled stores append to gc_gp (recomp.h) directly.
 class GatherPipe {
 public:
     virtual ~GatherPipe() = default;
-    // Bytes stored to 0xCC008000 that gc_gather_store did not take, in order.
+    // For stores that gc_gather_store did not take.
     static void write(const std::uint8_t* bytes, std::size_t size) {
         for (std::size_t i = 0; i < size; ++i) {
             gc_gp.bytes[gc_gp.fill++] = bytes[i];
@@ -24,12 +21,11 @@ public:
     static std::size_t gathered() { return gc_gp.fill; }
     // count full 32-byte bursts, in order.
     virtual void burst(const std::uint8_t* bytes, std::size_t count) = 0;
-    // The CPU FIFO registers in the processor interface.
     virtual void set_cpu_fifo(std::uint32_t base, std::uint32_t end, std::uint32_t write) = 0;
     virtual std::uint32_t write_pointer() = 0;
 };
 
-// CPU access to the embedded framebuffer at 0xC8000000.
+// The embedded framebuffer at 0xC8000000.
 class EfbAccess {
 public:
     virtual ~EfbAccess() = default;

@@ -1,5 +1,4 @@
-// Dolphin's DSP interpreter (GPL-2.0-or-later, built from Starlet's tools/dsp_replay) as the
-// audio DSP, and the comparison of a host model against it. See dsp_lle.hpp.
+// Dolphin's DSP interpreter is GPL-2.0-or-later, built from Starlet's tools/dsp_replay.
 #include "dsp_lle.hpp"
 
 #include "gcrt/runtime.hpp"
@@ -35,8 +34,7 @@ namespace {
 constexpr std::uint64_t kDspHz = 81000000;   // CPU clock / 6
 constexpr std::uint64_t kSliceNs = 250000;
 
-// The model's and the LLE's outputs for the same CPU input: mails in order, interrupts per
-// render command, and every word each DMAs to main memory, paired by address in order.
+// Pairs mails in order, interrupts per render command, and each word DMAed to main memory by address, in order.
 // The CPU's mails are split into commands as Luigi's Mansion's microcode reads them.
 class Comparison {
 public:
@@ -72,9 +70,8 @@ public:
     void lle_dma(u32 address, const u16* words, u32 count) { dma_from(0, address, words, count); }
     void model_dma(u32 address, const u16* words, u32 count) { dma_from(1, address, words, count); }
 
-    // Data memory at a probe point. Luigi's Mansion's microcode keeps the voice index and
-    // type at 0x354 and 0x480, and command operands and loop state the model does not keep
-    // at 0x340-0x38F and 0x3A0-0x3A2.
+    // Luigi's Mansion's microcode keeps the voice index and type at 0x354 and 0x480; 0x340-0x38F and 0x3A0-0x3A2 hold
+    // operands and loop state the model does not keep.
     void probe(u16 pc, const u16* lle, const u16* model) {
         std::lock_guard<std::mutex> lock(mu_);
         Probe& p = probes_[pc];
@@ -106,7 +103,7 @@ public:
     }
     void set_voice_probe(u16 pc) { voice_pc_ = pc; }
 
-    // From the exit path, which may be another thread.
+    // Runs on the exit path, which may be another thread.
     void finish() {
         std::lock_guard<std::mutex> lock(mu_);
         if (finished_) return;
@@ -444,8 +441,7 @@ public:
     }
     void model_interrupt() override { compare_->model_interrupt(); }
     void model_dma(u32 address, const u16* words, u32 count) override { compare_->model_dma(address, words, count); }
-    // The LLE runs ahead of guest time to the model's probe point if needed; then the model
-    // continues from the LLE's data memory, so each difference shows where it starts.
+    // Steps the LLE to the model's probe point, past guest time if needed; the model then continues from its data memory.
     void model_checkpoint(u16* dram) override {
         if (!probing_) return;
         ++model_points_;
@@ -468,7 +464,6 @@ public:
         if (compare_) compare_->finish();
     }
 
-    // Host callbacks.
     void interrupt() {
         if (trace_) log("DSP LLE %.6f: interrupt (pc %04x)\n", now_ns() / 1e9, core_.DSPState().pc);
         if (compare_) compare_->lle_interrupt();
@@ -508,7 +503,6 @@ private:
         });
     }
 
-    // DSPCaptureLogger: the DSP's mails to the CPU, as the low half completes them.
     void step() {
         core_.GetInterpreter().RunCyclesThread(1);
         ++cycles_;
@@ -531,10 +525,6 @@ private:
     DSP::DSPCore core_;
     u64 origin_ = 0, cycles_ = 0;
     u16 mail_high_ = 0;
-    // GCRT_DSP_LLE_TRACE=1 logs mails and interrupts, 2 also DMA to main memory.
-    // GCRT_DSP_PROBE=PC,... (hex): lockstep data memory comparison at these microcode
-    // addresses, matched in order with the model's checkpoints; GCRT_DSP_PROBE_VOICE=PC
-    // names the per-voice one.
     std::vector<bool> probe_ = parse_probe();
     bool probing_ = compare_ && std::getenv("GCRT_DSP_PROBE"), hold_ = false;
     u64 lle_points_ = 0, model_points_ = 0;

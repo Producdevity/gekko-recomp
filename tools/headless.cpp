@@ -1,13 +1,13 @@
-// Runs a recompiled game without video or audio output: the GX stream is decoded but
-// not drawn. For bring-up and CPU profiling on any host.
+// Runs a recompiled game without video or audio output: the GX stream is decoded but not drawn.
 //
 //   gc-headless DISC [SECONDS]
 //
-// Input comes from GCRT_INPUT (timed script) or GCRT_NAV (a plan steered by guest-RAM
-// state, recorded with GCRT_NAV_RECORD); GCRT_WATCH and GCRT_RAM_DUMP read guest RAM. See
-// nav.hpp. On a Wii, pad port 1 is remote 1, upright or held as GCRT_REMOTE=sideways says
-// (gcrt::remote_from_pad). GCRT_SLOW_MS adds guest time per field in virtual-time runs; there, a run that
-// passes no field for 10 s of host time stops with the sampler's report (GCRT_SAMPLE).
+// GCRT_INPUT=SCRIPT (gcrt/input.hpp) or GCRT_NAV=PLAN (nav.hpp) drives port 1. On a Wii that is remote 1, upright or held as
+// GCRT_REMOTE=sideways says.
+// GCRT_WAV=FILE writes the audio as 16-bit stereo WAV.
+// GCRT_SLOW_MS=MS adds guest time to each field in virtual time, as on a slower CPU.
+// GCBE_BLOB names the image of translated code; GCBE_PERFMAP=1 writes a perf map.
+// A virtual-time run that passes no field for 10 s of host time stops with the sampler's report (GCRT_SAMPLE).
 #include "gcrt/gcrt.hpp"
 #include "gcrt/devices.hpp"
 #include "gcrt/dsp.hpp"
@@ -33,7 +33,6 @@
 
 namespace gcrt { void heap_monitor(); }
 
-// GCRT_WAV=FILE writes the audio interface output as 16-bit stereo WAV (header at exit).
 static std::FILE* wav = nullptr;
 static unsigned wav_rate = 32000;
 static std::uint64_t wav_frames = 0;
@@ -69,7 +68,6 @@ int main(int argc, char** argv) {
     gcrt::BootOptions options;
     options.disc = argv[1];
 #ifdef GCRT_TRANSLATED
-    // Translated code (gcbe): GCBE_BLOB names the image; GCBE_PERFMAP=1 writes a perf map.
     const char* blob = std::getenv("GCBE_BLOB");
     char load_error[256] = "set GCBE_BLOB to a translated code image";
     gcbe_program* translated = blob ? gcbe_load(blob, load_error, sizeof load_error) : nullptr;
@@ -97,7 +95,6 @@ int main(int argc, char** argv) {
         wav_frames += frames;
         std::fwrite(samples, 4, frames, wav);
     };
-    // GCRT_INPUT=SCRIPT presses buttons on port 1 (see gcrt/input.hpp).
     static gcrt::InputScript script;
     if (const char* text = std::getenv("GCRT_INPUT")) {
         std::string error;
@@ -108,7 +105,6 @@ int main(int argc, char** argv) {
     }
     static gcnav::Probe probe;
     if (!probe.init()) return 2;
-    // GCRT_NAV=PLAN drives port 1 from the game's state instead (see nav.hpp).
     static gcnav::Controller nav;
     static bool navigating = false;
     if (const char* plan = std::getenv("GCRT_NAV")) {
@@ -148,8 +144,6 @@ int main(int argc, char** argv) {
         fields_seen.store(field, std::memory_order_relaxed);
         gcrt::heap_monitor();
         probe.retrace((gcrt::now_ns() - boot_ns) / 1e9, field);
-        // GCRT_SLOW_MS=MS (virtual time): each field costs MS more guest time, as on a
-        // slower CPU, to see how scripted routes hold up when the game drops frames.
         static const double slow_ms = std::getenv("GCRT_SLOW_MS") ? std::atof(std::getenv("GCRT_SLOW_MS")) : 0;
         if (gcrt::virtual_time && slow_ms > 0) gcrt::advance_virtual_time(gcrt::now_ns() + static_cast<std::uint64_t>(slow_ms * 1e6));
         if (gcrt::virtual_time && gcrt::now_ns() - start >= static_cast<std::uint64_t>(seconds * 1e9)) {

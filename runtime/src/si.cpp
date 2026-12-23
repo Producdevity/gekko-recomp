@@ -1,5 +1,3 @@
-// Serial interface: four controller ports with standard controllers, command transfers
-// through the 128-byte I/O buffer and periodic polling into the input buffers.
 #include "gcrt/devices.hpp"
 #include "gcrt/runtime.hpp"
 
@@ -66,7 +64,7 @@ struct SerialInterface final : Device {
             interrupts_changed();
             break;
         case 0x38:
-            // Error bits are cleared by writing ones; WR copies the output buffers out.
+            // Error bits are cleared by writing ones.
             status &= ~(v & 0x0F0F0F0Fu);
             break;
         case 0x3C: exilk = v; break;
@@ -116,8 +114,7 @@ struct SerialInterface final : Device {
         interrupts_changed();
     }
 
-    // The game picks how the C stick, the triggers and the unused analog A and B share the last
-    // four bytes: the second byte of the poll command, 0 to 7.
+    // mode, the poll command's second byte: how the C stick, the triggers and analog A and B share the last four bytes.
     static void fill(const PadState& p, std::uint8_t mode, std::uint8_t* b) {
         const auto packed = [](std::uint8_t high, std::uint8_t low) { return static_cast<std::uint8_t>((high & 0xF0) | low >> 4); };
         b[0] = static_cast<std::uint8_t>((p.buttons >> 8) & 0x1F);

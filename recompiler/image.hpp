@@ -1,4 +1,3 @@
-// DOL executable image and function list inputs.
 #pragma once
 
 #include <cstdint>
@@ -16,9 +15,8 @@ struct Section {
 class Image {
 public:
     bool load_dol(const std::string& path, std::string& error);
-    // The main executable of a GameCube disc image (plain ISO/GCM).
+    // Plain ISO/GCM images only.
     bool load_disc(const std::string& path, std::string& error);
-    // A DOL already read into memory (from any disc format).
     bool load_dol_bytes(std::vector<std::uint8_t> bytes, std::string& error);
     bool contains(std::uint32_t address, std::uint32_t size = 4) const;
     bool in_text(std::uint32_t address) const;

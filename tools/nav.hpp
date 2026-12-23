@@ -42,7 +42,6 @@ inline float as_float(std::uint32_t w) {
     return f;
 }
 
-// One RAM location, reached through zero or more pointers.
 struct Expr {
     std::uint32_t base = 0;
     std::vector<std::uint32_t> offsets;   // after each dereference
@@ -58,7 +57,7 @@ struct Expr {
             type = body[colon + 1];
             body = body.substr(0, colon);
         }
-        // Leading '[' count is the number of dereferences: [[A]+o1]+o2.
+        // [[A]+o1]+o2 has two dereferences.
         std::size_t i = 0;
         while (i < body.size() && body[i] == '[') ++derefs, ++i;
         char* end = nullptr;
@@ -78,7 +77,7 @@ struct Expr {
         }
         return *p == 0 && std::strchr("whbfsxt", type);
     }
-    // Address of the value, 0 when a pointer on the way is not in RAM.
+    // 0 when a pointer on the way is not in RAM.
     std::uint32_t address() const {
         std::uint32_t a = base;
         for (int d = 0; d < derefs; ++d) {
@@ -93,7 +92,7 @@ struct Expr {
         if (!ram_address(a, size())) return 0;
         return type == 'h' ? gcrt::read16(a) : type == 'b' ? gcrt::read8(a) : gcrt::read32(a);
     }
-    // Stores the raw value (a float's bits for type f); false when the address is not in RAM.
+    // v is a float's bits for type f. False when the address is not in RAM.
     bool store(std::uint32_t v) const {
         std::uint32_t a = address();
         if (!ram_address(a, size())) return false;
@@ -110,7 +109,7 @@ struct Expr {
         default: return r;
         }
     }
-    // Up to 32 characters at the address; line breaks become spaces.
+    // Up to 32 characters; line breaks become spaces.
     std::string read_text() const {
         std::string t;
         std::uint32_t a = address();
@@ -146,7 +145,6 @@ inline std::vector<std::string> split(const std::string& s, char sep) {
     return out;
 }
 
-// GCRT_RAM_DUMP and GCRT_WATCH, called on every retrace.
 class Probe {
 public:
     bool init() {
@@ -239,10 +237,8 @@ private:
 // step_t (seconds in the current step); numbers may be hex. A text variable (type t) takes
 // NAME has WORD or NAME !has WORD.
 //
-// A failed check or timeout stops the run and prints the state, so a route never goes on
-// blind. Steering picks the closest of the eight full stick directions that input scripts
-// can express, so a recorded route replays exactly through GCRT_INPUT in the same build
-// and time mode.
+// Steering picks the closest of the eight full stick directions that input scripts can express, so a recorded route
+// replays exactly through GCRT_INPUT in the same build and time mode.
 class Controller {
 public:
     using Exit = std::function<void(int status)>;
@@ -277,7 +273,7 @@ public:
     }
     void on_exit(Exit e) { exit_ = std::move(e); }
 
-    // Called for each controller read of port 1 at guest time `seconds`.
+    // For each controller read of port 1, at guest time `seconds`.
     void apply(double seconds, gcrt::PadState& pad) {
         if (seconds < last_call_) seconds = last_call_;
         Output out = decide(seconds);
@@ -585,11 +581,10 @@ private:
         int best = 0;
         for (int k = 1; k < 8; ++k)
             if (error(k) < error(best)) best = k;
-        // Keep the held direction while it is within 30 degrees: fewer, longer presses.
+        // Hold the direction while it is within 30 degrees: fewer, longer presses.
         if (held_ >= 0 && seconds >= slide_until_ && error(held_) < 5461) best = held_;
-        // Blocked: no progress for 0.6 s. Leave at 45, 90 and then 135 degrees from the
-        // target direction (backing off around a corner), alternating sides, for 0.5 s
-        // each before going straight again.
+        // No progress for 0.6 s: leave at 45, 90 and then 135 degrees from the target direction (backing off around a corner),
+        // alternating sides, for 0.5 s each before going straight again.
         double dist = std::hypot(dx, dz);
         if (dist < best_dist_ - 8) best_dist_ = dist, moved_at_ = seconds, tries_ = 0;
         if (seconds - moved_at_ > 0.6) {
@@ -712,10 +707,8 @@ private:
     std::size_t index_ = static_cast<std::size_t>(-1);
     double step_start_ = 0, last_call_ = 0;
     bool finished_ = false, started_ = false;
-    // goto state
     double best_dist_ = -1, moved_at_ = 0, slide_until_ = 0, held_since_ = 0, camera_ = 0;
     int held_ = -1, tries_ = 0, slide_ = 0;
-    // recording
     std::FILE* record_ = nullptr;
     Output last_out_;
     bool have_last_ = false;

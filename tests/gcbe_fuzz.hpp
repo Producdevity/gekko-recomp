@@ -1,13 +1,7 @@
-// Differential test of the AArch64 backend against the C path: deterministic random Gekko
-// functions (straight-line code, forward branches, counted loops, conditional returns, calls
-// between functions and stores to the write-gather pipe) run with random register and memory states through both
-// translations; the resulting gc_ctx, memory and pipe must match bit for bit (outside exact mode,
-// the context's r5-r10 and f3-f8 after the outermost return are not compared).
-//
-// Register discipline: r1 stack, r10 data base, r11 small index; r9 is set from r10 at
-// function entry and after calls, and only moved by update-form accesses. Other registers are
-// random, except that after a call r5-r8 and f3-f8 are written before they are read: a callee
-// may change them without returning them (EABI), and translated calls leave them undefined.
+// Deterministic random Gekko functions for the differential test of the two translators.
+// r1 is the stack, r10 the data base and r11 a small index; r9 is set from r10 at function entry and after calls, and moved
+// only by update-form accesses. After a call r5-r8 and f3-f8 are written before they are read: a callee may change them
+// without returning them (EABI), and translated calls leave them undefined.
 #pragma once
 
 #include <cstdint>
@@ -49,8 +43,7 @@ public:
             at += static_cast<W>(f.code.size() * 4);
             fns.push_back(f);
         }
-        // Calls and jumps through LR and CTR: one leaf is reached only that way, the other also by a
-        // direct call.
+        // Calls and jumps through LR and CTR. One leaf is reached only that way, the other also by a direct call.
         auto append = [&](std::vector<W> code, bool leaf) {
             const W start = at;
             at += static_cast<W>(code.size() * 4);
@@ -136,7 +129,6 @@ private:
     static W bc(W bo, W bi, std::int32_t off, W lk = 0) { return (16u << 26) | (bo << 21) | (bi << 16) | (W(off) & 0xFFFC) | lk; }
     static W spr(W op, W rs, W n) { return x(rs, n & 31, n >> 5, op); }
 
-    // A memory operand (base, displacement) inside the data buffer or the stack area.
     void mem(W& base, std::int32_t& disp, unsigned align, bool leaf_stack) {
         unsigned which = pick(3);
         if (which == 0) { base = 10; disp = static_cast<std::int32_t>(pick(0x400) & ~(align - 1)) - 0x200; }
@@ -284,7 +276,6 @@ private:
         }
     }
 
-    // One single-precision op consuming fa/fb/fc and writing fd.
     W single_op(W fd, W fa, W fb, W fc) {
         switch (pick(11)) {
         case 10: return a(59, fd, fa, fb, fc, 28 + pick(4));             // fmsubs fmadds fnmsubs fnmadds
@@ -321,7 +312,6 @@ private:
         }
     }
 
-    // Straight-line block with optional structure (branches, loops, conditional returns, calls).
     void body(std::vector<W>& c, bool leaf, unsigned length) {
         for (unsigned n = 0; n < length; ++n) {
             unsigned kind = pick(100);
@@ -445,8 +435,7 @@ private:
         return c;
     }
 
-    // Stores to the write-gather pipe through one register, in and after loops and branches; now
-    // and then a path moves it, so that the address is known on one way into a block only.
+    // Now and then a path moves the pipe register, so its address is known on only one way into a block.
     void pipe_stores(std::vector<W>& c, unsigned length) {
         for (unsigned n = 0; n < length; ++n) {
             static const W stores[] = {36, 44, 38, 52, 54};   // stw sth stb stfs stfd

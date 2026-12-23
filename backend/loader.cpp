@@ -1,6 +1,3 @@
-// Loader for translated code images: maps the code executable, binds runtime imports and
-// builds the guest function table. Also provides the out-of-line helpers the translated
-// code calls for rare paths.
 #include "gcbe/loader.h"
 
 #include "gcbe/blob.h"
@@ -42,13 +39,13 @@ void gcbe_psq_st(gc_ctx* c, uint32_t ea, uint32_t w, uint32_t i, double ps0, dou
     gc_psq_st(c, gc_mem, ea, w, i, ps0, ps1);
 }
 
-// Registers of translated code at a replaced access, as gcbe_io_stub saves them.
+// Translated code's registers at a patched access, as gcbe_io_stub saves them.
 struct gcbe_registers {
     std::uint64_t x[32];            // x[31]: the condition flags
     std::uint64_t v[32][2];
 };
 void gcbe_io_stub();
-// Performs the access instruction *word, whose address is a hardware register, for that code.
+// Performs the access *word, which reached a hardware register.
 void gcbe_io_access(gcbe_registers* r, const std::uint32_t* word);
 
 } // extern "C"
@@ -95,15 +92,15 @@ const Symbol kRuntime[] = {
     {"hle_DrawPass", (const void*)&hle_DrawPass}, {"hle_MapCapture", (const void*)&hle_MapCapture},
 };
 
-// Accesses that reach a hardware register without a check (Options::io_faults) fault; on_fault
-// replaces the instruction with a branch to a stub that calls gcbe_io_access:
+// An unchecked access that reaches a hardware register (Options::io_faults) faults; on_fault
+// replaces it with a branch to a stub:
 //   str x30, [sp, #-16]!; ldr x30, 1f; blr x30; ldr x30, [sp], #16; b next; .word access; 1: .quad gcbe_io_stub
 constexpr std::size_t kStub = 32, kStubs = 8192;
 struct Region { std::uint8_t* code; std::size_t size; std::uint8_t* stubs; std::size_t room, used; Region* next; };
 std::atomic<Region*> regions{nullptr};   // images are never unmapped
 
 struct Access { bool load, vector; unsigned size, rt; std::uint8_t* at; std::uint32_t ea; };
-// Decodes a guest access: [Xn, Wm, UXTW] or an offset from a host address.
+// Takes [Xn, Wm, UXTW] or an offset from a host address; false when it does not reach a hardware register.
 bool decode_access(std::uint32_t w, const std::uint64_t* x, Access& a) {
     const unsigned rn = (w >> 5) & 31, opc = (w >> 22) & 3;
     const unsigned bytes = 1u << (w >> 30);
@@ -190,7 +187,7 @@ void watch_accesses(std::uint8_t* code, std::size_t size, std::uint8_t* stubs) {
 const void* resolve(const std::string& name) {
     for (const auto& s : kRuntime)
         if (name == s.name) return s.address;
-    // hle_ and wrap_ replacements live in the runtime or the port's own sources.
+    // hle_ and wrap_ replacements may be in the port's own sources.
     return dlsym(RTLD_DEFAULT, name.c_str());
 }
 
@@ -235,7 +232,7 @@ asm(".text\n.p2align 2\n.globl " GCBE_NAME(gcbe_io_stub) "\n" GCBE_NAME(gcbe_io_
 extern "C" void gcbe_io_access(gcbe_registers* r, const std::uint32_t* word) {
     Access a;
     if (!decode_access(*word, r->x, a)) {
-        // The same instruction reaches memory as well: the pointer varies.
+        // The pointer varies: this time it is in memory.
         std::uint64_t* value = a.vector ? r->v[a.rt] : &r->x[a.rt];
         std::uint64_t zero = 0;
         if (!a.vector && a.rt == 31) value = &zero;
@@ -243,7 +240,7 @@ extern "C" void gcbe_io_access(gcbe_registers* r, const std::uint32_t* word) {
         else std::memcpy(a.at, value, a.size);
         return;
     }
-    // Translated code holds the bytes as they lie in guest memory.
+    // Translated code expects the value in guest byte order.
     if (a.load) {
         std::uint64_t v = a.size == 8 ? __builtin_bswap64(gcbe_io_read64(a.ea)) : a.size == 4 ? __builtin_bswap32(gc_io_read32(a.ea))
                         : a.size == 2 ? __builtin_bswap16(gc_io_read16(a.ea)) : gc_io_read8(a.ea);

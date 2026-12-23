@@ -1,5 +1,5 @@
-// Runs the differential test program through the C path (linked) and the AArch64 backend
-// (loaded from the image given on the command line) and compares the results.
+// Runs the differential test program through the linked C code and through IMAGE from gcbe, and compares registers, memory
+// and the write-gather pipe bit for bit.
 // Usage: gc-gcbe-fuzz IMAGE SEED [STATES]
 #include "gcbe_fuzz.hpp"
 
@@ -96,8 +96,7 @@ void restore(const std::vector<std::uint8_t>& s) {
     }
 }
 
-// NaN sign and payload depend on how the C compiler folded the expression (it may turn
-// fma(1.0, c, -b) into c - b); they are not compared.
+// NaN sign and payload depend on how the C compiler folded the expression (fma(1.0, c, -b) may become c - b).
 bool is_nan64(std::uint64_t v) { return (v & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (v & 0xFFFFFFFFFFFFFull); }
 bool is_nan32(std::uint32_t v) { return (v & 0x7F800000u) == 0x7F800000u && (v & 0x7FFFFFu); }
 bool same_fp(double x, double y) {
@@ -115,9 +114,8 @@ void default_nans(bool on) {
 #endif
 }
 
-// After a return, callers see only the return set of the volatile values (r1-r4, r13, f1, f2,
-// SO, OV). The C path also stores volatile values at its calls, where the backend stores only
-// those that something may read. Exact mode synchronises everything and compares them too.
+// Callers see only the return set of the volatile values. The C path also stores volatile values at its calls, where the
+// backend stores only those that something may read.
 void contract_view(gc_ctx& backend, const gc_ctx& c) {
 #ifndef GCBE_FUZZ_EXACT
     backend.r[0] = c.r[0];
@@ -153,7 +151,7 @@ bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint
         auto be32 = [](const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; };
         std::uint32_t x = be32(&a[o]), y = be32(&b[o]);
         if (is_nan32(x) && is_nan32(y)) continue;
-        // Double NaNs: the differing word is either half of an 8-byte value.
+        // The differing word may be either half of a double NaN.
         auto nan64_at = [&](const std::vector<std::uint8_t>& m, std::size_t at) {
             return is_nan64((std::uint64_t(be32(&m[at])) << 32) | be32(&m[at + 4]));
         };
@@ -308,8 +306,8 @@ int main(int argc, char** argv) {
             bool ctx_ok = same_ctx(a, b), mem_ok = same_memory(mem_c, mem_b, o);
             const bool pipe_ok = same_pipe(pipe_c, pipe_b);
             if (ctx_ok && mem_ok && pipe_ok) continue;
-            // The bits of a NaN, which depend on the operand order, may have reached other values.
-            // Then a path differs from itself with default NaNs.
+            // A NaN's bits depend on the operand order and may have reached other values. If so, a path differs from itself
+            // with default NaNs.
             gc_ctx c = init, d = init;
             default_nans(true);
             const auto nan_c = run_c(c), nan_b = run_backend(d);

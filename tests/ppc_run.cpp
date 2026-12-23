@@ -1,4 +1,3 @@
-// Runs the recompiled instruction tests and checks their results.
 #include "ppc_tests.hpp"
 
 #include "gcrt/io.hpp"

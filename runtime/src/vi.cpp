@@ -1,13 +1,8 @@
-// Video interface: beam position, display interrupts and the framebuffer registers.
-// The beam runs on the host clock: 525 lines per 1/29.97 s (NTSC) or 625 per 1/25 s (PAL);
-// each enabled display interrupt fires when the beam reaches its line.
-// With a retrace wait site (the return address in the frame where the engine sleeps for the
-// retrace; the port's, or GCRT_VI_WAIT=hex) the retrace slips: an interrupt that falls due while
-// no guest thread sleeps there is held until one does, at most kHoldFields longer than the delay it
-// started with. Shorter frames after it make up for the delay, kCatchUp per retrace; the beam moves
-// on by what exceeds kCatchUp + kOwed. A frame that overruns then costs at most the overrun instead
-// of a whole field.
-// GCRT_VI=lock, and virtual time, keep the beam on the host clock.
+// The beam runs on the host clock and each enabled display interrupt fires when it reaches its line.
+// With a retrace wait site (BootOptions::retrace_wait, or GCRT_VI_WAIT=hex) the retrace slips: one that falls due
+// while no guest thread sleeps there is held until one does, at most kHoldFields longer, and shorter frames
+// after it make up the delay. A frame that overruns then costs its overrun instead of a whole field.
+// GCRT_VI=lock and virtual time turn this off.
 #include "gcrt/devices.hpp"
 #include "gcrt/os_thread.hpp"
 #include "gcrt/runtime.hpp"
@@ -17,6 +12,8 @@
 
 namespace gcrt {
 namespace {
+
+constexpr std::uint32_t kComponentCableStatus = 0x6E;
 
 struct VideoInterface final : Device {
     std::uint16_t regs[0x80] = {};
@@ -29,12 +26,12 @@ struct VideoInterface final : Device {
     RetraceHook hook;
     std::uint32_t wait_site = 0;   // nonzero: slip
     bool held = false;
-    // seen_waiting: when a due retrace last found the guest at wait_site. Retraces are held
-    // only within two frames of it, so a screen that waits elsewhere stays on the clock.
+    // When a due retrace last found the guest at wait_site. Retraces are held only within two frames of it,
+    // so a screen that waits elsewhere stays on the clock.
     std::uint64_t seen_waiting = 0;
-    // The guest going idle ends a hold (vi_guest_idle); the poll is for other threads that keep it busy.
+    // For guest threads that stay busy; otherwise vi_guest_idle ends the hold.
     static constexpr std::uint64_t kPollNs = 1000000;
-    // Fields a retrace is held at most. One is too few: a drawn tick can take over two fields.
+    // One is too few: a drawn tick can take over two fields.
     static constexpr unsigned kHoldFields = 2;
     static constexpr std::uint64_t kCatchUp = 14000000;   // below a field, so the next one is still to come
     static constexpr std::uint64_t kOwed = 20000000;
@@ -61,7 +58,7 @@ struct VideoInterface final : Device {
             std::uint32_t hlw = regs[3] & 0x1FF;
             return static_cast<std::uint32_t>(t * (hlw ? hlw * 2 : 858) / line_ns()) + 1;
         }
-        case 0x6E: return 0;   // no component cable
+        case kComponentCableStatus: return 0;
         default: return regs[o / 2];
         }
     }
@@ -81,7 +78,7 @@ struct VideoInterface final : Device {
         return 0;
     }
 
-    // The next display interrupt line after last_line; one that passed since then is due at once.
+    // A line that passed since last_line is due at once.
     void arm() {
         if (next) cancel(next);
         next = 0;
@@ -105,8 +102,7 @@ struct VideoInterface final : Device {
         next = schedule_at(best, [this] { fire(); });
     }
 
-    // A guest thread sleeps with wait_site two frames up from its saved stack pointer
-    // (OSSleepThread's caller). Runs as a scheduled event, on the guest thread.
+    // wait_site is two frames up from the thread's saved stack pointer: OSSleepThread's caller's caller.
     bool engine_waiting() const {
         bool found = false;
         os_thread::each_waiting([&](std::uint32_t t) { found = found || os_thread::return_address(t, 2) == wait_site; });
@@ -124,7 +120,7 @@ struct VideoInterface final : Device {
         return false;
     }
 
-    // The guest waited for the retrace that came `late`: the beam stands as far ahead of it as the next one can make up.
+    // Sets the beam back by `late`, less what the next frame can make up.
     void slip(std::uint64_t late) {
         behind = std::min(late + owed, kCatchUp);
         owed = std::min(late + owed - behind, kOwed);
@@ -165,7 +161,7 @@ struct VideoInterface final : Device {
             std::uint16_t& hi = regs[0x18 + n * 2];
             if (!(hi & 0x1000)) continue;
             std::uint32_t vct = hi & 0x3FF;
-            // Lines passed since the last check, allowing for the frame wrapping.
+            // The frame may have wrapped since the last check.
             bool passed = last_line <= line ? (vct > last_line && vct <= line) : (vct > last_line || vct <= line);
             if (passed || vct == line) {
                 hi |= 0x8000;
@@ -182,7 +178,7 @@ struct VideoInterface final : Device {
         arm();
     }
 
-    // Physical address of the top field's framebuffer.
+    // Physical address of the top field.
     std::uint32_t framebuffer() const {
         std::uint32_t tfbl = (std::uint32_t(regs[0x1C / 2]) << 16) | regs[0x1E / 2];
         std::uint32_t a = tfbl & 0x00FFFFFF;

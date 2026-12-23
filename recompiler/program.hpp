@@ -1,6 +1,3 @@
-// Builds the recompiler's Program (function list, configuration, code pointers) from a DOL
-// image, a dtk symbols list and the per-game configuration. Shared by gekko-recomp and the
-// on-device AArch64 backend.
 #pragma once
 
 #include "emit.hpp"
@@ -15,7 +12,7 @@ namespace gcr {
 struct ProgramOptions {
     bool check_returns = false;
     bool exact = false;
-    bool natives = true;   // replace recognised SDK functions (natives.hpp)
+    bool natives = true;   // replace the functions natives.hpp recognises
 };
 
 bool build_program(const Image& image, const std::vector<FunctionSymbol>& symbols, const Config& config,

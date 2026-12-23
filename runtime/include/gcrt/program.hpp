@@ -1,5 +1,4 @@
-// The guest code the runtime runs: compiled into the executable at build time
-// (linked_program) or translated on the device and loaded (gcbe_load).
+// Guest code: compiled into the executable (linked_program) or translated on the device (gcbe_load).
 #pragma once
 
 #include "gcrt/recomp.h"
@@ -14,7 +13,7 @@ struct Program {
     std::uint64_t dol_hash = 0;   // FNV-1a of the DOL the code was made from
 };
 
-// The table gekko_recompile compiled into this executable; defined in the game library.
+// The table gekko_recompile compiled into this executable.
 Program linked_program();
 
 } // namespace gcrt

@@ -32,8 +32,8 @@ struct DiscoveryStats {
     unsigned demoted = 0;            // pointer or gap starts later found to be jump table cases
 };
 
-// An address in the DOL's text that REL modules reach: a branch target (call) or an address
-// they take (a pointer). The DOL alone cannot show a function that only modules call.
+// An address in the DOL's text that a REL module branches to (call) or takes. Functions that only
+// modules call leave no trace in the DOL.
 struct ModuleEntry {
     std::uint32_t address = 0;
     bool call = false;
@@ -43,15 +43,14 @@ struct ModuleEntry {
 std::vector<Discovered> discover_functions(const Image&, DiscoveryStats* stats = nullptr,
                                            const std::vector<ModuleEntry>& module_entries = {});
 
-// Entries of the EABI register save and restore helpers (_savegpr_N, _restfpr_N...): each
-// instruction of a run of stw/lwz/stfd/lfd rN..r31 off r11 ending in blr, with the run's end.
-// A REL module may call one that the DOL itself never calls.
+// Entries of the EABI save and restore helpers (_savegpr_N, _restfpr_N...): every instruction of
+// a run of stw/lwz/stfd/lfd rN..r31 off r11 ending in blr. Modules may call ones the DOL never does.
 struct Entry {
     std::uint32_t address = 0, end = 0;
 };
 std::vector<Entry> register_save_entries(const Image&);
 
-// As dtk symbols: fn_ADDR names, sizes from the extents.
+// Named fn_ADDR, as dtk does.
 std::vector<FunctionSymbol> discovered_symbols(const std::vector<Discovered>&);
 
 } // namespace gcr

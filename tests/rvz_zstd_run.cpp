@@ -1,7 +1,4 @@
-// The test RVZ writer against Starlet's reader, which the runtime reads discs with:
-// uncompressed and Zstandard images of a synthetic disc read back byte for byte, including
-// stored groups inside a compressed image, all-zero groups and a partial last group;
-// bzip2/LZMA images are refused with a clear message.
+// The test RVZ writer against Starlet's reader.
 #include "rvz_writer.hpp"
 #include "starlet/disc/image.hpp"
 
@@ -19,8 +16,7 @@ void check(bool ok, const std::string& what) {
     }
 }
 
-// Reads the whole image in uneven pieces that cross group boundaries; a read past the end
-// must fail.
+// In uneven pieces that cross group boundaries; a read past the end must fail.
 bool same(const std::string& path, const std::vector<std::uint8_t>& iso, std::string& error) {
     std::unique_ptr<starlet::disc::DiscImage> disc;
     std::vector<std::uint8_t> got(iso.size());
@@ -76,7 +72,6 @@ int main(int argc, char** argv) {
     check(rvzw::recompress(plain, 9, again, error), "recompress: " + error);
     check(same(again, iso, error), "recompressed RVZ reads back: " + error);
 
-    // A bzip2/LZMA image is refused, naming the method and the supported alternatives.
     for (std::uint32_t method : {2u, 3u, 4u}) {
         std::FILE* f = std::fopen(zstd.c_str(), "r+b");
         std::uint8_t head[0x48 + 0xDC];

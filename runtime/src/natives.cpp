@@ -1,7 +1,5 @@
-// Host implementations of SDK functions the recompilers recognise by their code
-// (recompiler/natives.hpp). Each gives the results of the instruction sequence it replaces:
-// the same operations in the same order, rounded where the guest rounds, with fused
-// multiply-adds as the translated code issues them (addend, then the two factors).
+// Host versions of the SDK and game functions in recompiler/natives.hpp, equal to the guest code to the bit: the same
+// operations in the same order, rounded and fused where the guest does, with the registers it leaves behind.
 #include "gcrt/recomp.h"
 #include "gcrt/runtime.hpp"
 
@@ -18,33 +16,32 @@
 #include <string>
 #include <thread>
 
-// Products and sums stay separate operations unless the guest fuses them (std::fma).
+// The guest's separate multiplies and adds must not be fused.
 #pragma clang fp contract(off)
 
 using gcrt::host;
 
 namespace {
 
-// One paired-single register: ps0 in lane 0, ps1 in lane 1.
+// ps0 in lane 0, ps1 in lane 1.
 using Pair = float64x2_t;
 
 std::uint8_t* matrix(std::uint32_t ea, std::uint32_t size) {
     if (gc_is_io(ea) || gc_is_io(ea + size - 1)) gcrt::fatal("matrix at hardware address %08x", ea);
     return host(ea);
 }
-// psq_l with a float GQR: two big-endian singles.
+// psq_l with a float GQR.
 Pair load(const std::uint8_t* p) { return vcvt_f64_f32(vreinterpret_f32_u8(vrev32_u8(vld1_u8(p)))); }
 // psq_st with a float GQR.
 void store(std::uint8_t* p, Pair v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(vcvt_f32_f64(v)))); }
-// Paired-single results are rounded to single precision.
+// Rounds as paired-single results are.
 Pair rs(Pair v) { return vcvt_f64_f32(vcvt_f32_f64(v)); }
 // ps_muls0/ps_muls1: a * c[lane].
 template <int L> Pair muls(Pair a, Pair c) { return rs(vmulq_laneq_f64(a, c, L)); }
 // ps_madds0/ps_madds1: a * c[lane] + b.
 template <int L> Pair madds(Pair a, Pair c, Pair b) { return rs(vfmaq_laneq_f64(b, a, c, L)); }
 
-// Scalar forms for the vector helpers: one single held in a double, as the FPRs hold them.
-// Callers check each vector once (vec), then read and write its host bytes directly.
+// Scalar forms hold a single in a double, as the FPRs do. Callers check each vector once, with vec.
 double rs1(double x) { return static_cast<double>(static_cast<float>(x)); }
 float lf(const std::uint8_t* p) {
     std::uint32_t w;
@@ -60,27 +57,23 @@ P psq_l(const std::uint8_t* p) { return {lf(p), lf(p + 4)}; }
 void psq_st(std::uint8_t* p, P v) { sf(p, v.ps0); sf(p + 4, v.ps1); }
 void set_f(gc_ctx* c, unsigned n, P v) { c->f[n] = v.ps0; c->ps1[n] = v.ps1; }
 std::uint8_t* vec(std::uint32_t ea) { return matrix(ea, 12); }
-// A small-data constant (r2-relative), read through the guest address map.
 double lfs(std::uint32_t ea) { return static_cast<double>(gc_u2f(gcrt::read32(ea))); }
-// Two big-endian singles as a NEON pair, and back.
 float32x2_t load2(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
 void store2(std::uint8_t* p, float32x2_t v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(v))); }
 
-// Guest singles and words for the reverb, through the guest address map in program order.
+// For the reverb, through the guest address map in program order.
 float ldf(std::uint32_t ea) { return gc_u2f(gc_ld32(gc_mem, ea)); }
 void stf(std::uint32_t ea, float v) { gc_st32(gc_mem, ea, gc_f2u(v)); }
 std::uint32_t ldw(std::uint32_t ea) { return gc_ld32(gc_mem, ea); }
 void stw(std::uint32_t ea, std::uint32_t v) { gc_st32(gc_mem, ea, v); }
-// fctiwz as the backend issues it: truncation that saturates, NaN to 0x80000000.
+// Saturates, and turns NaN into 0x80000000.
 std::uint32_t fctiwz(float v) {
     if (std::isnan(v) || v < -2147483648.0f) return 0x80000000u;
     if (v >= 2147483648.0f) return 0x7FFFFFFFu;
     return static_cast<std::uint32_t>(static_cast<std::int32_t>(v));
 }
 
-// MSL's sinf and cosf as Super Mario Sunshine compiles them (trigf.c): each single-precision
-// operation rounds to single and each fused multiply-add is a double fma rounded to single, in
-// the compiled order. Callers observe f1 and the LR save word only.
+// MSL's sinf and cosf (trigf.c) as Super Mario Sunshine compiles them. Callers observe only f1 and the LR save word.
 constexpr std::uint32_t kFourOverPiM1 = 0x803E67C8u, kSinCosOnQuadrant = 0x803AB2C4u, kSinCosPoly = 0x803AB2E4u;
 double madds(double a, double c, double b) { return gc_rs(std::fma(a, c, b)); }
 double poly(unsigned i) { return lfs(kSinCosPoly + 4 * i); }
@@ -128,31 +121,32 @@ void hle_cosf(gc_ctx* c) {
     set_f1(c, gc_rs(t * quadrant(r.n, 1)));
 }
 
-// Both round to nearest, so the result is the same to the bit.
+constexpr std::uint32_t kFloatNan = 0x80429BB8;   // __float_nan
+constexpr std::uint32_t kEdom = 33;
+
+// MSL's e_sqrt.c rounds to nearest too.
 void hle_sqrt(gc_ctx* c) {
     const double x = c->f[1];
     const std::uint32_t errno_at = c->r[13] - 18072;
     if (!std::isfinite(x)) {
-        gcrt::write32(errno_at, 33);   // EDOM, for infinity too
+        gcrt::write32(errno_at, kEdom);   // for infinity too
         c->f[1] = x * x + x;
     } else if (x < 0) {
-        gcrt::write32(errno_at, 33);
-        set_f1(c, lfs(0x80429BB8u));
+        gcrt::write32(errno_at, kEdom);
+        set_f1(c, lfs(kFloatNan));
     } else {
         c->f[1] = std::sqrt(x);
     }
 }
 
-// PSMTXConcat(a = r3, b = r4, ab = r5): ab = a * b for 3x4 matrices. The guest code loads
-// every element before its first store, so aliased arguments behave the same. f1 and f2 are
-// left as the guest code leaves them.
+// ab = a * b for 3x4 matrices. The guest loads every element before its first store, so arguments may alias.
 void hle_PSMTXConcat(gc_ctx* c) {
     const std::uint8_t* a = matrix(c->r[3], 48);
     const std::uint8_t* b = matrix(c->r[4], 48);
     std::uint8_t* ab = matrix(c->r[5], 48);
     const Pair a0 = load(a), a1 = load(a + 8), a2 = load(a + 16), a3 = load(a + 24), a4 = load(a + 32), a5 = load(a + 40);
     const Pair b0 = load(b), b1 = load(b + 8), b2 = load(b + 16), b3 = load(b + 24), b4 = load(b + 32), b5 = load(b + 40);
-    const Pair unit = {0.0, 1.0};   // the SDK's Unit01 constant
+    const Pair unit = {0.0, 1.0};   // the SDK's Unit01
     Pair r0 = muls<0>(b0, a0), r1 = muls<0>(b1, a0), r2 = muls<0>(b0, a2), r3 = muls<0>(b1, a2);
     r0 = madds<1>(b2, a0, r0);
     r2 = madds<1>(b2, a2, r2);
@@ -183,10 +177,8 @@ void hle_PSMTXConcat(gc_ctx* c) {
     c->ps1[2] = vgetq_lane_f64(r4, 1);
 }
 
-// PSVECAdd(a = r3, b = r4, ab = r5) and PSVECSubtract: xy as a pair, then z (W=1 loads
-// leave ps1 = 1.0, which the W=1 store drops). Returns with f2 = a.xy, as the guest does.
-// A single-precision sum of two singles equals their double sum rounded once, so the pair
-// arithmetic runs in single precision.
+// The guest's W=1 loads leave ps1 = 1.0, which the W=1 store drops. A single-precision sum of two singles equals their
+// double sum rounded once, so the pair arithmetic runs in single precision.
 static void vec_add_sub(gc_ctx* c, bool subtract) {
     const std::uint8_t* a = vec(c->r[3]);
     const std::uint8_t* b = vec(c->r[4]);
@@ -201,7 +193,7 @@ static void vec_add_sub(gc_ctx* c, bool subtract) {
 void hle_PSVECAdd(gc_ctx* c) { vec_add_sub(c, false); }
 void hle_PSVECSubtract(gc_ctx* c) { vec_add_sub(c, true); }
 
-// PSVECScale(src = r3, dst = r4, scale = f1). The scale is a double, so products round twice.
+// The scale is a double, so products round twice.
 void hle_PSVECScale(gc_ctx* c) {
     const std::uint8_t* src = vec(c->r[3]);
     std::uint8_t* dst = vec(c->r[4]);
@@ -213,7 +205,6 @@ void hle_PSVECScale(gc_ctx* c) {
     c->ps1[2] = vget_lane_f32(xy, 1);
 }
 
-// PSVECSquareMag(v = r3) -> f1.
 void hle_PSVECSquareMag(gc_ctx* c) {
     const std::uint8_t* v = vec(c->r[3]);
     const P xy = psq_l(v);
@@ -224,8 +215,7 @@ void hle_PSVECSquareMag(gc_ctx* c) {
     set_f(c, 2, xy);
 }
 
-// PSVECNormalize(src = r3, dst = r4): one Newton step on the reciprocal square root with the
-// 0.5 and 3.0 constants the guest loads from its small-data area (r2).
+// One Newton step on the reciprocal square root, with the 0.5 and 3.0 in the guest's small data (r2).
 void hle_PSVECNormalize(gc_ctx* c) {
     const std::uint8_t* src = vec(c->r[3]);
     std::uint8_t* dst = vec(c->r[4]);
@@ -248,7 +238,6 @@ void hle_PSVECNormalize(gc_ctx* c) {
     set_f(c, 2, out);
 }
 
-// PSVECCrossProduct(a = r3, b = r4, axb = r5).
 void hle_PSVECCrossProduct(gc_ctx* c) {
     const std::uint8_t* a = vec(c->r[3]);
     const std::uint8_t* b = vec(c->r[4]);
@@ -268,9 +257,8 @@ void hle_PSVECCrossProduct(gc_ctx* c) {
     set_f(c, 2, {az, az});
 }
 
-// PSVECMag(v = r3) -> f1: PSVECSquareMag, then, when the square is above the r2 zero, three
-// Newton steps on frsqrte (1 / sqrt, as translated) with the r2 constants 0.5 and 3.0; the
-// result goes through a single store and load. f2 keeps the last step's scaled estimate.
+// Above the r2 zero, three Newton steps on frsqrte (1 / sqrt, as translated) with the r2 constants 0.5 and 3.0. f2
+// keeps the last step's scaled estimate.
 void hle_PSVECMag(gc_ctx* c) {
     hle_PSVECSquareMag(c);
     const double x = c->f[1];
@@ -284,12 +272,7 @@ void hle_PSVECMag(gc_ctx* c) {
     c->f[2] = e;
 }
 
-// WriteMTXPS4x3(m = r3, dst = r4) and WriteMTXPS3x3from3x4: each row's pairs (and, for the
-// 3x3 form, its third element as a single) stored to dst in order, through the same store
-// path as the translated psq_st and stfs, so gather-pipe bursts split at the same bytes.
-// The translated psq_l and psq_st quiet a signalling NaN; lfs and stfs keep it.
-// A store of size bytes (8 or 4) of v to dst as the translated psq_st/stfs makes it: to the
-// write-gather buffer for the pipe address, otherwise through the ordinary store path.
+// The store the translated psq_st or stfs makes, so gather-pipe bursts split at the same bytes.
 static inline void store_fifo(std::uint32_t dst, std::uint64_t v, unsigned size) {
     if (dst != 0xCC008000u) {
         if (size == 8) gc_st64(gc_mem, dst, v);
@@ -307,6 +290,7 @@ static inline void store_fifo(std::uint32_t dst, std::uint64_t v, unsigned size)
     gc_gp.fill = f + size;
     if (f + size >= GC_GATHER_BATCH) gc_gather_burst();
 }
+// The translated psq_l and psq_st quiet a signalling NaN; lfs and stfs keep it.
 static std::uint32_t single_word(const std::uint8_t* p) {
     std::uint32_t w;
     std::memcpy(&w, p, 4);
@@ -341,9 +325,7 @@ void hle_WriteMTXPS3x3from3x4(gc_ctx* c) {
     c->ps1[2] = vgetq_lane_f64(xy, 1);
 }
 
-// VecNormalizeSafe(src = r3, dst = r4): below the r2 threshold, dst gets the r2 zero (z, y,
-// x); otherwise src * (1 / magnitude) in single precision, element by element as the guest
-// reads and writes them.
+// Luigi's Mansion. Elements are read and written one by one in the guest's order.
 void hle_VecNormalizeSafe(gc_ctx* c) {
     const std::uint32_t src = c->r[3], dst = c->r[4];
     hle_PSVECMag(c);
@@ -364,12 +346,7 @@ void hle_VecNormalizeSafe(gc_ctx* c) {
     c->f[2] = c->ps1[2] = inv;
 }
 
-// NameHashFind(set = r3, name = r4): table = set[1], count = table[1], 12-byte entries from
-// table + 16 holding the hash. Returns r3 = index (-1 when absent) and r4 = the entry's
-// byte offset (12 * count when absent, 0 for an empty table), as the guest leaves them. The
-// scan reads RAM directly when the whole table is RAM, four entries per step.
-// The hash of a name: h = h * 256 + signed byte, reduced modulo 33554393 through the guest's
-// multiply-high, byte by byte.
+// h = h * 256 + signed byte, reduced modulo 33554393 through the guest's multiply-high.
 static std::uint32_t hash_name(std::uint32_t p) {
     std::uint32_t h = 0;
     for (;; ++p) {
@@ -380,8 +357,7 @@ static std::uint32_t hash_name(std::uint32_t p) {
         h -= ((((h - q) >> 1) + q) >> 24) * 33554393u;
     }
 }
-// Names come back every frame from the same addresses: a cached hash is reused when the
-// bytes at that address still equal the cached copy (RAM names up to 31 bytes).
+// Names come back every frame from the same addresses. A hash is reused while the bytes there equal the cached copy.
 struct NameHash {
     std::uint32_t address = 0, hash = 0, length = 0;
     std::uint8_t bytes[32];
@@ -400,6 +376,8 @@ static std::uint32_t cached_name_hash(std::uint32_t p) {
     e.hash = hash_name(p);
     return e.hash;
 }
+// Luigi's Mansion: set[1] is the table, table[1] its entry count, and 12-byte entries starting with the hash follow at
+// table + 16. Leaves r3 = index or -1, and r4 = the byte offset (12 * count when absent, 0 for an empty table).
 static void name_hash_find(gc_ctx* c) {
     const std::uint32_t table = gc_ld32(gc_mem, c->r[3] + 4);
     const std::int32_t count = static_cast<std::int32_t>(gc_ld32(gc_mem, table + 4));
@@ -433,10 +411,8 @@ static void name_hash_find(gc_ctx* c) {
 }
 void hle_NameHashFind(gc_ctx* c) { name_hash_find(c); }
 
-// NameParamGet(set = r3, record = r4, name = r5, out = r6): r3 = 0 when the name is absent;
-// otherwise *out = (record word & mask) >> shift (0 for shifts of 32 and up), r3 = 1 and r4 =
-// the masked word. The table header holds the data base (+8) and record size (+12); the entry
-// the mask (+4), the field offset (+8, 16 bits) and the shift (+10, 8 bits).
+// r3 = 0 when the name is absent. The table header holds the data base (+8) and record size (+12); the entry the mask
+// (+4), field offset (+8, 16 bits) and shift (+10, 8 bits). r4 is left with the masked word.
 void hle_NameParamGet(gc_ctx* c) {
     const std::uint32_t set = c->r[3], record = c->r[4], out = c->r[6];
     c->r[4] = c->r[5];
@@ -457,9 +433,7 @@ void hle_NameParamGet(gc_ctx* c) {
     c->r[4] = masked;
 }
 
-// FindEntryByKey(key = r3), with its callees EntryRange, EntryRangeFrom and EntryKey (see
-// recompiler/natives.hpp): r3 = the object of the first type-2 entry whose object holds key at
-// +0x808, else 0; r4 = the table base, as EntryRange leaves it.
+// Luigi's Mansion, with its callees EntryRange, EntryRangeFrom and EntryKey inlined. r4 is left with the table base.
 void hle_FindEntryByKey(gc_ctx* c) {
     const std::uint32_t key = c->r[3];
     const std::uint32_t base = gc_ld32(gc_mem, gc_ld32(gc_mem, c->r[13] + 0xD00) + 8);
@@ -493,11 +467,9 @@ struct Line {
     void step() { if (!(++at < length)) at = 0; }
 };
 
-// ReverbHiExp's sample loop on host pointers, taken when every region it touches is plain RAM, no
-// region it writes overlaps another it touches, and every index lies inside its line. Then the
-// order of its loads and stores does not matter: it runs one channel at a time, which keeps fewer
-// delay lines in flight, with the arithmetic of the guest-order loop below. plan reads what the
-// loop needs on the guest thread; run touches only the regions in spans, so it may run elsewhere.
+// ReverbHiExp's sample loop on host pointers, for when every region it touches is plain RAM, no region it writes overlaps
+// another, and every index lies inside its line. The order of loads and stores then doesn't matter, so it runs one
+// channel at a time, which keeps fewer delay lines in flight. run touches only the regions in spans: any thread may.
 struct Plan {
     std::uint8_t* st;
     std::uint32_t aux_at[3], in_at[3], out_at[3], taps[3], early_length, predelay_length, bus_in, bus_out;
@@ -681,24 +653,22 @@ void run(Plan& p) {
     for (unsigned k = 0; k < 2; ++k) wrw(st + 176 + 4 * k, p.allpass[0][k].at);
 }
 
-// ReverbHiExp calls whose loop runs on a worker thread while the guest goes on. Each is joined
-// before anything else may read or write its regions: the DSP microcode's next memory access (it
-// reads the aux buffers), the next reverb call that touches them, and the AXFX reverb settings,
-// shutdown and aux registration calls (recompiler/natives.hpp). defer runs them at the join
-// instead, on the guest thread: the latest each may run, for tests.
+// Runs ReverbHiExp loops while the guest goes on. Each is joined before anything else may touch its regions: the DSP
+// microcode's next memory access, the next reverb call that conflicts, and the AXFX calls that natives.hpp maps to
+// ReverbJoin. defer runs them at the join on the guest thread, the latest each may run, for tests.
 enum class Mode { sync, defer, async };
 class Worker {
 public:
     std::atomic<unsigned> pending{0};
     Mode mode = Mode::sync;
 
-    // The process ends with the worker still waiting.
+    // Never destroyed: the process ends with the worker still waiting.
     static Worker& get() {
         static Worker* w = [] {
             auto* n = new Worker;
             const char* e = std::getenv("GCRT_REVERB");
             const std::string v = e ? e : "";
-            // GCRT_REVERB=sync|defer|async; by default deterministic runs keep the guest's order.
+            // GCRT_REVERB=sync|defer|async; deterministic runs default to the guest's order.
             n->mode = v == "async" ? Mode::async : v == "defer" ? Mode::defer : v == "sync" ? Mode::sync
                       : gcrt::dsp_renders_inline() ? Mode::sync : Mode::async;
             return n;
@@ -706,7 +676,7 @@ public:
         return *w;
     }
 
-    // A pending loop writes inside [lo, hi), or touches anything that p writes, or p touches anything it writes.
+    // A pending loop writes inside [lo, hi), or it and p touch a region that either writes.
     bool conflicts(std::uint32_t lo, std::uint32_t hi, const Plan* p) {
         std::lock_guard<std::mutex> l(m_);
         for (const Plan& q : queue_) {
@@ -760,15 +730,12 @@ private:
     }
 };
 
-// nw4r AxManager instances whose AuxCallbackFunc ran (from the address its code loads), and the
-// return address of its call to each FX.
+// nw4r AxManager instances whose AuxCallbackFunc ran, and the return address of its call to each FX.
 std::atomic<std::uint32_t> managers[4];
 std::atomic<std::uint32_t> fx_return{0};
-// FxReverbHi::UpdateBuffer, called by AuxCallbackFunc's FX loop, passes its AXFX state (this + 68)
-// with r3 = its frame + 8; its frame is 32 bytes and holds its return address at +36. When the FX
-// is the last of its bus's list (its link at this + 4 points to the list's end, at manager + 184 +
-// 12 * bus), nothing reads the bus's buffers until the DSP, after the next mail. The loop's own
-// registers are not in the context here.
+// AuxCallbackFunc's FX loop calls FxReverbHi::UpdateBuffer, which passes its AXFX state (this + 68) and r3 = its frame
+// + 8; the 32-byte frame has its return address at +36. When the FX is the last on its bus (its link at this + 4 points
+// to the list's end, manager + 184 + 12 * bus), nothing reads the bus's buffers until the DSP, after the next mail.
 bool last_on_bus(const gc_ctx* c, std::uint32_t rv) {
     const std::uint32_t sp = c->r[1], at = fx_return.load(std::memory_order_relaxed);
     if (!at || c->r[3] != sp + 8 || !plain({sp, sp + 40, false}) || word(host(sp + 36)) != at) return false;
@@ -784,12 +751,10 @@ bool last_on_bus(const gc_ctx* c, std::uint32_t rv) {
 } // namespace
 } // namespace reverb
 
-// AXFX's high-quality reverb callback (recompiler/natives.hpp), bufferUpdate = r3 (the
-// L, R, S sample pointers), state = r4. Every guest load and store is issued in the guest's
-// order, so buffers may alias each other and the state. Its stack frame is kept on the host:
-// only the bus-input pointers, which it reads uninitialised when the bus appears mid-call,
-// come from there. Single-precision operations on singles round as the backend's double
-// operations rounded to single do. Most calls take reverb::fast.
+// AXFX's high-quality reverb callback: r3 = the L, R and S sample pointers, r4 = the state. Most calls take reverb::run.
+// The loop below issues every load and store in the guest's order, so buffers may alias each other and the state. The
+// stack frame stays on the host, except the bus-input pointers, which the guest reads uninitialised when the bus
+// appears mid-call.
 void hle_ReverbHiExp(gc_ctx* c) {
     const std::uint32_t upd = c->r[3], rv = c->r[4], sp = c->r[1] - 112, r2 = c->r[2];
     stw(c->r[1] + 4, c->lr);

@@ -1,6 +1,4 @@
-// In-process sampling of the guest thread: a timer thread signals it, and the handler
-// records which recompiled functions (f_XXXXXXXX) are on its host stack. Reports the
-// innermost guest function and its callers, by sample count.
+// A timer thread signals the guest thread, whose handler records the recompiled functions (f_XXXXXXXX) on its host stack.
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
@@ -31,14 +29,14 @@ namespace {
 
 constexpr int kDepth = 48;
 constexpr std::size_t kSlots = 1 << 16;
+constexpr std::uint32_t kCurrentThread = 0x800000E4;   // __OSCurrentThread
 struct Sample {
     void* frames[kDepth];
-    void* pc;   // The interrupted instruction.
-    void* lr;   // Its link register: the caller of a leaf function.
+    void* pc;
+    void* lr;   // the caller of a leaf function
     int count;
-    std::uint32_t thread;   // The guest's current OSThread (0x800000E4).
-    std::uint64_t cpu_ns;   // The sampled thread's CPU time: samples are wall-clock, and the
-                            // difference to the previous sample separates running from waiting.
+    std::uint32_t thread;   // the guest's OSThread
+    std::uint64_t cpu_ns;   // the sampled thread's; against wall-clock samples it separates running from waiting
 };
 Sample* samples = nullptr;
 std::atomic<std::size_t> taken{0};
@@ -46,12 +44,11 @@ pthread_t guest;
 std::atomic<bool> running{false};
 std::thread ticker;
 
-// The guest thread's own stack, for frame-pointer walks outside fibers.
+// For frame-pointer walks outside fibers.
 std::uintptr_t thread_low = 0, thread_high = 0;
 
-// Signal handler: records the interrupted PC and walks the frame-pointer chain within the
-// current stack's bounds. glibc's backtrace() unwinds through frames interrupted mid-
-// prologue and then dereferences garbage, so it is not used here.
+// glibc's backtrace() unwinds through frames interrupted in their prologue and then dereferences garbage, so this
+// walks the frame-pointer chain within the current stack.
 void handler(int, siginfo_t*, void* context) {
     std::size_t n = taken.fetch_add(1);
     if (n >= kSlots) return;
@@ -68,7 +65,7 @@ void handler(int, siginfo_t*, void* context) {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
     s.cpu_ns = static_cast<std::uint64_t>(cpu.tv_sec) * 1000000000ull + static_cast<std::uint64_t>(cpu.tv_nsec);
     std::uint32_t current = 0;
-    if (memory_ready()) std::memcpy(&current, host(0x800000E4u), 4);
+    if (memory_ready()) std::memcpy(&current, host(kCurrentThread), 4);
     s.thread = __builtin_bswap32(current);
     s.pc = reinterpret_cast<void*>(pc);
     s.lr = reinterpret_cast<void*>(lr);
@@ -86,7 +83,7 @@ void handler(int, siginfo_t*, void* context) {
     s.count = count;
 }
 
-// Translated code has no symbols: its host entry points, sorted, with their guest addresses.
+// Host entry points of translated code, sorted, with their guest addresses.
 std::vector<std::pair<std::uintptr_t, std::uint32_t>> translated;
 
 } // namespace
@@ -141,7 +138,7 @@ void sampler_start_thread(pthread_t thread, unsigned hz) {
 
 void sampler_report(unsigned top) {
     std::size_t n = std::min(taken.load(), kSlots);
-    // dladdr is slow on the device; each distinct address is resolved once.
+    // dladdr is slow on the device, so each address is resolved once.
     std::map<void*, std::uint32_t> resolved;
     auto guest_of = [&resolved](void* address) {
         auto it = resolved.find(address);
@@ -151,7 +148,7 @@ void sampler_report(unsigned top) {
     std::map<void*, std::string> host_names;
     std::map<std::uint32_t, unsigned> self, inclusive;
     std::map<std::vector<std::uint32_t>, unsigned> stacks;
-    std::map<std::string, unsigned> host;   // Innermost host function, outside guest code.
+    std::map<std::string, unsigned> host;   // innermost function, outside guest code
     unsigned guest_samples = 0, host_samples = 0;
     for (std::size_t i = 0; i < n; ++i) {
         if (!guest_of(samples[i].pc)) {
@@ -288,7 +285,7 @@ void fault(int signal, siginfo_t* info, void* context) {
             }
         }
     }
-    // Development: GCRT_FAULT_DUMP=ADDR:WORDS prints guest memory.
+    // GCRT_FAULT_DUMP=ADDR:WORDS prints guest memory.
     if (const char* d = std::getenv("GCRT_FAULT_DUMP")) {
         std::uint32_t at = static_cast<std::uint32_t>(std::strtoul(d, nullptr, 16));
         const char* colon = std::strchr(d, ':');
@@ -298,7 +295,6 @@ void fault(int signal, siginfo_t* info, void* context) {
             write(2, line, std::strlen(line));
         }
     }
-    // Walk the interrupted code's frame-pointer chain.
     void* frames[48];
     int count = 0;
     {
