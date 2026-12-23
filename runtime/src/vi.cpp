@@ -4,8 +4,9 @@
 // With a retrace wait site (the return address in the frame where the engine sleeps for the
 // retrace; the port's, or GCRT_VI_WAIT=hex) the retrace slips: an interrupt that falls due while
 // no guest thread sleeps there is held until one does, at most kHoldFields longer than the delay it
-// started with. Shorter frames after it make up for the delay; the beam moves on by what exceeds
-// kCatchUp. A frame that overruns then costs at most the overrun instead of a whole field.
+// started with. Shorter frames after it make up for the delay, kCatchUp per retrace; the beam moves
+// on by what exceeds kCatchUp + kOwed. A frame that overruns then costs at most the overrun instead
+// of a whole field.
 // GCRT_VI=lock, and virtual time, keep the beam on the host clock.
 #include "gcrt/devices.hpp"
 #include "gcrt/os_thread.hpp"
@@ -22,19 +23,23 @@ struct VideoInterface final : Device {
     std::uint64_t epoch = 0;
     EventId next = 0;
     std::uint32_t last_line = 0;
+    std::uint64_t checked = 0;   // when the beam was at last_line
+    std::uint64_t due_at = 0;    // when it reaches the next interrupt line
     std::uint64_t fields = 0;
     RetraceHook hook;
     std::uint32_t wait_site = 0;   // nonzero: slip
     bool held = false;
     // seen_waiting: when a due retrace last found the guest at wait_site. Retraces are held
     // only within two frames of it, so a screen that waits elsewhere stays on the clock.
-    std::uint64_t held_at = 0, seen_waiting = 0;
+    std::uint64_t seen_waiting = 0;
     // The guest going idle ends a hold (vi_guest_idle); the poll is for other threads that keep it busy.
     static constexpr std::uint64_t kPollNs = 1000000;
     // Fields a retrace is held at most. One is too few: a drawn tick can take over two fields.
     static constexpr unsigned kHoldFields = 2;
     static constexpr std::uint64_t kCatchUp = 14000000;   // below a field, so the next one is still to come
+    static constexpr std::uint64_t kOwed = 20000000;
     std::uint64_t behind = 0;   // how late the last retrace was delivered
+    std::uint64_t owed = 0;     // delay beyond that, for the retraces after it to make up
 
     const char* name() const override { return "VI"; }
     bool pal() const { return ((regs[1] >> 8) & 3) == 1; }
@@ -76,7 +81,7 @@ struct VideoInterface final : Device {
         return 0;
     }
 
-    // Time of the next display interrupt line after `now`.
+    // The next display interrupt line after last_line; one that passed since then is due at once.
     void arm() {
         if (next) cancel(next);
         next = 0;
@@ -84,7 +89,7 @@ struct VideoInterface final : Device {
             next = schedule_in(kPollNs, [this] { fire(); });
             return;
         }
-        std::uint64_t now = now_ns(), best = ~0ull;
+        std::uint64_t now = checked, best = ~0ull;
         for (int n = 0; n < 4; ++n) {
             std::uint16_t hi = regs[0x18 + n * 2];
             if (!(hi & 0x1000)) continue;
@@ -96,6 +101,7 @@ struct VideoInterface final : Device {
             best = std::min(best, t);
         }
         if (best == ~0ull) best = now + frame_ns() / 2;   // keep the field clock running
+        due_at = best;
         next = schedule_at(best, [this] { fire(); });
     }
 
@@ -118,26 +124,37 @@ struct VideoInterface final : Device {
         return false;
     }
 
+    // The guest waited for the retrace that came `late`: the beam stands as far ahead of it as the next one can make up.
+    void slip(std::uint64_t late) {
+        behind = std::min(late + owed, kCatchUp);
+        owed = std::min(late + owed - behind, kOwed);
+        epoch += late;
+        epoch -= behind;
+    }
+
     void fire() {
         next = 0;
         const std::uint64_t now = now_ns();
         if (held) {
             const bool waiting = engine_waiting();
-            if (!waiting && now - held_at < frame_ns() / 2 * kHoldFields + behind) {
+            if (!waiting && now - due_at < frame_ns() / 2 * kHoldFields + behind) {
                 next = schedule_at(now + kPollNs, [this] { fire(); });
                 return;
             }
             held = false;
-            behind = waiting ? std::min(now - held_at, kCatchUp) : 0;
-            epoch += now - held_at - behind;
-            if (waiting) seen_waiting = now;
+            if (waiting) {
+                slip(now - due_at);
+                seen_waiting = now;
+            } else {
+                epoch += now - due_at;
+                behind = owed = 0;
+            }
         } else if (wait_site && due(current_line(now))) {
             if (engine_waiting()) {
                 seen_waiting = now;
-                behind = 0;
+                slip(now - due_at);
             } else if (now - seen_waiting < 2 * frame_ns()) {
                 held = true;
-                held_at = now;
                 next = schedule_at(now + kPollNs, [this] { fire(); });
                 return;
             }
@@ -156,6 +173,7 @@ struct VideoInterface final : Device {
             }
         }
         last_line = line;
+        checked = now;
         if (any) {
             ++fields;
             interrupts_changed();
@@ -185,7 +203,7 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait) {
         vi.wait_site = retrace_wait;
         log("gcrt: VI retrace slips until the guest waits at %08x (GCRT_VI=lock keeps it on the clock)\n", retrace_wait);
     }
-    vi.epoch = now_ns();
+    vi.epoch = vi.checked = now_ns();
     vi.hook = std::move(hook);
     register_device(0x2000, 0x1000, &vi);
     vi.arm();
