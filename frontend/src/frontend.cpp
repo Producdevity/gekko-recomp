@@ -377,6 +377,18 @@ struct Display {
         if (!gl) fatal("cannot create an OpenGL ES 3.1 context: %s", SDL_GetError());
         if (SDL_GL_SetSwapInterval(1) != 0) log("Display: no vsync (%s)\n", SDL_GetError());
     }
+    // A second context for a presentation thread; the renderer's own then runs without the window.
+    SDL_GLContext presenter() {
+        SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
+        SDL_GLContext shared = SDL_GL_CreateContext(window);
+        SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
+        if (shared) SDL_GL_SetSwapInterval(1);
+        if (shared && SDL_GL_MakeCurrent(nullptr, gl) == 0) return shared;
+        log("Display: no presentation thread (%s)\n", SDL_GetError());
+        SDL_GL_MakeCurrent(window, gl);
+        if (shared) SDL_GL_DeleteContext(shared);
+        return nullptr;
+    }
 };
 
 // Starlet's push output: a write that does not fit its 120 ms ring is dropped, which keeps
@@ -789,12 +801,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     // Decoding and recording run on the GX thread (GCRT_GX_INLINE=1: on the guest thread);
     // GL calls and swaps run on Starlet's submission thread (GCRT_GL_INLINE=1: inline).
     const bool gx_thread = !std::getenv("GCRT_GX_INLINE");
-    auto submission = [&display, &game] {
+    const bool present_thread = game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
+    const SDL_GLContext presenter = present_thread ? display.presenter() : nullptr;
+    SDL_Window* const gl_window = presenter ? nullptr : display.window;
+    auto submission = [&display, &game, gl_window, presenter] {
         if (std::getenv("GCRT_GL_INLINE")) return;
-        renderer.start_submission([] {}, [&display, &game] {
-                                      SDL_GL_MakeCurrent(display.window, display.gl);
+        if (presenter)
+            renderer.start_presentation([&display, presenter] { SDL_GL_MakeCurrent(display.window, presenter); },
+                                        [&display] { SDL_GL_MakeCurrent(display.window, nullptr); });
+        renderer.start_submission([] {}, [&display, &game, gl_window, presenter] {
+                                      SDL_GL_MakeCurrent(gl_window, display.gl);
 #ifdef PORT_HAS_OVERLAY
-                                      overlay::init(game.title, game.overlay_ready);
+                                      if (!presenter) overlay::init(game.title, game.overlay_ready);
 #endif
                                       if (!gl_known) {
                                           gl_pthread = pthread_self();

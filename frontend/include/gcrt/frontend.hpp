@@ -33,6 +33,9 @@ struct GameInfo {
     // GlesLimits::queued_tasks; 0 keeps Starlet's default. Deeper queues ride out slow frames at
     // the cost of input lag.
     unsigned queued_tasks = 0;
+    // GlesRenderer::start_presentation: a blocking swap no longer holds up the GL thread. A frame may
+    // reach the screen one frame later when the GPU is behind. GCRT_PRESENT_INLINE=1 turns it off.
+    bool present_thread = false;
 };
 
 // Command line:
