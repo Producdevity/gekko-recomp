@@ -105,6 +105,14 @@ void handle_quit() {
     host::exit_after_quit(std::chrono::milliseconds(500));
 }
 
+std::string exe_dir() {
+    char path[4096];
+    const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (size <= 0) return "./";
+    const std::string exe(path, static_cast<std::size_t>(size));
+    return exe.substr(0, exe.rfind('/') + 1);
+}
+
 #ifdef PORT_HAS_OVERLAY
 // The settings menu and performance overlay. The mutex serializes its calls: events arrive on the thread that pumps SDL,
 // frames on Starlet's GL thread.
@@ -119,14 +127,6 @@ std::condition_variable done_cv;
 bool done = false;
 // Runs before the library sees SDL's device-add event.
 std::function<void()> open_controllers;
-
-std::string exe_dir() {
-    char path[4096];
-    const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (size <= 0) return "./";
-    const std::string exe(path, static_cast<std::size_t>(size));
-    return exe.substr(0, exe.rfind('/') + 1);
-}
 
 void* resolve(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
