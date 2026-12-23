@@ -26,13 +26,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
 #include <unordered_map>
 
 namespace gcbe {
@@ -177,6 +181,7 @@ struct FunctionCode {
     std::vector<std::pair<std::uint32_t, std::string>> relocs;   // byte offset, runtime symbol
     std::vector<std::pair<std::uint32_t, std::uint32_t>> calls;  // word index of b/bl, guest target
     std::vector<std::pair<std::uint32_t, std::uint32_t>> external_calls;   // the same, to the external entry
+    std::map<std::string, std::vector<std::uint32_t>> loads;   // runtime symbol, words that load its address
     std::uint32_t entry = 0;   // word index of the internal entry
     std::size_t spilled = 0, instructions = 0, invalid = 0, spin_loops = 0;
 };
@@ -212,7 +217,7 @@ class Compiler {
 public:
     Compiler(const gcr::Program& p, const gcr::Function& f, const Options& o, const std::vector<Summary>& sums)
         : p_(p), f_(f), opt_(o), sums_(sums), in_(sums[p.by_start.at(f.start)].in), out_regs_(sums[p.by_start.at(f.start)].out) {}
-    FunctionCode run(std::uint32_t start, std::map<std::string, std::uint32_t>& pool);
+    FunctionCode run();   // literals still to be placed
     // Given everyone's current conventions: the passable values live at the entry (in), the
     // results modified on every path to every exit (out), and for each direct call or tail
     // branch the callee and the passable values modified there.
@@ -229,7 +234,6 @@ private:
     void generate();
     bool finish();   // false: a TBNZ is out of range
     void schedule_code();
-    void place_literals(std::uint32_t start, std::map<std::string, std::uint32_t>& pool);
 
     int new_label() { label_pos_.push_back(-1); return static_cast<int>(label_pos_.size() - 1); }
     void bind(int l) { label_pos_[l] = static_cast<int>(a_.pos()); }
@@ -550,7 +554,6 @@ private:
     std::vector<int> label_pos_;
     std::vector<Fix> fixes_;
     std::vector<std::function<void()>> cold_;
-    std::map<std::string, std::vector<std::uint32_t>> loads_;   // scheduled LDR literal sites, in words
     struct Table { int label; int fallback; std::vector<int> entries; };
     std::vector<Table> tables_;
     Flags flags_;
@@ -1365,7 +1368,7 @@ void Compiler::reg_to_home_i(unsigned v, unsigned r) {
 }
 
 void Compiler::load_import(unsigned xd, const std::string& name) {
-    if (!analyzing_) loads_[name].push_back(static_cast<std::uint32_t>(a_.pos()));
+    if (!analyzing_) out_.loads[name].push_back(static_cast<std::uint32_t>(a_.pos()));
     a_.ldr_lit(xd, 0);
 }
 
@@ -4460,7 +4463,7 @@ void Compiler::generate() {
     a_.code.clear();
     label_pos_.clear();
     fixes_.clear();
-    loads_.clear();
+    out_.loads.clear();
     tables_.clear();
     cold_.clear();
     refs_.clear();
@@ -4584,31 +4587,6 @@ bool Compiler::finish() {
     return true;
 }
 
-// Functions share a runtime address while their loads of it are in range.
-void Compiler::place_literals(std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
-    for (const auto& [name, words] : loads_) {
-        auto it = pool.find(name);
-        const auto last = *std::max_element(words.begin(), words.end());
-        std::uint32_t slot;
-        if (it != pool.end() && start + 4 * last - it->second <= (1u << 20)) {
-            slot = it->second;
-        } else {
-            if (a_.pos() & 1) a_.emit(0xD503201Fu);   // 8-byte alignment
-            const auto byte = static_cast<std::uint32_t>(a_.pos() * 4);
-            slot = start + byte;
-            out_.relocs.push_back({byte, name});
-            a_.emit(0);
-            a_.emit(0);
-            pool[name] = slot;
-        }
-        for (auto word : words) {
-            const std::int64_t off = std::int64_t(slot) - start - 4 * std::int64_t(word);
-            if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("literal out of range");
-            a_.code[word] |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
-        }
-    }
-}
-
 // Host instruction scheduling (a64_sched.cpp) of the body and slow paths, before the tables and
 // literals: blocks start where labels that branches, tables or entries use are bound. Patch sites
 // move with their instructions.
@@ -4644,7 +4622,7 @@ void Compiler::schedule_code() {
         for (auto& c : out_.calls) c.first = moved[c.first];
         for (auto& c : out_.external_calls) c.first = moved[c.first];
         for (auto& e : out_.entries) e = moved[e];
-        for (auto& item : loads_)
+        for (auto& item : out_.loads)
             for (auto& word : item.second) word = moved[word];
         for (auto& a : refs_) a.first = moved[a.first];
     };
@@ -4680,7 +4658,7 @@ void Compiler::schedule() {
     }
 }
 
-FunctionCode Compiler::run(std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
+FunctionCode Compiler::run() {
     decode();
     if (f_.hle.empty()) {
         schedule();
@@ -4709,7 +4687,6 @@ FunctionCode Compiler::run(std::uint32_t start, std::map<std::string, std::uint3
         generate();
         if (!finish()) throw std::runtime_error("branch out of range");
     }
-    place_literals(start, pool);
     out_.code = std::move(a_.code);
     out_.instructions = n_;
     return std::move(out_);
@@ -4738,6 +4715,54 @@ Summary Compiler::summarize(std::vector<Site>& sites) {
     if (!ended_ && callee_at(f_.end) < 0) sda |= 3u;
     s.writes_sda = sda;
     return s;
+}
+
+// Functions share a runtime address while their loads of it are in range.
+void place_literals(FunctionCode& fc, std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
+    auto& code = fc.code;
+    for (const auto& [name, words] : fc.loads) {
+        auto it = pool.find(name);
+        const auto last = *std::max_element(words.begin(), words.end());
+        std::uint32_t slot;
+        if (it != pool.end() && start + 4 * last - it->second <= (1u << 20)) {
+            slot = it->second;
+        } else {
+            if (code.size() & 1) code.push_back(0xD503201Fu);   // 8-byte alignment
+            const auto byte = static_cast<std::uint32_t>(code.size() * 4);
+            slot = start + byte;
+            fc.relocs.push_back({byte, name});
+            code.insert(code.end(), 2, 0);
+            pool[name] = slot;
+        }
+        for (auto word : words) {
+            const std::int64_t off = std::int64_t(slot) - start - 4 * std::int64_t(word);
+            if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("literal out of range");
+            code[word] |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
+        }
+    }
+    fc.loads.clear();
+}
+
+// Runs work(0) .. work(count - 1) on every core. The caller's thread takes part and is the only one
+// to report progress. work returns false to stop the rest.
+bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work, const std::function<void(std::size_t)>& progress) {
+    std::atomic<std::size_t> next{0}, done{0};
+    std::atomic<bool> ok{true};
+    auto run = [&](bool report) {
+        for (std::size_t n; ok && (n = next++) < count;) {
+            if (!work(n)) ok = false;
+            ++done;
+            if (report && progress) progress(done);
+        }
+    };
+    std::vector<std::thread> threads;
+    const std::size_t cores = std::min<std::size_t>(std::max(1u, std::thread::hardware_concurrency()), count / 64 + 1);
+    try {
+        while (threads.size() + 1 < cores) threads.emplace_back(run, false);
+    } catch (const std::system_error&) {}   // the threads there are do the work
+    run(true);
+    for (auto& t : threads) t.join();
+    return ok;
 }
 
 } // namespace
@@ -4851,7 +4876,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) sums[n].in = sums[n].out = r1;
     // Analyses n; true when its call sites changed.
-    std::vector<std::size_t> callees;
+    std::mutex failure;
     auto analyse = [&](std::size_t n, bool& moved) {
         Summary s;
         std::vector<Site> here;
@@ -4859,13 +4884,10 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
             Compiler c(program, functions[n], options, sums);
             s = c.summarize(here);
         } catch (const std::exception& e) {
+            const std::lock_guard lock(failure);
             function_error(functions[n], e, error);
             return false;
         }
-        callees.clear();
-        for (const Site& site : here) callees.push_back(site.callee);
-        std::sort(callees.begin(), callees.end());
-        callees.erase(std::unique(callees.begin(), callees.end()), callees.end());
         own[n].in = own[n].in | s.in;
         own[n].out = own[n].out | s.out;
         own[n].reads = s.reads;
@@ -4874,25 +4896,33 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         sites[n] = std::move(here);
         return true;
     };
+    auto callees = [&](std::size_t n) {
+        std::vector<std::size_t> list;
+        for (const Site& site : sites[n]) list.push_back(site.callee);
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+        return list;
+    };
     // Every call site is recorded before the first vote: a vote over part of them could admit
     // a value that the complete vote rejects, and conventions never shrink.
-    bool moved = false;
-    std::size_t first = 0;
-    for (std::size_t n = 0; n < count; ++n) {
-        if (sums[n].fixed) continue;
-        if (!analyse(n, moved)) return false;
-        for (std::size_t c : callees) users[c].push_back(n);
-        if (progress) progress(++first, total);
-    }
+    std::vector<std::size_t> open;
+    for (std::size_t n = 0; n < count; ++n)
+        if (!sums[n].fixed) open.push_back(n);
+    if (!parallel(open.size(), [&](std::size_t k) { bool changed; return analyse(open[k], changed); },
+                  [&](std::size_t done) { if (progress) progress(done, total); }))
+        return false;
+    for (std::size_t n : open)
+        for (std::size_t c : callees(n)) users[c].push_back(n);
     for (std::size_t n = 0; n < count; ++n) update(n);
     while (!work.empty()) {
         std::size_t n = work.front();
         work.pop_front();
         queued[n] = 0;
+        bool moved = false;
         if (!analyse(n, moved)) return false;
         update(n);
         if (moved)
-            for (std::size_t c : callees) update(c);
+            for (std::size_t c : callees(n)) update(c);
     }
     // What a function reads includes what its callees read. Each function's last analysis
     // saw the final conventions: a change to one requeues the function and its callers.
@@ -4983,18 +5013,29 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     std::vector<std::uint32_t> offset(functions.size());
     auto at = static_cast<std::uint32_t>(4 * adapters.a.pos());
     std::vector<FunctionCode> code(functions.size());
+    std::mutex failure;
+    auto compile = [&](std::size_t n) {
+        try {
+            code[n] = Compiler(program, functions[n], options, sums).run();
+            return true;
+        } catch (const std::exception& e) {
+            const std::lock_guard lock(failure);
+            function_error(functions[n], e, error);
+            return false;
+        }
+    };
+    if (!parallel(functions.size(), compile, [&](std::size_t done) { if (progress) progress(first + done, first + functions.size()); }))
+        return false;
     for (std::size_t n = 0; n < functions.size(); ++n) {
         at = (at + 7) & ~7u;
         offset[n] = at;
         try {
-            Compiler c(program, functions[n], options, sums);
-            code[n] = c.run(at, pool);
-            at += static_cast<std::uint32_t>(code[n].code.size() * 4);
+            place_literals(code[n], at, pool);
         } catch (const std::exception& e) {
             function_error(functions[n], e, error);
             return false;
         }
-        if (progress) progress(first + n + 1, first + functions.size());
+        at += static_cast<std::uint32_t>(code[n].code.size() * 4);
     }
     std::uint32_t code_size = (at + 15) & ~15u;
     std::vector<std::uint8_t> text(code_size, 0);
