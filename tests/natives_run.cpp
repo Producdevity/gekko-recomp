@@ -208,6 +208,7 @@ void hle_NameParamGet(gc_ctx*);
 void hle_FindEntryByKey(gc_ctx*);
 void hle_sinf(gc_ctx*);
 void hle_cosf(gc_ctx*);
+void hle_sqrt(gc_ctx*);
 void hle_ReverbHiExp(gc_ctx*);
 void hle_ReverbJoin(gc_ctx*, uint32_t);
 void hle_AuxFxEnter(gc_ctx*, uint32_t);
@@ -248,6 +249,27 @@ float pick_angle(unsigned run) {
     case 2: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-3f;   // +-1000
     case 3: return static_cast<float>(static_cast<std::int32_t>(rng() % 65536) - 32768) * (3.14159265f / 32768.0f);
     default: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-5f;  // +-10
+    }
+}
+// Arguments for sqrt: sums of squares of singles, any bit pattern, squares and their neighbours,
+// denormals and the special values.
+double pick_double(unsigned run) {
+    std::uint64_t u = std::uint64_t(rng()) << 32 | rng();
+    double d;
+    std::memcpy(&d, &u, 8);
+    switch (run % 6) {
+    case 0: return pick_float();
+    case 1: return d;
+    case 2: {
+        const double root = std::ldexp(1.0 + (rng() & 0x3FFFFFF) * 0x1p-26, static_cast<int>(rng() % 60) - 30);
+        const double square = root * root;
+        return rng() % 3 ? std::nextafter(square, rng() % 2 ? 0.0 : 1e300) : square;
+    }
+    case 3: u &= 0xFFFFFFFFFFFFFull; std::memcpy(&d, &u, 8); return d;
+    default: {
+        const double x = pick_float(), y = pick_float();
+        return x * x + y * y;
+    }
     }
 }
 } // namespace
@@ -328,7 +350,7 @@ int main() {
         {"PSVECCrossProduct", hle_PSVECCrossProduct}, {"PSVECMag", hle_PSVECMag}, {"WriteMTXPS4x3", hle_WriteMTXPS4x3},
         {"WriteMTXPS3x3from3x4", hle_WriteMTXPS3x3from3x4}, {"VecNormalizeSafe", hle_VecNormalizeSafe},
         {"NameHashFind", hle_NameHashFind}, {"NameParamGet", hle_NameParamGet}, {"FindEntryByKey", hle_FindEntryByKey},
-        {"sinf", hle_sinf}, {"cosf", hle_cosf}, {"ReverbHiExp", hle_ReverbHiExp}};
+        {"sinf", hle_sinf}, {"cosf", hle_cosf}, {"sqrt", hle_sqrt}, {"ReverbHiExp", hle_ReverbHiExp}};
 #ifdef GCBE_NATIVES_SMS_DOL
     if (!load_sunshine_data()) {
         std::fprintf(stderr, "cannot read %s\n", GCBE_NATIVES_SMS_DOL);
@@ -357,7 +379,7 @@ int main() {
         const bool lookup = name == "NameHashFind" || name == "NameParamGet";
         const bool writer = name.rfind("WriteMTXPS", 0) == 0;
         const bool entries = name == "FindEntryByKey";
-        const bool trig = name == "sinf" || name == "cosf";
+        const bool trig = name == "sinf" || name == "cosf", root = name == "sqrt";
         const bool reverb = name == "ReverbHiExp";
         unsigned failures = 0;
         const unsigned runs = 20000;
@@ -372,6 +394,10 @@ int main() {
 #endif
                 guest.lr = 0x80001234u + 4 * (r % 16);
                 guest.f[1] = guest.ps1[1] = pick_angle(r);
+            } else if (root) {
+                guest.r[13] = kArea + 0x8000;
+                guest.f[1] = guest.ps1[1] = pick_double(r);
+                put_float(0x80429BB8u, std::numeric_limits<float>::quiet_NaN());
             } else if (entries) {
                 entry_case(guest, r);
             } else if (reverb) {
@@ -430,7 +456,7 @@ int main() {
             bool saved_same = guest.r[1] == native.r[1];
             for (unsigned k = 13; k < 32; ++k) saved_same = saved_same && guest.r[k] == native.r[k];
             const bool same = reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
-                            : trig ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
+                            : trig || root ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
                                          lr_translated == native.lr && gcrt::read32(kStack + 4) == native.lr &&
                                          same_words(translated, gcrt::host(kArea), kAreaSize)
                                    : same_words(translated, gcrt::host(kArea), kAreaSize) && fifo_same &&

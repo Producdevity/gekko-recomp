@@ -126,6 +126,21 @@ void hle_cosf(gc_ctx* c) {
     set_f1(c, gc_rs(t * quadrant(r.n, 1)));
 }
 
+// Both round to nearest, so the result is the same to the bit.
+void hle_sqrt(gc_ctx* c) {
+    const double x = c->f[1];
+    const std::uint32_t errno_at = c->r[13] - 18072;
+    if (!std::isfinite(x)) {
+        gcrt::write32(errno_at, 33);   // EDOM, for infinity too
+        c->f[1] = x * x + x;
+    } else if (x < 0) {
+        gcrt::write32(errno_at, 33);
+        set_f1(c, lfs(0x80429BB8u));
+    } else {
+        c->f[1] = std::sqrt(x);
+    }
+}
+
 // PSMTXConcat(a = r3, b = r4, ab = r5): ab = a * b for 3x4 matrices. The guest code loads
 // every element before its first store, so aliased arguments behave the same. f1 and f2 are
 // left as the guest code leaves them.

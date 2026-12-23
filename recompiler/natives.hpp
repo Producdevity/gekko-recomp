@@ -50,6 +50,13 @@ inline const std::vector<Native>& natives() {
         {"Nop", 13, 0xb51ef5ff50c2888bull},   // dcbst, sc
         {"Nop", 12, 0x3bf1d077618b7a05ull},   // dcbf
         {"Nop", 14, 0x732b427446a14e9bull},   // icbi, sync, isync
+        // The Wii SDK's.
+        {"Nop", 11, 0xbfe159313cae075cull},   // dcbi
+        {"Nop", 12, 0x0d88862f7ae8a4a5ull},   // dcbf, sc
+        {"Nop", 12, 0xe50cb664f517a5e5ull},   // dcbst, sc
+        {"Nop", 11, 0x74657e4e0fcbebebull},   // dcbf
+        {"Nop", 11, 0xa38427bcb0dafdabull},   // dcbst
+        {"Nop", 13, 0x93f4315b682f48c5ull},   // icbi, sync, isync
         // RealMode (OSInit): rfi into a BAT setup routine, which returns to lr. LM's SDK lacks it.
         {"Nop", 6, 0xd627d276e5f441cdull},
         // PSMTXConcat, with Unit01 at 0x804D7EC0 (verified {0, 1}).
@@ -92,6 +99,11 @@ inline const std::vector<Native>& natives() {
         {"sinf", 105, 0x43a71a02e94cc073ull, 0x8033C7E4u, {{"fabsf", -0x5C0}}, false, true},
         {"cosf", 101, 0x8c9c2212b77d1f7cull, 0x8033C650u, {{"fabsf", -0x42C}}, false, true},
         {"fabsf", 2, 0x82c9549d12bf368bull, 0x8033C224u, {}, true, true},
+        // MSL's double-precision sqrt in New Super Mario Bros. Wii (e_sqrt.c, one result bit per step),
+        // with errno in small data and __float_nan at an address its code holds.
+        {"sqrt", 146, 0xe71c12f708bfb267ull, 0x802E8620u, {}, false, false, false, false, false, 0, true},
+        // OSGetTime reads the time base's upper half before and after the lower; each read costs a host clock read.
+        {"OSGetTime", 6, 0x6a047f5472bb2669ull},
         // The OS context switch (os.cpp), the same in every game checked: LM, SMS, TWW, Pikmin 2,
         // Mario Party 4, Animal Crossing, Twilight Princess, RE4 and its preview disc. Newer SDKs
         // compare the interrupted address with ble/bge where LM's has blt/bgt.

@@ -275,6 +275,12 @@ uint32_t gc_mftb(uint32_t tbr) {
     return tbr == 269 ? static_cast<uint32_t>(t >> 32) : static_cast<uint32_t>(t);
 }
 
+void hle_OSGetTime(gc_ctx* c) {
+    const std::uint64_t t = timebase();
+    c->r[3] = c->r[5] = static_cast<uint32_t>(t >> 32);
+    c->r[4] = static_cast<uint32_t>(t);
+}
+
 void gc_sc(gc_ctx*) {}
 
 void hle_OSNotifyLink(gc_ctx*) { modules_changed(); }
