@@ -3,7 +3,7 @@
 // each enabled display interrupt fires when the beam reaches its line.
 // With a retrace wait site (the return address in the frame where the engine sleeps for the
 // retrace; the port's, or GCRT_VI_WAIT=hex) the retrace slips: an interrupt that falls due while
-// no guest thread sleeps there is held until one does, at most one field longer than the delay it
+// no guest thread sleeps there is held until one does, at most kHoldFields longer than the delay it
 // started with. Shorter frames after it make up for the delay; the beam moves on by what exceeds
 // kCatchUp. A frame that overruns then costs at most the overrun instead of a whole field.
 // GCRT_VI=lock, and virtual time, keep the beam on the host clock.
@@ -29,7 +29,10 @@ struct VideoInterface final : Device {
     // seen_waiting: when a due retrace last found the guest at wait_site. Retraces are held
     // only within two frames of it, so a screen that waits elsewhere stays on the clock.
     std::uint64_t held_at = 0, seen_waiting = 0;
-    static constexpr std::uint64_t kPollNs = 250000;
+    // The guest going idle ends a hold (vi_guest_idle); the poll is for other threads that keep it busy.
+    static constexpr std::uint64_t kPollNs = 1000000;
+    // Fields a retrace is held at most. One is too few: a drawn tick can take over two fields.
+    static constexpr unsigned kHoldFields = 2;
     static constexpr std::uint64_t kCatchUp = 14000000;   // below a field, so the next one is still to come
     std::uint64_t behind = 0;   // how late the last retrace was delivered
 
@@ -120,7 +123,7 @@ struct VideoInterface final : Device {
         const std::uint64_t now = now_ns();
         if (held) {
             const bool waiting = engine_waiting();
-            if (!waiting && now - held_at < frame_ns() / 2 + behind) {
+            if (!waiting && now - held_at < frame_ns() / 2 * kHoldFields + behind) {
                 next = schedule_at(now + kPollNs, [this] { fire(); });
                 return;
             }
@@ -186,6 +189,12 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait) {
     vi.hook = std::move(hook);
     register_device(0x2000, 0x1000, &vi);
     vi.arm();
+}
+
+void vi_guest_idle() {
+    if (!vi.held || !vi.engine_waiting()) return;
+    cancel(vi.next);
+    vi.fire();
 }
 
 std::uint32_t vi_framebuffer() { return vi.framebuffer(); }

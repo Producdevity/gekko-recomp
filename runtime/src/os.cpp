@@ -18,6 +18,7 @@
 //    buffer. A buffer that no longer holds what gcsetjmp stored (a new process: lr and sp
 //    set by hand) starts a fiber at its lr instead. Such a fiber is freed once no resume
 //    point refers to it.
+#include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 #include "gcrt/os_thread.hpp"
 #include "gcrt/runtime.hpp"
@@ -489,6 +490,7 @@ __attribute__((noinline)) void gc_spin(gc_ctx* c) {
     // The guest is waiting: let the GP catch up with everything submitted so far.
     gx_flush();
     run_due_events();
+    vi_guest_idle();
     if (deliver_pending(c)) return;
     const std::uint64_t since = virtual_time ? 0 : now_ns();
     const bool gx = !virtual_time && gx_busy();

@@ -14,6 +14,7 @@ namespace gcrt {
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
 // retrace_wait: the game's retrace wait site, or 0 (see vi.cpp).
 void vi_init(RetraceHook, std::uint32_t retrace_wait = 0);
+void vi_guest_idle();   // delivers a held retrace if the guest has come to wait for it
 std::uint32_t vi_framebuffer();
 bool vi_enabled();
 

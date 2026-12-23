@@ -282,8 +282,6 @@ struct DspInterface final : Device {
     }
 
     void receive(std::uint32_t mail) {
-        // The DSP reads the aux buffers ReverbHiExp writes from the next frame on.
-        reverb_join();
         recorder.mail_in(mail);
         to_dsp_pending = false;
         if (model_enabled) model.receive(mail);
@@ -410,6 +408,8 @@ struct Api final : starlet::dsp::Host {
     }
     std::uint8_t* main_memory(std::uint32_t address, std::uint32_t size) override {
         if (!phys_ok(address, size)) return nullptr;
+        // The frame's aux buffers may still be with ReverbHiExp's worker; only the microcode waits for it.
+        reverb_join();
         recorder.main_access(address, phys(address), size);
         return phys(address);
     }

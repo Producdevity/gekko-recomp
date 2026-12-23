@@ -31,7 +31,10 @@ void frame(double work_ms) {
     const std::uint64_t done = gcrt::now_ns() + static_cast<std::uint64_t>(work_ms * 1e6);
     while (gcrt::now_ns() < done) gcrt::run_due_events();
     guest_waits(true);
-    for (const unsigned before = retraces; retraces == before;) gcrt::run_due_events();
+    for (const unsigned before = retraces; retraces == before;) {
+        gcrt::run_due_events();
+        gcrt::vi_guest_idle();
+    }
 }
 
 // Mean frame time over a repeating pattern of work.
@@ -62,11 +65,12 @@ int main() {
     gcrt::write16(0xCC002030u, 0x1001);
     gcrt::write16(0xCC002034u, 0x1000 | 264);
 
-    const double light = pace({2}), late = pace({21}), mixed = pace({25, 5}), heavy = pace({29, 14});
+    const double light = pace({2}), late = pace({21}), mixed = pace({25, 5}), heavy = pace({29, 14}), slow = pace({40, 20});
     check(light > kField * 0.97 && light < kField * 1.05, "light frames follow the display", light);
     check(late > 20.5 && late < 23, "late frames cost their overrun", late);
     check(mixed > kField * 0.97 && mixed < kField * 1.06, "a short frame makes up for a late one", mixed);
     check(heavy > 21 && heavy < 23.5, "a late pair runs back to back", heavy);
+    check(slow > 29.5 && slow < 32, "so does one with a frame over two fields", slow);
 
     if (!failures) std::puts("all vi slip tests passed");
     return failures ? 1 : 0;
