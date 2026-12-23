@@ -196,12 +196,16 @@ struct Sink final : sg::CommandSink {
 struct Backend final : GxBackend {
     RamReader memory;
     Sink sink;
+    StarletOptions options;
     std::unique_ptr<sg::Decoder> decoder;
 
-    Backend(GxRenderer* renderer, StarletOptions options) {
+    Backend(GxRenderer* renderer, StarletOptions given) : options(given) {
         sink.renderer = renderer;
         sink.skip_draws = options.skip_draws;
         draw_gap_ns = options.draw_rate ? 1000000000ull / options.draw_rate : 0;
+    }
+    // At the first bytes: the backend exists before boot() knows which console the disc is for.
+    void make_decoder() {
         sg::Limits limits;
         limits.merge_primitives = options.merge_primitives;
         limits.wii = wii();
@@ -213,6 +217,7 @@ struct Backend final : GxBackend {
         sink.decoder = decoder.get();
     }
     void feed(const std::uint8_t* bytes, std::size_t size) override {
+        if (!decoder) make_decoder();
         stats.bytes += size;
         static const bool fine = std::getenv("GCRT_GX_FINE") != nullptr;
         if (fine) {

@@ -2,6 +2,7 @@
 // with Y2, answered with Y1, and half-word writes that leave the other half's write-1-to-clear
 // bits alone. Also which physical ranges a Wii and a GameCube have.
 #include "gcrt/devices.hpp"
+#include "gcrt/gx_starlet.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 #include "starlet/ios/ios.hpp"
@@ -10,7 +11,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <memory>
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -93,6 +97,35 @@ void handshake() {
     check(!(gcrt::read32(kCtrl) & (Y1 | Y2)) && (gcrt::read32(kCtrl) & IY) == IY, "Y1 clears and the masks stay");
 }
 
+// A backend made before the console is known, as the front ends do, loads palettes from MEM2.
+void palettes() {
+    struct Palette final : gcrt::GxRenderer {
+        std::uint8_t bytes[32] = {};
+        void draw(const starlet::gx::State& s, const starlet::gx::Draw&, starlet::gx::MemoryReader&) override {
+            s.read_palette(0, bytes, sizeof bytes);
+        }
+        void texture_copy(const starlet::gx::TextureCopy&, std::uint32_t) override {}
+        void display_copy(const starlet::gx::DisplayCopy&, std::uint32_t) override {}
+        std::uint32_t peek(bool, int, int) override { return 0; }
+    } renderer;
+    gcrt::console = gcrt::Console::GameCube;
+    const std::unique_ptr<gcrt::GxBackend> backend(gcrt::starlet_backend(&renderer, {}));
+    gcrt::console = gcrt::Console::Wii;
+    constexpr std::uint32_t palette = 0x10002000u;
+    for (int i = 0; i < 32; ++i) *gcrt::phys(palette + i) = static_cast<std::uint8_t>(i + 1);
+    std::vector<std::uint8_t> bytes;
+    const auto put = [&bytes](std::initializer_list<std::uint32_t> values) {
+        for (std::uint32_t v : values) bytes.push_back(static_cast<std::uint8_t>(v));
+    };
+    constexpr std::uint32_t from = palette >> 5;
+    put({0x61, 0x64, from >> 16, from >> 8, from, 0x61, 0x65, 0, 1 << 2, 0});   // 32 bytes to entry 0
+    put({0x08, 0x50, 0, 0, 2, 0, 0x08, 0x70, 0, 0, 0, 9});                      // positions: direct, XYZ floats
+    put({0x90, 0, 3});
+    bytes.resize(bytes.size() + 3 * 12);
+    backend->feed(bytes.data(), bytes.size());
+    check(std::memcmp(renderer.bytes, gcrt::phys(palette), sizeof renderer.bytes) == 0, "a palette in MEM2 is loaded");
+}
+
 } // namespace
 
 int main() {
@@ -102,6 +135,7 @@ int main() {
     gcrt::io_init();
     gcrt::hollywood::init();
     phys_ranges();
+    palettes();
 
     char nand[] = "/tmp/gc-hollywood-XXXXXX";
     if (!mkdtemp(nand)) return 1;
