@@ -46,6 +46,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -656,6 +657,10 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
 }
 #endif
 
+// The guest thread limits the speed, and without this it waited for a core 3-4% of the time in NSMBW on an H700
+// (2.5% with it). New threads inherit the priority, so call it once the others exist.
+void raise_guest_priority() { setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), -5); }
+
 } // namespace
 
 int run_frontend(const GameInfo& game, int argc, char** argv) {
@@ -865,6 +870,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             else if (profile_gx && gx_thread) gx_post([] { sampler_start(1000); });
             else sampler_start(1000);
             sampling = true;
+        }
+        if (static bool raised = false; !raised) {
+            raised = true;
+            raise_guest_priority();
         }
         poll_quit();
         pads.update();
