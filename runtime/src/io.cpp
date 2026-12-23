@@ -13,7 +13,7 @@ struct Mapping {
     Device* device;
 };
 std::vector<Mapping> mappings;
-GatherPipe* pipe = nullptr;
+GatherPipe* fifo_pipe = nullptr;
 EfbAccess* efb = nullptr;
 
 // Processor interface: interrupt cause and mask, CPU FIFO pointers, reset and revision.
@@ -26,7 +26,7 @@ struct ProcessorInterface final : Device {
         case 0x04: return mask;
         case 0x0C: return fifo_base;
         case 0x10: return fifo_end;
-        case 0x14: return pipe ? pipe->write_pointer() : fifo_write;
+        case 0x14: return fifo_pipe ? fifo_pipe->write_pointer() : fifo_write;
         case 0x24: return reset;
         case 0x2C: return 0x20000000u;                // hardware revision
         default: return 0;
@@ -36,9 +36,9 @@ struct ProcessorInterface final : Device {
         switch (o) {
         case 0x00: latched &= ~v; interrupts_changed(); break;
         case 0x04: mask = v; interrupts_changed(); break;
-        case 0x0C: fifo_base = v & 0x03FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-        case 0x10: fifo_end = v & 0x03FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-        case 0x14: fifo_write = v & 0x07FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+        case 0x0C: fifo_base = v & 0x03FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+        case 0x10: fifo_end = v & 0x03FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+        case 0x14: fifo_write = v & 0x07FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
         case 0x24: reset = v; break;
         default: break;
         }
@@ -95,7 +95,7 @@ void gather_sync() {
 
 void register_device(std::uint32_t base, std::uint32_t size, Device* device) { mappings.push_back({base, size, device}); }
 void register_hollywood(Device* device) { hollywood = device; }
-void set_gather_pipe(GatherPipe* p) { pipe = p; }
+void set_gather_pipe(GatherPipe* p) { fifo_pipe = p; }
 void set_efb_access(EfbAccess* e) { efb = e; }
 
 std::uint32_t pi_mask() { return pi_device.mask; }
@@ -160,8 +160,8 @@ uint32_t gc_io_read32(uint32_t ea) {
 void gc_io_write8(uint32_t ea, uint8_t v) {
     if (gc_gather_store(ea, v, 1)) return;
     gather_sync();
-    if ((ea & 0xFFFFF000u) == 0xCC008000u && pipe) {
-        pipe->write(&v, 1);
+    if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
+        fifo_pipe->write(&v, 1);
         return;
     }
     unmapped("8-bit write", ea);
@@ -170,9 +170,9 @@ void gc_io_write8(uint32_t ea, uint8_t v) {
 void gc_io_write16(uint32_t ea, uint16_t v) {
     if (gc_gather_store(ea, v, 2)) return;
     gather_sync();
-    if ((ea & 0xFFFFF000u) == 0xCC008000u && pipe) {
+    if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
         std::uint8_t b[2] = {static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
-        pipe->write(b, 2);
+        fifo_pipe->write(b, 2);
         return;
     }
     if ((ea >> 24) == 0xC8) {
@@ -189,10 +189,10 @@ void gc_io_write16(uint32_t ea, uint16_t v) {
 void gc_io_write32(uint32_t ea, uint32_t v) {
     if (gc_gather_store(ea, v, 4)) return;
     gather_sync();
-    if ((ea & 0xFFFFF000u) == 0xCC008000u && pipe) {
+    if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
         const std::uint8_t b[4] = {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
                                    static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
-        pipe->write(b, 4);
+        fifo_pipe->write(b, 4);
         return;
     }
     if ((ea >> 24) == 0xC8) {
@@ -213,7 +213,7 @@ void gc_gather_burst(void) {
     std::memcpy(bursts, gc_gp.bytes, count * 32);
     std::memmove(gc_gp.bytes, gc_gp.bytes + count * 32, carry);
     gc_gp.fill = carry;
-    if (pipe) pipe->burst(bursts, count);
+    if (fifo_pipe) fifo_pipe->burst(bursts, count);
 }
 
 void gc_io_write64(uint32_t ea, uint64_t v) {
