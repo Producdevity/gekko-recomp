@@ -616,6 +616,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
         if (game.symbols) request.symbols = game.symbols;
         if (game.config) request.config = game.config;
         request.out = path;
+        request.options.zero_mem = memory_zero_based();
         std::atomic<std::size_t> done{0}, total{1};
         std::atomic<bool> finished{false};
         bool ok = false;

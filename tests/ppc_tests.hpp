@@ -84,6 +84,9 @@ inline std::vector<std::uint8_t> data_image(W case0, W case1) {
     std::vector<std::uint8_t> d(0x100, 0);
     auto put = [&](unsigned at, W v) { d[at] = v >> 24; d[at + 1] = v >> 16; d[at + 2] = v >> 8; d[at + 3] = v; };
     put(0x40, 0x3FC00000);
+    put(0x44, 0x3F800001);
+    put(0x48, 0xA4000000);
+    put(0x4C, 0x80000000);
     d[0x50] = 0x20;
     d[0x51] = 0xF0;
     put(0x80, case0);
@@ -213,6 +216,41 @@ inline std::vector<Test> tests() {
     // Jump table: bctr to one of two targets selected by r3 (table in data at r10 + 0x80).
     t.push_back({"switch", {rlwinm(0, 3, 2, 0, 29), x(4, 10, 0, 23), mtctr(4), bctr, li(5, 100), blr, li(5, 200), blr},
                  {{3, 1}, {10, kData + 0x80}}, {}, {}, {{Check::gpr, 5, 200}}});
+    // Single-precision S-register chain, fsel on -0.0, fctiwz, fcmpu, stfs, fmadds rounded from double.
+    t.push_back({"single_regs",
+                 {lfs(1, 10, 0x40), lfs(2, 10, 0x44), lfs(3, 10, 0x48), fa(59, 4, 1, 3, 2, 29),
+                  fa(59, 5, 1, 1, 0, 21), fa(59, 6, 5, 1, 0, 18), fa(59, 7, 0, 6, 0, 24), lfs(8, 10, 0x4C),
+                  fa(63, 9, 8, 6, 5, 23), fx(10, 0, 9, 40), fx(11, 0, 10, 15), fx(2u << 2, 10, 5, 0),
+                  stfs(10, 10, 0x90), blr},
+                 {{10, kData}}, {}, {},
+                 {{Check::fpr, 4, 0x3FF8000040000000ull}, {Check::ps1, 4, 0x3FF8000040000000ull},
+                  {Check::fpr, 6, bits(2.0)}, {Check::fpr, 7, bits(0.5)}, {Check::fpr, 9, bits(3.0)},
+                  {Check::fpr, 10, bits(-3.0)}, {Check::fpr, 11, 0xFFF80000FFFFFFFDull},
+                  {Check::cr, 2, 0x8}, {Check::mem32, 0x90, 0xC0400000u}}});
+    // Negated multiply-adds negate the result: an exact zero becomes -0 in double, single and paired form.
+    t.push_back({"negated_zero",
+                 {fa(63, 4, 1, 3, 2, 31), fa(63, 5, 1, 6, 2, 30), fa(59, 7, 1, 3, 2, 31), fa(59, 8, 1, 6, 2, 30),
+                  ps(9, 1, 3, 2, 31), ps(10, 1, 6, 2, 30), blr},
+                 {}, {{1, 0.0}, {2, 1.5}, {3, -0.0}, {6, 0.0}}, {},
+                 {{Check::fpr, 4, bits(-0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 7, bits(-0.0)},
+                  {Check::ps1, 7, bits(-0.0)}, {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)},
+                  {Check::fpr, 10, bits(-0.0)}}});
+    // Address forms: far positive/negative aligned, unaligned negative/far,
+    // negative 32-bit wrap-around index, reversed index/pointer operands, and ra == 0 indexed.
+    t.push_back({"addressing",
+                 {stw(3, 10, 0x5010), stw(4, 10, -0x40), stw(5, 10, -0x5000), stw(3, 10, -0x4FFC),
+                  stw(4, 10, -0x101), stw(5, 10, -0x4E21), stw(3, 10, 0x4001), stw(4, 10, 0x4FFF),
+                  stw(5, 10, -4), stw(3, 10, 0x10), stw(4, 10, 0),
+                  lwz(14, 10, 0x5010), lwz(15, 10, -0x40), lwz(16, 10, -0x5000), lwz(17, 10, -0x4FFC),
+                  lwz(18, 10, -0x101), lwz(19, 10, -0x4E21), lwz(20, 10, 0x4001), lwz(21, 10, 0x4FFF),
+                  x(22, 10, 6, 23), x(23, 7, 10, 23), x(24, 0, 10, 23), blr},
+                 {{10, kData + 0x8000}, {3, 0x11223344}, {4, 0x55667788}, {5, 0x99AABBCC},
+                  {6, 0xFFFFFFFC}, {7, 0x00000010}},
+                 {}, {},
+                 {{Check::gpr, 14, 0x11223344}, {Check::gpr, 15, 0x55667788}, {Check::gpr, 16, 0x99AABBCC},
+                  {Check::gpr, 17, 0x11223344}, {Check::gpr, 18, 0x55667788}, {Check::gpr, 19, 0x99AABBCC},
+                  {Check::gpr, 20, 0x11223344}, {Check::gpr, 21, 0x55667788}, {Check::gpr, 22, 0x99AABBCC},
+                  {Check::gpr, 23, 0x11223344}, {Check::gpr, 24, 0x55667788}}});
     return t;
 }
 

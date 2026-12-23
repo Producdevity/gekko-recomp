@@ -59,7 +59,7 @@ inline std::int32_t sext(std::uint32_t v, unsigned bits) {
     return static_cast<std::int32_t>(v << (32 - bits)) >> (32 - bits);
 }
 
-Info decode(std::uint32_t w) {
+Info decode(std::uint32_t w, bool zero_mem) {
     Info d;
     const unsigned rd = w & 31, rn = (w >> 5) & 31, rm = (w >> 16) & 31, ra = (w >> 10) & 31;
     auto alu = [&](std::uint8_t lat) {
@@ -84,7 +84,7 @@ Info decode(std::uint32_t w) {
         d.lat = load ? 4 : 1;
         d.rx |= gs(base);
         d.addr_x |= gs(base);
-        d.cls = base == 27 ? M_CTX : base == 31 ? M_STACK : base == 28 ? M_GUEST : cls_if_known;
+        d.cls = base == 27 ? M_CTX : base == 31 ? M_STACK : (!zero_mem && base == 28) ? M_GUEST : cls_if_known;
     };
     auto transfer = [&](bool load, bool simd, unsigned rt) {
         if (simd) (load ? d.wv : d.rv) |= vx(rt);
@@ -121,6 +121,11 @@ Info decode(std::uint32_t w) {
         d.rf = true;
         d.wx = gx(rd);
         d.wf = (w >> 29) & 1;
+    } else if ((w & 0x7FE00C10u) == 0x7A400800u) {     // conditional compare (immediate)
+        fg(5);
+        alu(3);
+        d.rx = gx(rn);
+        d.rf = d.wf = true;
     } else if ((w & 0x1F000000u) == 0x0A000000u) {     // logical (shifted register)
         fg(0); fg(5); fg(16);
         alu(3);
@@ -331,6 +336,11 @@ Info decode(std::uint32_t w) {
         d.rv = vx(rn) | (((w >> 30) & 1) ? vx(rd) : 0u);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
+    } else if ((w & 0xFFE0FC00u) == 0x4EC03800u) {     // ZIP1 (2D)
+        fsimd(0); fsimd(5); fsimd(16);
+        d.rv = vx(rn) | vx(rm);
+        d.wv = vx(rd);
+        fp(U_FPALU, 6);
     } else if ((w & 0xFFE08400u) == 0x6E000400u) {     // INS (element)
         fsimd(0); fsimd(5);
         d.rv = vx(rn) | vx(rd);
@@ -349,9 +359,9 @@ Info decode(std::uint32_t w) {
 }
 
 void mark_ref(Info& c, std::uint8_t ref) { c.ref = ref; c.cls = M_GUEST; }
-void decode_again(Info& c, std::uint32_t w) {
+void decode_again(Info& c, std::uint32_t w, bool zero_mem) {
     const std::uint8_t ref = c.ref;
-    c = decode(w);
+    c = decode(w, zero_mem);
     if (ref) mark_ref(c, ref);
 }
 
@@ -628,7 +638,8 @@ std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to
 // Renames values that live only inside a block of n instructions out of the registers in
 // kRenamed when another free register breaks an earlier use. live_out: registers live after the
 // block; target: branch target of each instruction (-1: none).
-void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after) {
+void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after,
+                  bool zero_mem) {
     // Only a temporary written again after an earlier use can gain.
     Mask seen = 0;
     bool any = false;
@@ -682,10 +693,10 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
             const unsigned from = simd ? r - 32 : r, to = simd ? static_cast<unsigned>(best) - 32 : static_cast<unsigned>(best);
             const Mask nbit = 1ull << best;
             code[j] = rewrite(code[j], info[j], from, to, simd);
-            decode_again(info[j], code[j]);
+            decode_again(info[j], code[j], zero_mem);
             for (std::size_t q = j + 1; q <= last; ++q) {
                 code[q] = rewrite(code[q], info[q], from, to, simd);
-                decode_again(info[q], code[q]);
+                decode_again(info[q], code[q], zero_mem);
             }
             for (std::size_t q = j; q < last; ++q) after[q] = (after[q] & ~bit) | nbit;
         }
@@ -746,26 +757,63 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
     }
 }
 
+// Writes a scalar result that only the copy at k reads straight to the copy's register. MOV W and
+// FMOV D clear the upper bits, so wider results do not qualify.
+bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::size_t start,
+               std::size_t k, Mask live, bool zero_mem) {
+    const auto w = code[k];
+    const bool fp = (w & 0xFFFFFC00u) == 0x1E604000u;   // FMOV Dd, Dn
+    if (!fp && (w & 0xFFE0FFE0u) != 0x2A0003E0u) return false;   // MOV Wd, Wm
+    const unsigned dst = w & 31, src = (w >> (fp ? 5 : 16)) & 31;
+    if (!fp && (src >= 27 || dst >= 27)) return false;
+    const Mask from = reads(info[k]), to = writes(info[k]);
+    if (!(live & to)) return true;    // the copy itself is dead
+    if ((live & from) || from == to) return false;
+    for (std::size_t j = k; j-- > start && k - j <= 12;) {
+        const Info& p = info[j];
+        if (!((reads(p) | writes(p)) & (from | to))) continue;
+        if (p.barrier || p.term || writes(p) != from || (reads(p) & from) || (code[j] & 31) != src) break;
+        const bool scalar = fp ? (code[j] & 0xFE000000u) == 0x1E000000u
+                               : p.int_result && !(code[j] >> 31) && (code[j] & 0x9F000000u) != 0x10000000u;
+        if (!scalar && !(p.mem == 1 && p.size == (fp ? 8 : 4) && p.slots == 1)) break;
+        code[j] = (code[j] & ~31u) | dst;
+        info[j] = decode(code[j], zero_mem);
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
-std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const std::vector<bool>& leader,
-                                       const std::vector<int>& target) {
+std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const std::vector<bool>& leader,
+                                       const std::vector<int>& target, bool zero_mem) {
     const std::size_t end = code.size();
     std::vector<Info> info(end);
-    for (std::size_t k = 0; k < end; ++k) info[k] = decode(code[k]);
+    for (std::size_t k = 0; k < end; ++k) info[k] = decode(code[k], zero_mem);
     const Flow flow(code, info, end, leader, target);
     std::vector<Mask> after(end);
+    std::vector<bool> gone(end, false);
     for (std::size_t b = 0; b + 1 < flow.start.size(); ++b) {
         Mask live = flow.live_out[b];
         for (std::size_t k = flow.start[b + 1]; k-- > flow.start[b];) {
             after[k] = live;
+            if (fold_copy(code, info, flow.start[b], k, live, zero_mem)) {
+                gone[k] = true;
+                info[k] = {};
+                continue;
+            }
             live = live_before(code[k], info[k], live, target[k] >= 0);
         }
     }
-    std::vector<bool> gone(end, false);
-    // ADD Xt, X28, Wr, UXTW, with an ADD/SUB Xt, Xt, #far, LSL #12 right after it.
-    auto base_add = [&](std::size_t k) { return k < end && !gone[k] && (code[k] & 0xFFE0FFE0u) == 0x8B204380u; };
+    // Base-register mode: ADD Xt, X28, Wr, UXTW, with an optional ADD/SUB Xt, Xt, #far, LSL #12 right after it.
+    // Zero-based mode: ADD/SUB X16, Xbase, #far, LSL #12 (for far or negative D-form displacements).
+    auto base_add = [&](std::size_t k) {
+        if (k >= end || gone[k]) return false;
+        if (zero_mem) return (code[k] & 0xBFC0001Fu) == 0x91400010u && ((code[k] >> 5) & 31) != 31;
+        return (code[k] & 0xFFE0FFE0u) == 0x8B204380u;
+    };
     auto length = [&](std::size_t k) -> std::size_t {
+        if (zero_mem) return 1;
         const std::uint32_t t = code[k] & 31;
         return k + 1 < end && !leader[k + 1] && (code[k + 1] & 0xBFC003FFu) == ((0x91400000u & 0xBFC00000u) | t << 5 | t) ? 2 : 1;
     };
@@ -777,7 +825,7 @@ std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const s
         for (std::size_t j = s; j < e; ++j) {
             if (!base_add(j)) continue;
             const std::size_t len = length(j);
-            const unsigned t = code[j] & 31, src = (code[j] >> 16) & 31;
+            const unsigned t = code[j] & 31, src = zero_mem ? ((code[j] >> 5) & 31) : ((code[j] >> 16) & 31);
             const std::uint32_t far = len == 2 ? code[j + 1] : 0;
             const Mask tbit = 1ull << t, sbit = 1ull << src;
             // The last instruction that reads the address computed at k; end when it leaves the region.
@@ -796,7 +844,11 @@ std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const s
             uses.clear();
             if (t == src) continue;
             for (std::size_t k = j; k < e; ++k) {
-                if (base_add(k) && (code[k] & 31) == t && ((code[k] >> 16) & 31) == src && length(k) == len && (len == 1 || code[k + 1] == far)) {
+                const bool match = zero_mem
+                    ? (base_add(k) && code[k] == code[j])
+                    : (base_add(k) && (code[k] & 31) == t && ((code[k] >> 16) & 31) == src && length(k) == len &&
+                       (len == 1 || code[k + 1] == far));
+                if (match) {
                     const std::size_t last = last_use(k);
                     if (last == end) break;
                     uses.push_back({k, last});
@@ -819,7 +871,7 @@ std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const s
                     const bool def = q < uses[n].at + len;
                     if (def && n) { gone[q] = true; continue; }
                     code[q] = rewrite(code[q], info[q], t, f, false);
-                    info[q] = decode(code[q]);
+                    info[q] = decode(code[q], zero_mem);
                 }
             }
             for (std::size_t q = j; q < uses.back().last; ++q) after[q] |= 1ull << f;
@@ -837,12 +889,13 @@ std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const s
 }
 
 std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end, const std::vector<bool>& leader,
-                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs) {
+                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs,
+                                        bool zero_mem) {
     std::vector<std::uint32_t> moved(end);
     for (std::size_t k = 0; k < end; ++k) moved[k] = static_cast<std::uint32_t>(k);
     std::vector<Info> info(end);
     for (std::size_t k = 0; k < end; ++k) {
-        info[k] = decode(code[k]);
+        info[k] = decode(code[k], zero_mem);
         if (refs[k]) mark_ref(info[k], refs[k]);
     }
 
@@ -851,7 +904,8 @@ std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::s
     const std::size_t blocks = start.size() - 1;
     std::vector<Mask> after;
     for (std::size_t b = 0; b < blocks; ++b)
-        rename_block(code.data() + start[b], info.data() + start[b], target.data() + start[b], start[b + 1] - start[b], flow.live_out[b], after);
+        rename_block(code.data() + start[b], info.data() + start[b], target.data() + start[b], start[b + 1] - start[b],
+                     flow.live_out[b], after, zero_mem);
     State st;
     st.clear();
     Block block;

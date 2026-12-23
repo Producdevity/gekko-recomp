@@ -46,7 +46,7 @@ std::vector<std::uint32_t> module_list(const GuestBytes&);
 bool read_linked_module(const GuestBytes&, std::uint32_t info, Module&, std::string& error);
 
 // The word translated in place of a site's: a branch to address 0 (outside every module) or a
-// zero immediate. Translated code executes the site's current word (gc_site, gc_call_site).
+// zero immediate. Translated code executes the site's current word.
 std::uint32_t site_word(const RelocSite&, std::uint32_t word);
 
 // Sites of `extra` missing from `module`, added in address order.

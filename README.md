@@ -42,8 +42,10 @@ function becomes one C function `void f_XXXXXXXX(gc_ctx*)`:
   Loops that only reread memory through unchanged address registers are spin loops:
   they let the runtime sleep until the next event.
 - Memory accesses byte-swap through a 4 GiB host reservation where guest address A is at
-  `gc_mem + A`. Accesses to 0xC8000000-0xCFFFFFFF go to the runtime (hardware registers,
-  write-gather pipe, EFB).
+  `gc_mem + A`. The AArch64 backend uses address A itself where the system leaves the
+  low 4 GiB free (`GCRT_NO_ZERO_MEM=1` turns that off); images are made for one of the
+  two layouts and translated again for the other. Accesses to 0xC8000000-0xCFFFFFFF go
+  to the runtime (hardware registers, write-gather pipe, EFB).
   Generated C++ checks every access that may go there. The AArch64 backend checks only
   addresses the same function forms with `lis`, and pointers it stores through twice in a
   row at one offset (the gather pipe); any other access that reaches such an address faults
@@ -168,7 +170,10 @@ YAGCD and the Dolphin SDK headers and decompiled SDK sources of the GameCube
 decompilation projects (doldecomp/sms, Moddimation/Yasiki), which also document the
 DSP task and JAudio mail protocols. The test RVZ writer follows the format described in
 Dolphin's `docs/WiaAndRvz.md`. No code from Dolphin, DolRecomp, XenonRecomp, N64Recomp,
-WiiCompiled, Aurora or other ports is used.
+WiiCompiled, Aurora or other ports is used, with one exception: parts of the AArch64
+translator and the zero-based guest memory layout are by
+[kirklandsig](https://github.com/kirklandsig/h700-ports), from the GPL-3.0 engine of
+h700-ports.
 
 ## Contributing
 

@@ -175,6 +175,7 @@ void run_sites(const std::string& dir) {
 
     gcbe::Request request;
     request.dol_bytes = dol;
+    request.options.zero_mem = gcrt::memory_zero_based();
     request.out = dir + "/sites.gcbe";
     for (const auto& s : m.sites) request.options.sites.push_back(s.address);
     request.module_entries = {{g, true}, {h, true}, {unresolved, true}};
@@ -284,6 +285,7 @@ int main(int argc, char** argv) {
 
     gcbe::Request request;
     request.dol_bytes = dol;
+    request.options.zero_mem = gcrt::memory_zero_based();
     request.out = std::string(argv[1]) + "/module.gcbe";
     gcbe::Stats stats;
     check(gcbe::translate_files(request, stats, [](std::size_t, std::size_t) {}, error), "translate module A");

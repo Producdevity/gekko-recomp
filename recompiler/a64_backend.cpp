@@ -12,6 +12,9 @@
 // generate code. Slow paths (device registers, safepoints, quantized formats) go after the
 // function body, followed by its literal pool and jump tables. The host code of body and slow
 // paths is then scheduled for the Cortex-A53 (a64_sched.cpp).
+//
+// Single-precision registers, shared frame and register use, the zero-based memory layout and
+// shared entry code come from kirklandsig's h700-ports (https://github.com/kirklandsig/h700-ports).
 #include "a64_backend.hpp"
 
 #include "a64_asm.hpp"
@@ -121,7 +124,7 @@ unsigned ctx_off_i(unsigned v) {
 bool ctx_word_i(unsigned v) { return v < V_CR || v == V_LR || v == V_CTR; }
 unsigned ctx_off_f(unsigned v) { return v < V_P ? offsetof(gc_ctx, f) + 8 * v : offsetof(gc_ctx, ps1) + 8 * (v - V_P); }
 
-constexpr unsigned kXC = 27, kXM = 28;      // gc_ctx*, guest memory base (callee-saved)
+constexpr unsigned kXC = 27, kXM = 28;      // gc_ctx*, guest memory base or &gc_hot (callee-saved)
 // Translated functions call each other at their internal entry with x27/x28 already set and
 // never change them; the external entry (host callers, the function table) sets them first and
 // moves the passed registers between the context and their host registers around the body.
@@ -138,23 +141,24 @@ bool caller_f(int r) { return (r >= 0 && r <= 7) || (r >= 16 && r <= 27); }
 enum Import : unsigned {
     I_MEM, I_ATTN, I_STEPS, I_DEADLINE, I_MSR, I_SR, I_SAFEPOINT, I_SPIN, I_CALL, I_JUMP, I_MTMSR, I_MFSPR, I_MTSPR,
     I_MFTB, I_SC, I_RFI, I_TRAP, I_ILLEGAL, I_SETJMP, I_RESUME_SLOT, I_MTFSF, I_FCTIW, I_IO_R8, I_IO_R16, I_IO_R32,
-    I_IO_R64, I_IO_W8, I_IO_W16, I_IO_W32, I_IO_W64, I_PSQ_L, I_PSQ_ST, I_SITE, I_CALL_SITE, I_COUNT
+    I_IO_R64, I_IO_W8, I_IO_W16, I_IO_W32, I_IO_W64, I_PSQ_L, I_PSQ_ST, I_CALL_SITE, I_HOT, I_COUNT
 };
 const char* const kImportNames[I_COUNT] = {
     "gc_mem", "gc_attn", "gc_steps", "gc_step_deadline", "gc_msr", "gc_sr", "gc_safepoint", "gc_spin", "gc_call",
     "gc_jump", "gc_mtmsr", "gc_mfspr", "gc_mtspr", "gc_mftb", "gc_sc", "gc_rfi", "gc_trap", "gc_illegal",
     "gcrt_setjmp", "gc_resume_slot", "gc_mtfsf", "gc_fctiw", "gc_io_read8", "gc_io_read16", "gc_io_read32",
     "gcbe_io_read64", "gc_io_write8", "gc_io_write16", "gc_io_write32", "gc_io_write64", "gcbe_psq_l", "gcbe_psq_st",
-    "gc_site", "gc_call_site",
+    "gc_call_site", "gc_hot",
 };
 
 // Register convention of a function's internal entry: values passed in host registers (`in`) and
 // values returned in host registers (`out`). Fixed: runtime replacements and exact functions, which
-// keep both empty.
+// keep both empty. writes_sda: bit 0 r2, bit 1 r13 written by the function or its callees.
 struct Summary {
     VSet in, out;
     // Values whose context copy the function, or anything it calls, may read before writing.
     VSet reads = VSet::all();
+    std::uint8_t writes_sda = 3;
     bool fixed = false;
 };
 
@@ -169,7 +173,8 @@ struct Site {
 
 struct FunctionCode {
     std::vector<std::uint32_t> code;
-    std::vector<std::pair<std::uint32_t, std::string>> relocs;   // byte offset, import name
+    std::vector<std::uint32_t> entries;   // C entry stubs, including the original of a wrapped function
+    std::vector<std::pair<std::uint32_t, std::string>> relocs;   // byte offset, runtime symbol
     std::vector<std::pair<std::uint32_t, std::uint32_t>> calls;  // word index of b/bl, guest target
     std::vector<std::pair<std::uint32_t, std::uint32_t>> external_calls;   // the same, to the external entry
     std::uint32_t entry = 0;   // word index of the internal entry
@@ -191,8 +196,12 @@ struct Info {
     VSet flush;   // values stored to the context by this instruction's call, return or exit
     VSet flush_live;   // passed values also stored at a direct call when live after it
     VSet seen_after;   // at a direct call: values whose context copy may be read after it returns
+    VSet from_context;   // passed values that only the context holds: loaded from it into their registers
+    VSet context_after;   // values that a later from_context reads
     bool store_lr = true;   // at a direct call: whether the return address goes to the context
     VSet so_copies;   // CR bits set from XER[SO]: SO is used only while one of them is live
+    bool from_flags = false;   // compare or record: only live CR bits get written
+    bool saves = false;        // runtime call on the main or slow path
     bool falls = true;
     std::vector<Path> paths;
     VSet live_in, after;
@@ -203,7 +212,7 @@ class Compiler {
 public:
     Compiler(const gcr::Program& p, const gcr::Function& f, const Options& o, const std::vector<Summary>& sums)
         : p_(p), f_(f), opt_(o), sums_(sums), in_(sums[p.by_start.at(f.start)].in), out_regs_(sums[p.by_start.at(f.start)].out) {}
-    FunctionCode run();
+    FunctionCode run(std::uint32_t start, std::map<std::string, std::uint32_t>& pool);
     // Given everyone's current conventions: the passable values live at the entry (in), the
     // results modified on every path to every exit (out), and for each direct call or tail
     // branch the callee and the passable values modified there.
@@ -214,11 +223,13 @@ private:
     void schedule();
     void analyze();
     void liveness();
+    void compute_fp_rep();
     void allocate();
     void layout_frame();
     void generate();
     bool finish();   // false: a TBNZ is out of range
     void schedule_code();
+    void place_literals(std::uint32_t start, std::map<std::string, std::uint32_t>& pool);
 
     int new_label() { label_pos_.push_back(-1); return static_cast<int>(label_pos_.size() - 1); }
     void bind(int l) { label_pos_[l] = static_cast<int>(a_.pos()); }
@@ -239,8 +250,13 @@ private:
     unsigned wi(unsigned v, int into = -1);
     void ci(unsigned v, unsigned r);
     unsigned rf(unsigned v, int into = -1);
+    unsigned rf_d(unsigned v, int into = -1);
     unsigned wf(unsigned v, int into = -1);
     void cf(unsigned v, unsigned r);
+    bool is_s(unsigned f) const { return !analyzing_ && rep_in_[k_][f] == REP_S; }
+    void widen_home(unsigned f);
+    void widen_for(std::size_t target);
+    void widen_after_call();
     void set_i(unsigned v, unsigned src) {
         if (!analyzing_ && v < 32 && pend_[v]) {
             if (cold_mode_) to_raw(src, pend_[v]);   // the hot path continues with the loaded bytes
@@ -309,14 +325,26 @@ private:
     const VSet& flush_here() const { return info_[k_].flush; }
     void flush(const VSet& s, bool lr_imm = false, std::uint32_t lr_value = 0);
     void reload(const VSet& s);
-    VSet keep_set() const;        // caller-saved homes that must survive a runtime call here
+    VSet keep_set();              // caller-saved homes that must survive a runtime call here
+    VSet caller_saved(const Info& in) const;
+    void transfer_saved(const VSet& keep, bool load);
     void save(const VSet& keep);
     void restore(const VSet& keep);
+    void external_entry();
     void prologue();
     void epilogue();
     void path(int target, unsigned flags, VSet uses = {}, VSet defs = {}, int callee = -1);
     std::vector<VSet> observed(bool callers, bool callee_reads) const;
     VSet sync(const Path& p) const { return (p.flags & P_RET) ? ret_ : (p.flags & P_ABI) ? abi_ : mask_; }
+    // What a call may overwrite: r2 and r13 stay live across calls whose callee cannot write them.
+    VSet clobbers(const Path& p) const {
+        VSet s = sync(p);
+        if (f_.exact || !(p.flags & P_ABI)) return s;
+        const std::uint8_t w = p.callee >= 0 ? sums_[static_cast<std::size_t>(p.callee)].writes_sda : 3u;
+        if (!(w & 1)) s.a &= ~(1ull << (V_R + 2));
+        if (!(w & 2)) s.a &= ~(1ull << (V_R + 13));
+        return s;
+    }
     // Index of the translated function starting at target (-1: none).
     int callee_at(std::uint32_t target) const {
         auto it = p_.by_start.find(target);
@@ -325,6 +353,17 @@ private:
     // Moves passed values between their homes and their host registers (to_regs: homes to
     // registers, before calls and returns; otherwise after entries and calls).
     void arg_moves(const VSet& s, bool to_regs);
+    // Before a direct call or tail branch: the callee's passed values into their registers.
+    void pass(const VSet& in) {
+        arg_moves(in - info_[k_].from_context, true);
+        load_context(info_[k_].from_context, arg_reg_i, arg_reg_f);
+    }
+    // Loads values from the context into the registers that reg_i and reg_f give them.
+    template <class I, class F> void load_context(const VSet& s, I reg_i, F reg_f);
+    // Context accesses in ascending order; neighbours become one load or store pair.
+    struct ContextRun { int reg = -1; unsigned off = 0; unsigned size = 0; bool load = false, fp = false; } run_;
+    void context_access(bool load, bool fp, unsigned reg, unsigned off);
+    void context_end();
     // After a call whose callee returns `got` in registers, this function returns `out_regs_`:
     // moves the difference through the context, then returns.
     void return_after_call(const VSet& got);
@@ -334,6 +373,7 @@ private:
     unsigned ea_x(unsigned ra, unsigned rb, bool copy);
     // Stack and small-data bases never address hardware; neither do known RAM addresses.
     bool needs_io_check(unsigned ra, bool indexed, std::int32_t d = 0, unsigned rb = 0) const {
+        if (site_) return false;   // another module's data
         if (indexed) return !opt_.io_faults || ((io_regs_ >> ra | io_regs_ >> rb) & 1);
         if (ra == 1 || ra == 2 || ra == 13) return false;
         std::uint32_t base;
@@ -351,28 +391,47 @@ private:
     // unknown: unchecked, and the pointer could be a hardware register's.
     struct Ref { unsigned reg; bool host; std::int32_t off; bool unknown; };
     Ref ref_d(unsigned ra, std::int32_t d, unsigned size, bool update, bool check);
-    Ref ref_x(unsigned ra, unsigned rb, bool update, bool check) { return {ea_x(ra, rb, update), false, 0, !check}; }
+    Ref ref_x(unsigned ra, unsigned rb, bool update, bool check) { return {ea_x(ra, rb, update), opt_.zero_mem, 0, !check}; }
     void access(const Ref& r, unsigned code, bool load, bool fp, unsigned rt);
     std::vector<std::pair<std::size_t, std::uint8_t>> refs_;   // positions and a64::RefKind of such accesses
     // Known register values (lis/addi/ori chains), reset at labels and calls. The same
     // tracking runs during analysis, so recorded uses match the generated code.
     struct Known { bool known = false; std::uint32_t value = 0; };
     Known known_[32];
+    bool known_reg(unsigned r, std::uint32_t& v) const {
+        if (!known_[r].known) return false;
+        v = known_[r].value;
+        return true;
+    }
     bool constant(unsigned ra, std::uint32_t& v) const {
         if (ra == 0) { v = 0; return true; }
-        if (!known_[ra].known) return false;
-        v = known_[ra].value;
-        return true;
+        return known_reg(ra, v);
     }
     void forget_all() { for (auto& k : known_) k.known = false; }
     void track(std::size_t k);
+    void track_defs(std::size_t k);
+    // What io_regs_ still hold where the tracking restarts, at labels and after calls: a loop's
+    // stores to the gather pipe stay in line although its address was loaded before the loop.
+    std::map<std::size_t, std::vector<std::pair<unsigned, std::uint32_t>>> carried_;
+    void carry_io_constants();
+    void analyze_instructions();
+    void restart_tracking(std::size_t k) {
+        if (label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) forget_all();
+        if (carried_.empty()) return;
+        if (const auto it = carried_.find(k); it != carried_.end())
+            for (const auto& [r, value] : it->second) known_[r] = {true, value};
+    }
     bool pure(Op op, Insn i) const;
-    // Valid addresses have bit 27 set only in the EFB and register window (gc_is_io). TBNZ
-    // reaches 32 KiB; a function whose cold code lies further away is generated again with
-    // the compare-and-branch form.
-    bool near_io_ = true;
+    // Left out when all its results are dead: pure instructions, and the loads that restore registers.
+    bool droppable(Op op, Insn i) const { return pure(op, i) || ((op == Op::lmw || op == Op::psq_l) && i.ra() == 1); }
+    bool dropped(std::size_t k) const {
+        return (info_[k].defs & info_[k].after) == VSet{} && droppable(ops_[k], insns_[k]);
+    }
+    // TBZ/TBNZ reach 32 KiB. Regenerate with longer branches on overflow.
+    bool short_branches_ = true;
     void io_check(unsigned ea, int cold, unsigned tmp = kT1) {
-        if (near_io_) {
+        // Valid addresses have bit 27 set only in the EFB and register window (gc_is_io).
+        if (short_branches_) {
             fix(cold, F_IMM14);
             a_.tbz(ea, 27, 0, true);
             return;
@@ -382,12 +441,13 @@ private:
         jcc(a64::EQ, cold);
     }
     void cold(std::function<void()> fn);
-    void rounding(unsigned d) { a_.fcvt_sd(d, d); a_.fcvt_ds(d, d); }
     void logic_imm32(unsigned opc, unsigned rd, unsigned rn, std::uint32_t imm);
 
-    struct Flags { bool valid = false; std::size_t k = 0; unsigned field = 0; Cond cond[3]; };
+    struct Flags { std::size_t branch = 0; unsigned bit = 32; Cond cond = a64::EQ; };
+    unsigned branch_bit(std::size_t k) const;
     void set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, bool fp);
     void record(unsigned reg);
+    bool test_mask(unsigned src, unsigned dst, std::uint32_t mask, unsigned rotate);
     // XER[SO] |= XER[OV]; reads come before the write so analysis sees SO as used.
     void sticky_overflow() {
         unsigned so = ri(V_SO), ov = ri(V_OV);
@@ -396,7 +456,7 @@ private:
         ci(V_SO, sd);
     }
     void record_fp();
-    bool fused(unsigned bi, Cond& c) const;
+    bool only_eq(unsigned field) const;
 
     void emit_insn(std::uint32_t pc, Insn i, Op op);
     void emit_load(Insn i, Op op);
@@ -408,11 +468,18 @@ private:
     void emit_fstore(Insn i, Op op);
     void emit_psq(Insn i, Op op);
     void gather_append(unsigned size, const std::function<void(unsigned at)>& store, int other, int cont);
-    void gather_inline(unsigned size, const std::function<void(unsigned at)>& store);
+    void gather_inline(unsigned size, const std::function<void(unsigned at, unsigned offset)>& store);
+    // Consecutive stores to the pipe share kScrI[0..2] (buffer, fill, end) and one update of the
+    // fill: gathered_ bytes are stored but not counted yet. close_gather counts them, before any
+    // instruction that could look at the pipe, use those registers or leave the block.
+    unsigned gathered_ = 0;
+    void close_gather();
+    bool pipe_store(std::size_t k) const;
+    bool keeps_gather(std::size_t k) const;
     // A D-form access whose address is known to be the write-gather pipe.
     bool fifo_address(unsigned ra, std::int32_t d) const {
         std::uint32_t base;
-        return ra != 0 && constant(ra, base) && base + static_cast<std::uint32_t>(d) == 0xCC008000u;
+        return !site_ && ra != 0 && constant(ra, base) && base + static_cast<std::uint32_t>(d) == 0xCC008000u;
     }
     void emit_arith(Insn i, Op op);
     void emit_rotate(Insn i, Op op);
@@ -425,12 +492,15 @@ private:
     void emit_runtime_call(Import fn, std::uint32_t pc, std::uint32_t word);
     bool site(std::uint32_t pc) const { return std::binary_search(opt_.sites.begin(), opt_.sites.end(), pc); }
     void emit_site(std::uint32_t pc, Insn i);
+    bool site_ = false;   // in emit_site: the displacement is in kT1
+    void finish_carry(unsigned v, unsigned r, bool rc);
 
     void branch_if(bool when_taken, unsigned bo, unsigned bi, bool decrement, int label);
     void decrement_ctr();
     void backedge(std::uint32_t pc, std::uint32_t target);
     bool is_spin_loop(std::uint32_t target, std::uint32_t branch) const;
     void guest_call(std::uint32_t pc, std::uint32_t target);
+    void reload_external();
     void guest_tail(std::uint32_t target, std::uint32_t from = 0);
     void guest_return();
     void indirect_call(std::uint32_t pc, unsigned target_value);
@@ -441,6 +511,7 @@ private:
     const Options& opt_;
     const std::vector<Summary>& sums_;
     const VSet in_, out_regs_;   // this function's own convention
+    VSet crossing_;              // values live across a call without a reload: never in caller-saved registers
     VSet ret_must_;              // results modified on every path to every return and tail branch
     bool exits_ = false;         // whether any return or tail branch constrains ret_must_
     std::vector<Site> sites_;
@@ -462,11 +533,16 @@ private:
     std::map<std::uint32_t, int> labels_;
     std::set<std::uint32_t> label_pcs_;
     std::vector<Info> info_;
-    VSet mask_, abi_, ret_, across_, written_, used_, end_uses_;
+    VSet mask_, abi_, ret_, written_, used_, end_uses_;
     bool ended_ = false, has_calls_ = false;
+    // Representation of f0-f31 (ps0) at each instruction: undef, binary32 in sN, or binary64 in dN.
+    enum Rep : std::uint8_t { REP_U = 0, REP_S = 1, REP_D = 2 };
+    std::vector<std::array<std::uint8_t, 32>> rep_in_, rep_out_;
+    std::uint32_t widened_ = 0;   // FPRs already widened in place before a branch at k_
+    std::size_t packed_store_ = 0;   // a following psq_st can use both lanes of the ps0 register
 
     int ireg_[NI], islot_[NI], freg_[NF], fslot_[NF];
-    int isave_[32], fsave_[32];
+    unsigned save_offset_ = 0;
     std::vector<unsigned> callee_i_, callee_f_;
     unsigned frame_ = 0;
     unsigned iscr_ = 0, fscr_ = 0;
@@ -474,11 +550,103 @@ private:
     std::vector<int> label_pos_;
     std::vector<Fix> fixes_;
     std::vector<std::function<void()>> cold_;
-    std::map<std::string, int> literals_;
+    std::map<std::string, std::vector<std::uint32_t>> loads_;   // scheduled LDR literal sites, in words
     struct Table { int label; int fallback; std::vector<int> entries; };
     std::vector<Table> tables_;
     Flags flags_;
 };
+
+// Load scheduling for the in-order A53 (3-cycle load-to-use): within a basic block, each
+// load moves above earlier instructions it does not depend on, so its value (and its
+// deferred byte swap) is ready when used. Positions, labels and branches stay; only which
+// instruction sits at a position changes. Anything not decoded below is a barrier.
+namespace {
+struct Effects {
+    std::uint32_t gr = 0, gw = 0, fr = 0, fw = 0;   // GPRs and FPRs (both halves) read/written
+    int mem = 0;                                    // 1 load, 2 store
+    bool barrier = false, dform = false;
+    unsigned base = 0, size = 0;
+    std::int32_t disp = 0;
+};
+Effects effects(Op op, Insn i) {
+    Effects e;
+    auto g = [](unsigned r) { return 1u << r; };
+    auto ga = [&] { return i.ra() ? g(i.ra()) : 0u; };
+    auto mem = [&](int kind, unsigned size, bool indexed) {
+        e.mem = kind;
+        e.gr |= ga() | (indexed ? g(i.rb()) : 0u);
+        e.dform = !indexed;
+        e.base = i.ra();
+        e.disp = i.simm();
+        e.size = size;
+    };
+    switch (op) {
+    case Op::addi: case Op::addis: e.gr = ga(); e.gw = g(i.rd()); break;
+    case Op::addic: case Op::addic_rc: case Op::subfic: case Op::mulli: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
+    case Op::ori: case Op::oris: case Op::xori: case Op::xoris: case Op::andi_rc: case Op::andis_rc: case Op::rlwinm:
+    case Op::srawi: case Op::extsb: case Op::extsh: case Op::cntlzw:
+        e.gr = g(i.rs()); e.gw = g(i.ra()); break;
+    case Op::rlwimi: e.gr = g(i.rs()) | g(i.ra()); e.gw = g(i.ra()); break;
+    case Op::rlwnm: case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor:
+    case Op::eqv: case Op::slw: case Op::srw: case Op::sraw:
+        e.gr = g(i.rs()) | g(i.rb()); e.gw = g(i.ra()); break;
+    case Op::cmpi: case Op::cmpli: e.gr = g(i.ra()); break;
+    case Op::cmp: case Op::cmpl: e.gr = g(i.ra()) | g(i.rb()); break;
+    case Op::add: case Op::addc: case Op::adde: case Op::subf: case Op::subfc: case Op::subfe: case Op::mullw:
+    case Op::mulhw: case Op::mulhwu: case Op::divw: case Op::divwu:
+        e.gr = g(i.ra()) | g(i.rb()); e.gw = g(i.rd()); break;
+    case Op::addze: case Op::addme: case Op::subfze: case Op::subfme: case Op::neg: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
+    case Op::mfcr: e.gw = g(i.rd()); break;
+    case Op::mtcrf: e.gr = g(i.rs()); break;
+    case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
+    case Op::crnor: case Op::creqv:
+        break;
+    case Op::mfspr: if (i.spr() == 8 || i.spr() == 9) e.gw = g(i.rd()); else e.barrier = true; break;
+    case Op::mtspr: if (i.spr() == 8 || i.spr() == 9) e.gr = g(i.rs()); else e.barrier = true; break;
+    case Op::lwz: mem(1, 4, false); e.gw = g(i.rd()); break;
+    case Op::lhz: case Op::lha: mem(1, 2, false); e.gw = g(i.rd()); break;
+    case Op::lbz: mem(1, 1, false); e.gw = g(i.rd()); break;
+    case Op::lwzx: case Op::lhzx: case Op::lhax: case Op::lbzx: mem(1, 4, true); e.gw = g(i.rd()); break;
+    case Op::lfs: mem(1, 4, false); e.fw = g(i.rd()); break;
+    case Op::lfd: mem(1, 8, false); e.fw = g(i.rd()); break;
+    case Op::lfsx: case Op::lfdx: mem(1, 8, true); e.fw = g(i.rd()); break;
+    case Op::stw: mem(2, 4, false); e.gr |= g(i.rs()); break;
+    case Op::sth: mem(2, 2, false); e.gr |= g(i.rs()); break;
+    case Op::stb: mem(2, 1, false); e.gr |= g(i.rs()); break;
+    case Op::stwx: case Op::sthx: case Op::stbx: mem(2, 4, true); e.gr |= g(i.rs()); break;
+    case Op::stfs: mem(2, 4, false); e.fr = g(i.rs()); break;
+    case Op::stfd: mem(2, 8, false); e.fr = g(i.rs()); break;
+    case Op::stfsx: case Op::stfdx: case Op::stfiwx: mem(2, 8, true); e.fr = g(i.rs()); break;
+    case Op::fcmpu: case Op::fcmpo: case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1:
+        e.fr = g(i.ra()) | g(i.rb()); break;
+    case Op::fdivs: case Op::fsubs: case Op::fadds: case Op::fres: case Op::fmuls: case Op::fmsubs: case Op::fmadds:
+    case Op::fnmsubs: case Op::fnmadds: case Op::fdiv: case Op::fsub: case Op::fadd: case Op::fsel: case Op::fmul:
+    case Op::frsqrte: case Op::fmsub: case Op::fmadd: case Op::fnmsub: case Op::fnmadd: case Op::frsp: case Op::fctiwz:
+    case Op::fneg: case Op::fmr: case Op::fnabs: case Op::fabs:
+    case Op::ps_sum0: case Op::ps_sum1: case Op::ps_muls0: case Op::ps_muls1: case Op::ps_madds0: case Op::ps_madds1:
+    case Op::ps_div: case Op::ps_sub: case Op::ps_add: case Op::ps_sel: case Op::ps_res: case Op::ps_mul:
+    case Op::ps_rsqrte: case Op::ps_msub: case Op::ps_madd: case Op::ps_nmsub: case Op::ps_nmadd: case Op::ps_neg:
+    case Op::ps_mr: case Op::ps_nabs: case Op::ps_abs: case Op::ps_merge00: case Op::ps_merge01: case Op::ps_merge10:
+    case Op::ps_merge11:
+        e.fr = g(i.ra()) | g(i.rb()) | g(i.rc()); e.fw = g(i.rd()); break;
+    default: e.barrier = true; break;
+    }
+    return e;
+}
+// Bases that never address hardware registers (needs_io_check).
+bool plain_base(const Effects& e) { return e.dform && (e.base == 1 || e.base == 2 || e.base == 13); }
+// Whether load x (below) may move above y.
+bool may_pass(const Effects& x, const Effects& y) {
+    if (y.barrier) return false;
+    if ((y.gw & x.gr) || (y.fw & x.fr) || (x.gw & (y.gr | y.gw)) || (x.fw & (y.fr | y.fw))) return false;
+    if (y.mem == 2) {
+        if (!(x.dform && y.dform && x.base == 1 && y.base == 1)) return false;
+        return x.disp + static_cast<std::int32_t>(x.size) <= y.disp || y.disp + static_cast<std::int32_t>(y.size) <= x.disp;
+    }
+    if (y.mem == 1) return plain_base(x) || plain_base(y);
+    return true;
+}
+} // namespace
 
 void Compiler::decode() {
     n_ = (f_.end - f_.start) / 4;
@@ -504,11 +672,13 @@ void Compiler::decode() {
         } else if (op == Op::bc && !i.lk()) {
             std::uint32_t t = i.aa() ? static_cast<std::uint32_t>(i.bd()) : pc + i.bd();
             if (inside(t)) label_pcs_.insert(t);
-        } else if (op == Op::bcctr && !i.lk()) {
-            auto lo = std::lower_bound(p_.code_pointers.begin(), p_.code_pointers.end(), f_.start);
-            for (auto it = lo; it != p_.code_pointers.end() && *it < f_.end; ++it)
-                if (*it != f_.start) label_pcs_.insert(*it);
         }
+    }
+    for (std::size_t k = 0; k < n_; ++k) {
+        if (ops_[k] != Op::bcctr || insns_[k].lk()) continue;
+        auto lo = std::lower_bound(p_.code_pointers.begin(), p_.code_pointers.end(), f_.start);
+        for (auto it = lo; it != p_.code_pointers.end() && *it < f_.end; ++it)
+            if (*it != f_.start) label_pcs_.insert(*it);
     }
     label_pcs_.insert(f_.start);
     if (n_) {
@@ -576,23 +746,78 @@ std::vector<VSet> Compiler::observed(bool callers, bool callee_reads) const {
     return o;
 }
 
-void Compiler::analyze() {
-    analyzing_ = true;
+void Compiler::analyze_instructions() {
     forget_all();
     info_.assign(n_ + 1, Info{});
-    mask_ = sync_mask(f_.exact);
-    abi_ = sync_mask(f_.exact, Sync::call);
-    ret_ = sync_mask(f_.exact, Sync::ret);
+    bool piped = false;
     for (std::size_t k = 0; k < n_; ++k) {
         k_ = k;
         iscr_ = fscr_ = 0;
-        std::uint32_t pc = f_.start + 4 * static_cast<std::uint32_t>(k);
-        if (label_pcs_.count(pc)) forget_all();
+        restart_tracking(k);
         emit_insn(pcs_[k], insns_[k], ops_[k]);
+        piped = pipe_store(k) || (piped && pure(ops_[k], insns_[k]));
+        if (piped) info_[k + 1].saves = true;   // close_gather
         for (auto& fn : cold_) fn();
         cold_.clear();
         track(k);
     }
+}
+
+void Compiler::carry_io_constants() {
+    if (!io_regs_) return;
+    struct State { std::uint32_t known = 0, value[32] = {}; };
+    std::vector<State> in(n_ + 1);
+    std::vector<char> reached(n_ + 1, 0);
+    reached[0] = 1;
+    for (bool changed = true; changed;) {
+        changed = false;
+        auto meet = [&](std::size_t at, const VSet& killed) {
+            State s;
+            for (unsigned r = 1; r < 32; ++r) {
+                s.value[r] = known_[r].value;
+                if (known_[r].known && !killed.has_i(V_R + r)) s.known |= 1u << r;
+            }
+            if (!reached[at]) {
+                in[at] = s;
+                reached[at] = 1;
+                changed = true;
+                return;
+            }
+            std::uint32_t both = in[at].known & s.known;
+            for (unsigned r = 1; r < 32; ++r)
+                if (((both >> r) & 1) && in[at].value[r] != s.value[r]) both &= ~(1u << r);
+            if (both != in[at].known) { in[at].known = both; changed = true; }
+        };
+        for (std::size_t k = 0; k < n_; ++k) {
+            if (!reached[k]) continue;
+            for (unsigned r = 0; r < 32; ++r) known_[r] = {((in[k].known >> r) & 1) != 0, in[k].value[r]};
+            track_defs(k);
+            if (info_[k].falls) meet(k + 1, VSet{});
+            for (const auto& p : info_[k].paths) {
+                if (p.target == kExit) continue;
+                VSet killed = p.defs;
+                if (p.flags & P_RELOAD) killed |= sync(p);
+                if (p.flags & P_RELOAD_ALL) killed = VSet::all();
+                meet(p.target == kFall ? k + 1 : static_cast<std::size_t>(p.target), killed);
+            }
+        }
+    }
+    for (std::size_t k = 1; k < n_; ++k) {
+        if (info_[k - 1].paths.empty() && !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) continue;
+        for (unsigned r = 1; r < 32; ++r)
+            if (reached[k] && ((in[k].known & io_regs_) >> r & 1)) carried_[k].push_back({r, in[k].value[r]});
+    }
+}
+
+void Compiler::analyze() {
+    analyzing_ = true;
+    mask_ = sync_mask(f_.exact);
+    abi_ = sync_mask(f_.exact, Sync::call);
+    ret_ = sync_mask(f_.exact, Sync::ret);
+    carried_.clear();
+    analyze_instructions();
+    carry_io_constants();
+    if (!carried_.empty()) analyze_instructions();
     written_ = used_ = VSet{};
     for (std::size_t k = 0; k < n_; ++k) {
         written_ |= info_[k].defs;
@@ -624,7 +849,7 @@ void Compiler::analyze() {
                 VSet u = p.uses, d = p.defs;
                 if (p.callee >= 0) u |= sums_[static_cast<std::size_t>(p.callee)].in;
                 if (p.flags & P_RET) u |= out_regs_;
-                if (p.flags & P_RELOAD) d |= sync(p);
+                if (p.flags & P_RELOAD) d |= clobbers(p);
                 if (p.flags & P_RELOAD_ALL) d |= VSet::all();
                 l |= u | (t - d);
             }
@@ -634,6 +859,7 @@ void Compiler::analyze() {
         }
     }
     auto returned = [&](std::size_t k, const Path& p) {
+        if (p.callee < 0) return VSet{};
         const VSet& t = p.target == kFall ? demand_[k + 1] : demand_[static_cast<std::size_t>(p.target)];
         return sums_[static_cast<std::size_t>(p.callee)].out & t;
     };
@@ -655,7 +881,7 @@ void Compiler::analyze() {
                 VSet po = out;
                 if (p.flags & P_RELOAD) {
                     po = out - sync(p);
-                    if (p.callee >= 0) po |= returned(k, p);
+                    po |= returned(k, p);
                 }
                 if (p.flags & P_RELOAD_ALL) { po = VSet{}; po.add_i(V_R + 3); }
                 if (p.target == kFall) send(k + 1, po);
@@ -683,7 +909,7 @@ void Compiler::analyze() {
                 VSet po = out;
                 if (p.flags & P_RELOAD) {
                     po = out - sync(p);
-                    if (p.callee >= 0) po |= returned(k, p);
+                    po |= returned(k, p);
                 }
                 if (p.flags & P_RELOAD_ALL) { po = VSet{}; po.add_i(V_R + 3); }
                 if (p.target == kFall) meet(k + 1, po);
@@ -722,7 +948,15 @@ void Compiler::analyze() {
                     }
                     f = f - s.in;
                 }
-                p.uses |= s.in;
+                // A passed value that is not modified here since the last call is in the context. The
+                // conventions (summarize) still count it as read here, so a wrapper's arguments keep
+                // travelling in registers.
+                if (!f_.exact && !want_reads_) {
+                    info_[k].from_context = s.in - out;
+                    p.uses |= s.in & out;
+                } else {
+                    p.uses |= s.in;
+                }
                 if (!(p.flags & P_RELOAD) && reached[k]) {   // tail branch: its results are ours
                     ret_must_ = ret_must_ & s.out;
                     exits_ = true;
@@ -739,8 +973,20 @@ void Compiler::analyze() {
             if (p.flags & (P_FLUSH | P_FLUSH_ALL)) info_[k].flush = f;
             if (p.flags & P_LR_IMM) f = f - lr;   // LR is stored as the return address
             p.uses |= f;
-            if (p.flags & P_RELOAD) p.defs |= sync(p);
+            if (p.flags & P_RELOAD) p.defs |= clobbers(p);
             if (p.flags & P_RELOAD_ALL) p.defs |= VSet::all();
+        }
+    }
+    for (bool changed = !f_.exact && !want_reads_; changed;) {
+        changed = false;
+        for (std::size_t k = n_; k-- > 0;) {
+            Info& in = info_[k];
+            VSet l;
+            auto after = [&](std::size_t t) { if (t < n_) l |= info_[t].from_context | (info_[t].context_after - info_[t].defs); };
+            if (in.falls) after(k + 1);
+            for (auto& p : in.paths)
+                if (p.target != kExit) after(p.target == kFall ? k + 1 : static_cast<std::size_t>(p.target));
+            if (l != in.context_after) { in.context_after = l; changed = true; }
         }
     }
     // Falling off the end continues in the next function.
@@ -790,6 +1036,7 @@ void Compiler::liveness() {
             }
             VSet live = in.uses | (l - in.defs);
             if ((l & in.so_copies) != VSet{}) live.add_i(V_SO);
+            if ((l & in.defs) == VSet{} && droppable(ops_[k], insns_[k])) live = l;   // dropped (generate)
             if (live != in.live_in || l != in.after) {
                 in.live_in = live;
                 in.after = l;
@@ -799,117 +1046,208 @@ void Compiler::liveness() {
     }
 }
 
+void Compiler::compute_fp_rep() {
+    rep_in_.assign(n_ + 1, {});
+    rep_out_.assign(n_, {});
+    std::vector<char> reached(n_ + 1, 0);
+    reached[0] = 1;
+    for (unsigned f = 0; f < 32; ++f)
+        if (info_[0].live_in.has_f(V_F + f)) rep_in_[0][f] = REP_D;
+    auto send = [&](std::size_t t, const std::array<std::uint8_t, 32>& state, bool& changed) {
+        if (!reached[t]) { reached[t] = 1; changed = true; }
+        const VSet& live = info_[t].live_in;
+        for (unsigned f = 0; f < 32; ++f) {
+            if (!live.has_f(V_F + f)) continue;
+            std::uint8_t v = state[f] ? state[f] : static_cast<std::uint8_t>(REP_D);
+            if (v > rep_in_[t][f]) { rep_in_[t][f] = v; changed = true; }
+        }
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t k = 0; k < n_; ++k) {
+            if (!reached[k]) continue;
+            const Info& in = info_[k];
+            const Insn i = insns_[k];
+            const Op op = site(pcs_[k]) ? gcr::decode(i) : ops_[k];
+            std::array<std::uint8_t, 32> out = rep_in_[k];
+            if (!dropped(k)) {
+                const unsigned d = i.rd();
+                switch (op) {
+                case Op::lfs: case Op::lfsu: case Op::lfsx: case Op::lfsux:
+                case Op::fadds: case Op::fsubs: case Op::fmuls: case Op::fdivs:
+                case Op::fres: case Op::frsp:
+                case Op::fmadds: case Op::fmsubs: case Op::fnmadds: case Op::fnmsubs:
+                    if (in.defs.has_f(V_F + d)) out[d] = REP_S;
+                    break;
+                case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux: {
+                    bool idx = op == Op::psq_lx || op == Op::psq_lux;
+                    unsigned w = idx ? i.psqx_w() : i.psq_w();
+                    if (in.defs.has_f(V_F + d)) out[d] = (w || !in.after.has_f(V_P + d)) ? REP_S : REP_D;
+                    break;
+                }
+                case Op::fneg: case Op::fabs: case Op::fnabs: case Op::fmr:
+                    if (in.defs.has_f(V_F + d)) out[d] = rep_in_[k][i.rb()] == REP_S ? REP_S : REP_D;
+                    break;
+                case Op::fsel:
+                    if (in.defs.has_f(V_F + d))
+                        out[d] = (rep_in_[k][i.rb()] == REP_S && rep_in_[k][i.rc()] == REP_S) ? REP_S : REP_D;
+                    break;
+                default:
+                    for (unsigned f = 0; f < 32; ++f)
+                        if (in.defs.has_f(V_F + f)) out[f] = REP_D;
+                    break;
+                }
+            }
+            rep_out_[k] = out;
+            if (in.falls) send(k + 1, out, changed);
+            for (const Path& p : in.paths) {
+                if (p.target == kExit) continue;
+                std::size_t t = p.target == kFall ? k + 1 : static_cast<std::size_t>(p.target);
+                std::array<std::uint8_t, 32> po = out;
+                if (p.flags & P_RELOAD_ALL) {
+                    po.fill(REP_D);
+                } else if (p.flags & P_RELOAD) {
+                    VSet clob = p.defs;
+                    if (p.callee >= 0) clob |= sums_[static_cast<std::size_t>(p.callee)].out;
+                    for (unsigned f = 0; f < 32; ++f)
+                        if (clob.has_f(V_F + f)) po[f] = REP_D;
+                } else if (op == Op::bcctr && !i.lk()) {
+                    po.fill(REP_D);
+                }
+                send(t, po, changed);
+            }
+        }
+    }
+}
+
 void Compiler::allocate() {
     std::vector<std::uint64_t> wi(NI, 0), wf(NF, 0);
+    VSet need = end_uses_;
+    auto live_defs = [](const Info& in) {
+        VSet defs = in.defs;
+        // set_field_from_flags skips dead bits. Reserving four homes at every
+        // compare can otherwise force an unrelated GPR into the stack frame.
+        if (in.from_flags) defs.a &= 0xFFFFFFFFull | in.after.a;
+        // Dead ps1 writes are skipped in generate(); they need no register or interference.
+        defs.f &= 0xFFFFFFFFull | (in.after.f & ~0xFFFFFFFFull);
+        return defs;
+    };
     for (std::size_t k = 0; k < n_; ++k) {
         const Info& in = info_[k];
-        VSet touched = in.uses | in.defs;
+        if (dropped(k)) continue;
+        VSet touched = in.uses | live_defs(in);
+        need |= touched | in.live_in;
         for (unsigned v = 0; v < NI; ++v)
             if (touched.has_i(v)) wi[v] += in.weight * 4;
         for (unsigned v = 0; v < NF; ++v)
             if (touched.has_f(v)) wf[v] += in.weight * 4;
         for (auto& p : in.paths) {
             VSet s = p.uses | (p.defs & in.after);
+            need |= s;
             for (unsigned v = 0; v < NI; ++v)
                 if (s.has_i(v)) wi[v] += in.weight;
             for (unsigned v = 0; v < NF; ++v)
                 if (s.has_f(v)) wf[v] += in.weight;
         }
     }
-    VSet need = used_;
-    for (const Info& in : info_) need |= in.live_in;
+    need |= info_[n_].live_in;
     for (unsigned v = 0; v < NI; ++v) ireg_[v] = islot_[v] = -1;
     for (unsigned v = 0; v < NF; ++v) freg_[v] = fslot_[v] = -1;
-    for (unsigned r = 0; r < 32; ++r) isave_[r] = fsave_[r] = -1;
-    // Values kept across guest calls without a reload (not in the sync mask) need
-    // callee-saved registers; everything else prefers caller-saved ones.
-    auto run = [&](unsigned count, auto has, auto preserved, int (*pref)(unsigned), const std::vector<std::uint64_t>& w,
+    // Values that are live, or written, at the same instruction need different registers; others can
+    // share one. An instruction's results count together with everything it reads, as emitters write
+    // some results before their last read.
+    std::vector<VSet> near(NI), near_f(NF);
+    VSet last;
+    auto together = [&](const VSet& s) {
+        if (s == last) return;
+        last = s;
+        for (unsigned v = 0; v < NI; ++v) if (s.has_i(v)) near[v] |= s;
+        for (unsigned v = 0; v < NF; ++v) if (s.has_f(v)) near_f[v] |= s;
+    };
+    for (std::size_t k = 0; k < n_; ++k) {
+        const Info& in = info_[k];
+        together(dropped(k) ? in.after : in.live_in | live_defs(in) | in.after);
+    }
+    together(info_[n_].live_in);
+    // Values live across calls need callee-saved registers; everything else prefers caller-saved ones.
+    auto run = [&](unsigned count, auto has, auto apart, auto crossing, int (*pref)(unsigned), const std::vector<std::uint64_t>& w,
                    const std::vector<unsigned>& caller, const std::vector<unsigned>& callee, int* reg, int* slot) {
         std::vector<unsigned> order;
         for (unsigned v = 0; v < count; ++v)
             if (has(v)) order.push_back(v);
         std::stable_sort(order.begin(), order.end(), [&](unsigned x, unsigned y) { return w[x] > w[y]; });
-        std::size_t ce = 0;
-        std::vector<unsigned> group;   // values that get caller-saved registers
-        for (unsigned pass = 0; pass < 2; ++pass)
-            for (unsigned v : order) {
-                bool pres = has_calls_ && preserved(v);
-                if ((pass == 0) != pres) continue;
-                if (pres) {
-                    if (ce < callee.size()) reg[v] = static_cast<int>(callee[ce++]);
-                } else if (group.size() < caller.size()) {
-                    group.push_back(v);
-                    continue;
-                } else if (ce < callee.size()) {
-                    reg[v] = static_cast<int>(callee[ce++]);
-                }
-                if (reg[v] < 0) {
-                    slot[v] = 0;   // frame offset assigned in layout_frame
-                    ++out_.spilled;
-                }
-            }
+        std::vector<unsigned> held[32];
+        auto take = [&](unsigned v, unsigned r) {
+            for (unsigned o : held[r]) if (apart(v, o)) return false;
+            held[r].push_back(v);
+            reg[v] = static_cast<int>(r);
+            return true;
+        };
+        auto spill = [&](unsigned v) {
+            slot[v] = 0;   // frame offset assigned in layout_frame
+            ++out_.spilled;
+        };
+        for (unsigned v : order)
+            if (crossing(v) && std::none_of(callee.begin(), callee.end(), [&](unsigned r) { return take(v, r); })) spill(v);
         // Passed values take the register they travel in when it is free; the others take
         // registers no passed value of this function wants first.
-        bool taken[32] = {}, wanted[32] = {}, pooled[32] = {};
+        bool wanted[32] = {}, pooled[32] = {};
         for (unsigned r : caller) pooled[r] = true;
         for (unsigned v : order)
-            if (pref(v) >= 0) wanted[pref(v)] = true;
-        for (unsigned v : group) {
-            int p = pref(v);
-            if (p >= 0 && pooled[p] && !taken[p]) { reg[v] = p; taken[p] = true; }
-        }
+            if (pref(v) >= 0 && !crossing(v)) wanted[pref(v)] = true;
+        for (unsigned v : order)
+            if (const int p = pref(v); !crossing(v) && p >= 0 && pooled[p]) take(v, static_cast<unsigned>(p));
         std::vector<unsigned> pool;
         for (unsigned r : caller) if (!wanted[r]) pool.push_back(r);
         for (unsigned r : caller) if (wanted[r]) pool.push_back(r);
-        std::size_t at = 0;
-        for (unsigned v : group) {
-            if (reg[v] >= 0) continue;
-            while (taken[pool[at]]) ++at;
-            reg[v] = static_cast<int>(pool[at]);
-            taken[pool[at]] = true;
-        }
+        pool.insert(pool.end(), callee.begin(), callee.end());
+        for (unsigned v : order)
+            if (!crossing(v) && reg[v] < 0 && std::none_of(pool.begin(), pool.end(), [&](unsigned r) { return take(v, r); })) spill(v);
     };
-    std::size_t spilled = out_.spilled;
+    auto all = [&](const std::vector<unsigned>& caller_i, const std::vector<unsigned>& callee_i, const std::vector<unsigned>& callee_f) {
+        run(NI, [&](unsigned v) { return need.has_i(v); }, [&](unsigned v, unsigned o) { return near[v].has_i(o); },
+            [&](unsigned v) { return has_calls_ && crossing_.has_i(v); }, arg_reg_i, wi, caller_i, callee_i, ireg_, islot_);
+        run(NF, [&](unsigned v) { return need.has_f(v); }, [&](unsigned v, unsigned o) { return near_f[v].has_f(o); },
+            [&](unsigned v) { return has_calls_ && crossing_.has_f(v); }, arg_reg_f, wf, kCallerF, callee_f, freg_, fslot_);
+    };
+    const std::size_t spilled = out_.spilled;
     if (leaf_) {
-        std::vector<unsigned> pool;
-        for (unsigned r : kCallerI) pool.push_back(r);
-        run(NI, [&](unsigned v) { return need.has_i(v); }, [](unsigned) { return false; }, arg_reg_i, wi, pool, {}, ireg_, islot_);
-        run(NF, [&](unsigned v) { return need.has_f(v); }, [](unsigned) { return false; }, arg_reg_f, wf, kCallerF, {}, freg_, fslot_);
+        all(kCallerI, {}, {});
         if (out_.spilled == spilled) return;
         leaf_ = false;
         out_.spilled = spilled;
         for (unsigned v = 0; v < NI; ++v) ireg_[v] = islot_[v] = -1;
         for (unsigned v = 0; v < NF; ++v) freg_[v] = fslot_[v] = -1;
     }
-    run(NI, [&](unsigned v) { return need.has_i(v); }, [&](unsigned v) { return !mask_.has_i(v) || across_.has_i(v); },
-        arg_reg_i, wi, kCallerI, kCalleeI, ireg_, islot_);
-    run(NF, [&](unsigned v) { return need.has_f(v); }, [&](unsigned v) { return !mask_.has_f(v) || across_.has_f(v); },
-        arg_reg_f, wf, kCallerF, kCalleeF, freg_, fslot_);
+    all(kCallerI, kCalleeI, kCalleeF);
 }
 
 void Compiler::layout_frame() {
-    std::set<unsigned> ci, cf, si, sf;
-    for (unsigned v = 0; v < NI; ++v) {
+    std::set<unsigned> ci, cf;
+    for (unsigned v = 0; v < NI; ++v)
         if (ireg_[v] >= 19) ci.insert(static_cast<unsigned>(ireg_[v]));
-        else if (caller_i(ireg_[v])) si.insert(static_cast<unsigned>(ireg_[v]));
-    }
-    for (unsigned v = 0; v < NF; ++v) {
+    for (unsigned v = 0; v < NF; ++v)
         if (freg_[v] >= 8 && freg_[v] <= 15) cf.insert(static_cast<unsigned>(freg_[v]));
-        else if (caller_f(freg_[v])) sf.insert(static_cast<unsigned>(freg_[v]));
-    }
     callee_i_.assign(ci.begin(), ci.end());
     callee_f_.assign(cf.begin(), cf.end());
     xc_ = kXC;
     xm_ = kXM;
-    unsigned off = leaf_ ? 16 : 32;   // x29/x30 (and x27/x28 with a full frame)
+    unsigned off = 16;   // FP/LR only. The C entry owns the save of x27/x28.
     off += 8 * static_cast<unsigned>((callee_i_.size() + 1) & ~std::size_t(1));
     off += 8 * static_cast<unsigned>((callee_f_.size() + 1) & ~std::size_t(1));
-    for (unsigned v = 0; v < NI; ++v)
-        if (islot_[v] >= 0) { islot_[v] = static_cast<int>(off); off += 8; }
     for (unsigned v = 0; v < NF; ++v)
         if (fslot_[v] >= 0) { fslot_[v] = static_cast<int>(off); off += 8; }
-    for (unsigned r : si) { isave_[r] = static_cast<int>(off); off += 8; }
-    for (unsigned r : sf) { fsave_[r] = static_cast<int>(off); off += 8; }
+    for (unsigned v = 0; v < NI; ++v)
+        if (islot_[v] >= 0) { islot_[v] = static_cast<int>(off); off += 4; }
+    // Save/restore pairs never nest within one translated frame. Lay out each
+    // call's live registers consecutively in the same area, doubles first.
+    save_offset_ = (off + 7) & ~7u;
+    for (const Info& in : info_) {
+        if (!in.saves) continue;
+        const VSet s = caller_saved(in);
+        const unsigned bytes = 8 * __builtin_popcountll(s.f) + 4 * (__builtin_popcountll(s.a) + __builtin_popcountll(s.b));
+        off = std::max(off, save_offset_ + bytes);
+    }
     frame_ = (off + 15) & ~15u;
 }
 
@@ -959,6 +1297,46 @@ unsigned Compiler::rf(unsigned v, int into) {
     return r;
 }
 
+unsigned Compiler::rf_d(unsigned v, int into) {
+    unsigned r = rf(v, into);
+    if (!analyzing_ && v < V_P && rep_in_[k_][v] == REP_S) {
+        unsigned dst = freg_[v] < 0 ? r : (into >= 0 ? static_cast<unsigned>(into) : scratch_f());
+        a_.fcvt_ds(dst, r);
+        return dst;
+    }
+    return r;
+}
+
+void Compiler::widen_home(unsigned f) {
+    if (freg_[V_F + f] >= 0) {
+        unsigned r = static_cast<unsigned>(freg_[V_F + f]);
+        a_.fcvt_ds(r, r);
+    } else if (fslot_[V_F + f] >= 0) {
+        a_.ldrd(31, a64::SP, static_cast<unsigned>(fslot_[V_F + f]));
+        a_.fcvt_ds(31, 31);
+        a_.strd(31, a64::SP, static_cast<unsigned>(fslot_[V_F + f]));
+    }
+}
+
+void Compiler::widen_for(std::size_t target) {
+    for (unsigned f = 0; f < 32; ++f)
+        if (rep_out_[k_][f] == REP_S && rep_in_[target][f] == REP_D && !((widened_ >> f) & 1)) widen_home(f);
+}
+
+void Compiler::widen_after_call() {
+    VSet clob;
+    for (const Path& p : info_[k_].paths) {
+        if (p.flags & P_RELOAD_ALL) { clob = VSet::all(); break; }
+        if (p.flags & P_RELOAD) {
+            clob |= p.defs;
+            if (p.callee >= 0) clob |= sums_[static_cast<std::size_t>(p.callee)].out;
+        }
+    }
+    for (unsigned f = 0; f < 32; ++f)
+        if (!clob.has_f(V_F + f) && rep_out_[k_][f] == REP_S && rep_in_[k_ + 1][f] == REP_D && !((widened_ >> f) & 1))
+            widen_home(f);
+}
+
 unsigned Compiler::wf(unsigned v, int into) {
     if (analyzing_) {
         cur().defs.add_f(v);
@@ -987,16 +1365,36 @@ void Compiler::reg_to_home_i(unsigned v, unsigned r) {
 }
 
 void Compiler::load_import(unsigned xd, const std::string& name) {
-    auto it = literals_.find(name);
-    int l;
-    if (it == literals_.end()) {
-        l = new_label();
-        literals_[name] = l;
-    } else {
-        l = it->second;
-    }
-    fix(l, F_IMM19);
+    if (!analyzing_) loads_[name].push_back(static_cast<std::uint32_t>(a_.pos()));
     a_.ldr_lit(xd, 0);
+}
+
+void Compiler::context_end() {
+    const ContextRun r = run_;
+    run_.reg = -1;
+    if (r.reg < 0) return;
+    if (r.fp) r.load ? a_.ldrd(static_cast<unsigned>(r.reg), xc_, r.off) : a_.strd(static_cast<unsigned>(r.reg), xc_, r.off);
+    else r.load ? a_.ldrw(static_cast<unsigned>(r.reg), xc_, r.off) : a_.strw(static_cast<unsigned>(r.reg), xc_, r.off);
+}
+
+void Compiler::context_access(bool load, bool fp, unsigned reg, unsigned off) {
+    const unsigned size = fp ? 3 : 2;
+    if (run_.reg >= 0 && run_.load == load && run_.fp == fp && run_.off + (1u << size) == off && run_.off < (64u << size) &&
+        !(load && static_cast<unsigned>(run_.reg) == reg)) {
+        a_.ldstp(size, load, fp, 2, static_cast<unsigned>(run_.reg), reg, xc_, static_cast<int>(run_.off));
+        run_.reg = -1;
+        return;
+    }
+    context_end();
+    run_ = {static_cast<int>(reg), off, size, load, fp};
+}
+
+template <class I, class F> void Compiler::load_context(const VSet& s, I reg_i, F reg_f) {
+    for (unsigned v = 0; v < NI; ++v)
+        if (s.has_i(v)) context_access(true, false, static_cast<unsigned>(reg_i(v)), ctx_off_i(v));
+    for (unsigned v = 0; v < NF; ++v)
+        if (s.has_f(v)) context_access(true, true, static_cast<unsigned>(reg_f(v)), ctx_off_f(v));
+    context_end();
 }
 
 void Compiler::flush(const VSet& s, bool lr_imm, std::uint32_t lr_value) {
@@ -1014,6 +1412,7 @@ void Compiler::flush(const VSet& s, bool lr_imm, std::uint32_t lr_value) {
         } else if (ireg_[v] >= 0) {
             if (v < 32) resolve(v);
             r = static_cast<unsigned>(ireg_[v]);
+            if (ctx_word_i(v)) { context_access(false, false, r, off); continue; }
         } else {
             a_.ldrw(kT1, a64::SP, static_cast<unsigned>(islot_[v]));
             r = kT1;
@@ -1021,15 +1420,26 @@ void Compiler::flush(const VSet& s, bool lr_imm, std::uint32_t lr_value) {
         if (ctx_word_i(v)) a_.strw(r, xc_, off);
         else a_.strb(r, xc_, off);
     }
+    context_end();
     for (unsigned v = 0; v < NF; ++v) {
         if (!s.has_f(v)) continue;
-        if (freg_[v] >= 0) {
-            a_.strd(static_cast<unsigned>(freg_[v]), xc_, ctx_off_f(v));
+        if (v < V_P && rep_in_[k_][v] == REP_S && !((widened_ >> v) & 1)) {
+            const unsigned tmp = run_.reg == 31 ? 30u : 31u;
+            if (freg_[v] >= 0) {
+                a_.fcvt_ds(tmp, static_cast<unsigned>(freg_[v]));
+            } else {
+                a_.ldrd(tmp, a64::SP, static_cast<unsigned>(fslot_[v]));
+                a_.fcvt_ds(tmp, tmp);
+            }
+            context_access(false, true, tmp, ctx_off_f(v));
+        } else if (freg_[v] >= 0) {
+            context_access(false, true, static_cast<unsigned>(freg_[v]), ctx_off_f(v));
         } else {
             a_.ldrx(kT1, a64::SP, static_cast<unsigned>(fslot_[v]));
             a_.strx(kT1, xc_, ctx_off_f(v));
         }
     }
+    context_end();
 }
 
 void Compiler::reload(const VSet& s) {
@@ -1040,19 +1450,22 @@ void Compiler::reload(const VSet& s) {
         unsigned r = ireg_[v] >= 0 ? static_cast<unsigned>(ireg_[v]) : kT1;
         if (ireg_[v] < 0 && islot_[v] < 0) continue;
         if (v < 32) pend_[v] = 0;
+        if (ireg_[v] >= 0 && ctx_word_i(v)) { context_access(true, false, r, off); continue; }
         if (ctx_word_i(v)) a_.ldrw(r, xc_, off);
         else a_.ldrb(r, xc_, off);
         if (ireg_[v] < 0) a_.strw(r, a64::SP, static_cast<unsigned>(islot_[v]));
     }
+    context_end();
     for (unsigned v = 0; v < NF; ++v) {
         if (!s.has_f(v)) continue;
         if (freg_[v] >= 0) {
-            a_.ldrd(static_cast<unsigned>(freg_[v]), xc_, ctx_off_f(v));
+            context_access(true, true, static_cast<unsigned>(freg_[v]), ctx_off_f(v));
         } else if (fslot_[v] >= 0) {
             a_.ldrx(kT1, xc_, ctx_off_f(v));
             a_.strx(kT1, a64::SP, static_cast<unsigned>(fslot_[v]));
         }
     }
+    context_end();
 }
 
 void Compiler::arg_moves(const VSet& s, bool to_regs) {
@@ -1106,6 +1519,11 @@ void Compiler::arg_moves(const VSet& s, bool to_regs) {
     if (to_regs) {
         for (auto& [r, off] : si) a_.ldrw(r, a64::SP, off);
         for (auto& [r, off] : sf) a_.ldrd(r, a64::SP, off);
+        for (unsigned v = 0; v < V_P; ++v)
+            if (s.has_f(v) && rep_in_[k_][v] == REP_S && !((widened_ >> v) & 1)) {
+                unsigned a = static_cast<unsigned>(arg_reg_f(v));
+                a_.fcvt_ds(a, a);
+            }
     }
 }
 
@@ -1123,9 +1541,14 @@ void Compiler::return_after_call(const VSet& got) {
     a_.ret();
 }
 
-VSet Compiler::keep_set() const {
-    if (analyzing_) return {};
-    VSet live = info_[k_].live_in | info_[k_].after;
+VSet Compiler::keep_set() {
+    if (analyzing_) { cur().saves = true; return {}; }
+    if (!info_[k_].saves) throw std::runtime_error("unanalysed runtime save");
+    return caller_saved(info_[k_]);
+}
+
+VSet Compiler::caller_saved(const Info& in) const {
+    VSet live = in.live_in | in.after;
     VSet keep;
     for (unsigned v = 0; v < NI; ++v)
         if (live.has_i(v) && caller_i(ireg_[v])) keep.add_i(v);
@@ -1134,22 +1557,43 @@ VSet Compiler::keep_set() const {
     return keep;
 }
 
+void Compiler::transfer_saved(const VSet& keep, bool load) {
+    // The integer homes all contain 32-bit guest values, including LR/CTR.
+    // Full-width host callee saves are handled separately in the prologue.
+    unsigned off = save_offset_;
+    unsigned regs[NI], count = 0;
+    auto transfer = [&](bool fp) {
+        const unsigned code = fp ? 3 : 2, size = 1u << code;
+        for (unsigned i = 0; i < count;) {
+            if (i + 1 < count && off < 64 * size) {
+                a_.ldstp(code, load, fp, 2, regs[i], regs[i + 1], a64::SP, static_cast<int>(off));
+                i += 2;
+                off += 2 * size;
+            } else {
+                a_.ldst_uimm(code, load, fp, regs[i++], a64::SP, off);
+                off += size;
+            }
+        }
+        count = 0;
+    };
+    for (unsigned v = 0; v < NF; ++v)
+        if (keep.has_f(v)) regs[count++] = static_cast<unsigned>(freg_[v]);
+    transfer(true);
+    for (unsigned v = 0; v < NI; ++v)
+        if (keep.has_i(v)) regs[count++] = static_cast<unsigned>(ireg_[v]);
+    transfer(false);
+}
+
 void Compiler::save(const VSet& keep) {
     if (leaf_) {
         a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -static_cast<int>(frame_));
         a_.add_imm(a64::FP, a64::SP, 0, true);
     }
-    for (unsigned v = 0; v < NI; ++v)
-        if (keep.has_i(v)) a_.strx(static_cast<unsigned>(ireg_[v]), a64::SP, static_cast<unsigned>(isave_[ireg_[v]]));
-    for (unsigned v = 0; v < NF; ++v)
-        if (keep.has_f(v)) a_.strd(static_cast<unsigned>(freg_[v]), a64::SP, static_cast<unsigned>(fsave_[freg_[v]]));
+    transfer_saved(keep, false);
 }
 
 void Compiler::restore(const VSet& keep) {
-    for (unsigned v = 0; v < NI; ++v)
-        if (keep.has_i(v)) a_.ldrx(static_cast<unsigned>(ireg_[v]), a64::SP, static_cast<unsigned>(isave_[ireg_[v]]));
-    for (unsigned v = 0; v < NF; ++v)
-        if (keep.has_f(v)) a_.ldrd(static_cast<unsigned>(freg_[v]), a64::SP, static_cast<unsigned>(fsave_[freg_[v]]));
+    transfer_saved(keep, true);
     if (leaf_) a_.ldstp(3, true, false, 1, a64::FP, a64::LR, a64::SP, static_cast<int>(frame_));
 }
 
@@ -1164,7 +1608,7 @@ void Compiler::prologue() {
         a_.ldstp(3, false, false, 2, a64::FP, a64::LR, a64::SP, 0);
     }
     a_.add_imm(a64::FP, a64::SP, 0, true);
-    unsigned off = 32;
+    unsigned off = 16;
     for (std::size_t n = 0; n < callee_i_.size(); n += 2, off += 16) {
         if (n + 1 < callee_i_.size()) a_.ldstp(3, false, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
         else a_.strx(callee_i_[n], a64::SP, off);
@@ -1177,7 +1621,7 @@ void Compiler::prologue() {
 
 void Compiler::epilogue() {
     if (leaf_) return;
-    unsigned off = 32;
+    unsigned off = 16;
     for (std::size_t n = 0; n < callee_i_.size(); n += 2, off += 16) {
         if (n + 1 < callee_i_.size()) a_.ldstp(3, true, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
         else a_.ldrx(callee_i_[n], a64::SP, off);
@@ -1202,6 +1646,7 @@ void Compiler::cold(std::function<void()> fn) {
     cold_.push_back([this, state, fn = std::move(fn)] {
         std::memcpy(pend_, state.data(), sizeof pend_);
         cold_mode_ = true;
+        widened_ = 0;
         fn();
         cold_mode_ = false;
         std::memset(pend_, 0, sizeof pend_);
@@ -1293,13 +1738,60 @@ void Compiler::find_io_regs() {
 }
 
 Compiler::Ref Compiler::ref_d(unsigned ra, std::int32_t d, unsigned size, bool update, bool check) {
+    if (site_) {
+        if (ra) a_.add(kT0, ri(V_R + ra), kT1);
+        else a_.mov(kT0, kT1);
+        return {kT0, opt_.zero_mem, 0, true};
+    }
     std::uint32_t value;
+    if (opt_.zero_mem) {
+        const bool is_const = constant(ra, value);
+        const bool unknown = !check && !is_const && ra != 1 && ra != 2 && ra != 13;
+        if (!opt_.io_faults || is_const || update || check || d == 0)
+            return {ea_d(ra, d, update), true, 0, unknown};
+        const unsigned base = ri(V_R + ra);
+        if (d >= 0 && d < 4096 * static_cast<std::int32_t>(size) && d % static_cast<std::int32_t>(size) == 0)
+            return {base, true, d, unknown};
+        if (d >= -256 && d < 256) return {base, true, d, unknown};
+        if (d % static_cast<std::int32_t>(size) == 0) {
+            const std::int32_t lo = d & 0xFFF;
+            const std::int32_t hi = d - lo;
+            a_.addsub_imm(true, hi < 0, false, kT0, base, static_cast<unsigned>(std::abs(hi)) >> 12, true);
+            return {kT0, true, lo, unknown};
+        }
+        if (d > 0 && d < 4096) {
+            a_.add_imm(kT0, base, static_cast<unsigned>(d), true);
+            return {kT0, true, 0, unknown};
+        }
+        if (d < 0 && -d < 4096) {
+            a_.sub_imm(kT0, base, static_cast<unsigned>(-d), true);
+            return {kT0, true, 0, unknown};
+        }
+        const std::int32_t lo = d & 0xFFF;
+        if (lo < 256) {
+            const std::int32_t hi = d - lo;
+            a_.addsub_imm(true, hi < 0, false, kT0, base, static_cast<unsigned>(std::abs(hi)) >> 12, true);
+            return {kT0, true, lo, unknown};
+        }
+        if (lo >= 4096 - 256) {
+            const std::int32_t slo = lo - 4096;
+            const std::int32_t hi = d - slo;
+            a_.addsub_imm(true, hi < 0, false, kT0, base, static_cast<unsigned>(std::abs(hi)) >> 12, true);
+            return {kT0, true, slo, unknown};
+        }
+        const std::int32_t hi = d - lo;
+        a_.addsub_imm(true, hi < 0, false, kT0, base, static_cast<unsigned>(std::abs(hi)) >> 12, true);
+        a_.add_imm(kT0, kT0, static_cast<unsigned>(lo), true);
+        return {kT0, true, 0, unknown};
+    }
     if (!opt_.io_faults || constant(ra, value)) return {ea_d(ra, d, update), false, 0, false};
     const bool unknown = !check && ra != 1 && ra != 2 && ra != 13;
     if (update || check || d == 0) return {ea_d(ra, d, update), false, 0, unknown};
     const unsigned base = ri(V_R + ra);
     a_.add_uxtw(kT0, xm_, base);
     if (d >= -256 && d < 256) return {kT0, true, d, unknown};
+    if (d >= 0 && d < 4096 * static_cast<std::int32_t>(size) && d % static_cast<std::int32_t>(size) == 0)
+        return {kT0, true, d, unknown};
     const std::int32_t lo = d % static_cast<std::int32_t>(size) == 0 ? d & 0xFFF : 0;
     if (!lo && (d & 0xFFF)) {   // unaligned far offsets: rare
         a_.code.pop_back();
@@ -1331,28 +1823,45 @@ unsigned Compiler::ea_x(unsigned ra, unsigned rb, bool copy) {
     return kT0;
 }
 
+// A CR-only branch with no other way in can use the preceding NZCV directly.
+unsigned Compiler::branch_bit(std::size_t k) const {
+    if (k >= n_ || label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) return 32;
+    Op op = ops_[k];
+    Insn i = insns_[k];
+    if ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && (i.bo() & 4) && !(i.bo() & 16))
+        return i.bi();
+    return 32;
+}
+
 void Compiler::set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, bool fp) {
+    if (analyzing_) cur().from_flags = true;
     Cond c[3] = {lt, gt, eq};
-    // A conditional branch right after the compare can test the flags itself.
-    bool fusable = false;
-    unsigned tested = 0;
-    if (!analyzing_ && k_ + 1 < n_ && !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k_ + 1))) {
-        Op next = ops_[k_ + 1];
-        Insn ni = insns_[k_ + 1];
-        if ((next == Op::bc || next == Op::bclr || next == Op::bcctr) && (ni.bo() & 4) && !(ni.bo() & 16) &&
-            ni.bi() / 4 == field && ni.bi() % 4 < 3) {
-            fusable = true;
-            tested = ni.bi();
+    flags_ = {};
+    unsigned skip = 0;
+    if (!analyzing_) {
+        const unsigned tested = branch_bit(k_ + 1);
+        if (tested / 4 == field && tested % 4 < 3) {
+            flags_ = {k_ + 1, tested, c[tested % 4]};
+            if (!info_[k_ + 1].after.has_i(V_CR + tested)) skip = 1u << (tested % 4);
+        } else if (fp && k_ + 2 < n_ && ops_[k_ + 1] == Op::cror &&
+                   !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k_ + 1))) {
+            // fcmp / cror / branch for ordered <= or >=. FCMP sets C=V=1,
+            // N=Z=0 on unordered, so LS and GE both exclude NaNs.
+            const Insn o = insns_[k_ + 1];
+            const unsigned a = o.ra(), b = o.rb(), d = o.rd();
+            const unsigned bits = (1u << (a % 4)) | (1u << (b % 4));
+            const VSet& after = info_[k_ + 2].after;
+            if (a / 4 == field && b / 4 == field && (bits == 5 || bits == 6) && branch_bit(k_ + 2) == d &&
+                !after.has_i(V_CR + a) && !after.has_i(V_CR + b) && !after.has_i(V_CR + d)) {
+                flags_ = {k_ + 2, d, bits == 5 ? a64::LS : a64::GE};
+                skip = bits;
+            }
         }
     }
     for (unsigned b = 0; b < 4; ++b) {
         iscr_ = 0;   // compare operands are consumed; each bit is committed before the next
         unsigned v = V_CR + field * 4 + b;
-        bool needed;
-        if (analyzing_) needed = true;
-        else if (fusable && field * 4 + b == tested) needed = info_[k_ + 1].after.has_i(v);
-        else needed = info_[k_ + 1].live_in.has_i(v);
-        if (!needed) continue;
+        if (!analyzing_ && ((skip & (1u << b)) || !info_[k_ + 1].live_in.has_i(v))) continue;
         if (b < 3) {
             unsigned r = wi(v);
             a_.cset(r, c[b]);
@@ -1369,15 +1878,28 @@ void Compiler::set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, b
             set_i(v, s);
         }
     }
-    flags_.valid = fusable;
-    flags_.k = k_;
-    flags_.field = field;
-    for (unsigned b = 0; b < 3; ++b) flags_.cond[b] = c[b];
 }
 
 void Compiler::record(unsigned reg) {
     a_.cmp_imm(reg, 0);
     set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
+}
+
+// With the integer result dead and just equality (and possibly SO) observed,
+// test the selected bits where they were before the rotate. For a pending
+// word load the mask can also absorb the byte swap.
+bool Compiler::test_mask(unsigned src, unsigned dst, std::uint32_t mask, unsigned rotate) {
+    if (analyzing_ || info_[k_].after.has_i(V_R + dst) || !only_eq(0)) return false;
+    if (rotate) mask = (mask >> rotate) | (mask << (32 - rotate));
+    const bool raw = pend_[src] == 1 && a_.logic_imm(false, 3, a64::ZR, static_cast<unsigned>(ireg_[V_R + src]),
+                                                     __builtin_bswap32(mask));
+    if (!raw) {
+        const unsigned r = ri(V_R + src);
+        if (mask == 0xFFFFFFFFu) a_.cmp_imm(r, 0);
+        else logic_imm32(3, a64::ZR, r, mask);
+    }
+    set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
+    return true;
 }
 
 void Compiler::record_fp() {
@@ -1390,27 +1912,63 @@ void Compiler::record_fp() {
     }
 }
 
-bool Compiler::fused(unsigned bi, Cond& c) const {
-    if (analyzing_ || !flags_.valid || flags_.k + 1 != k_ || flags_.field != bi / 4 || bi % 4 >= 3) return false;
-    c = flags_.cond[bi % 4];
-    return true;
+bool Compiler::only_eq(unsigned field) const {
+    if (analyzing_) return false;
+    const unsigned bit = branch_bit(k_ + 1);
+    if (bit / 4 == field && bit % 4 < 2) return false;
+    const VSet& live = info_[k_ + 1].live_in;
+    return !live.has_i(V_CR + field * 4) && !live.has_i(V_CR + field * 4 + 1);
 }
 
+// The rest of addic(.) once its sum is in r and the carry in the flags.
+void Compiler::finish_carry(unsigned v, unsigned r, bool rc) {
+    const unsigned c = wi(V_CA);
+    a_.cset(c, a64::HS);
+    ci(V_CA, c);
+    ci(v, r);
+    if (!rc) return;
+    iscr_ = 0;
+    record(ri(v));
+}
+
+// An instruction a later link rewrites: translated as usual, except that its immediate is read
+// from guest memory each time.
 void Compiler::emit_site(std::uint32_t pc, Insn i) {
-    VSet uses;
-    const unsigned op = i.opcd();
-    if (i.ra()) uses.add_i(V_R + i.ra());
-    if (op == 24 || op == 25 || (op >= 36 && op <= 39) || op == 44 || op == 45) uses.add_i(V_R + i.rs());
-    if (op >= 52 && op <= 55) uses.add_f(V_F + i.rs());
-    if (analyzing_) cur().falls = false;
-    path(kFall, P_FLUSH | P_RELOAD, uses);
-    if (analyzing_) return;
-    VSet after = info_[k_ + 1].live_in;
-    flush(flush_here());
-    a_.movx(0, xc_);
-    a_.mov32(1, pc);
-    call_import(I_SITE);
-    reload(mask_ & after);
+    const Op op = gcr::decode(i);
+    const unsigned d = i.rd(), a = i.ra();
+    a_.mov32(kT1, pc + 2);
+    access({kT1, opt_.zero_mem, 0, false}, 1, true, false, kT1);
+    a_.rev16(kT1, kT1);
+    if (op != Op::ori) a_.sxth(kT1, kT1);
+    site_ = true;
+    switch (op) {
+    case Op::addi: case Op::addis: {
+        const unsigned x = a ? ri(V_R + a) : unsigned(a64::ZR), r = wi(V_R + d);
+        a_.addsub_reg(false, false, false, r, x, kT1, 0, op == Op::addis ? 16 : 0);
+        ci(V_R + d, r);
+        break;
+    }
+    case Op::addic: case Op::addic_rc: {
+        const unsigned x = ri(V_R + a), r = wi(V_R + d);
+        a_.adds(r, x, kT1);
+        finish_carry(V_R + d, r, op == Op::addic_rc);
+        break;
+    }
+    case Op::ori: case Op::oris: {
+        const unsigned x = ri(V_R + i.rs()), r = wi(V_R + a);
+        a_.orr(r, x, kT1, 0, op == Op::oris ? 16 : 0);
+        ci(V_R + a, r);
+        break;
+    }
+    case Op::lwz: case Op::lwzu: case Op::lbz: case Op::lbzu: case Op::lhz: case Op::lhzu: case Op::lha: case Op::lhau:
+        emit_load(i, op);
+        break;
+    case Op::stw: case Op::stwu: case Op::stb: case Op::stbu: case Op::sth: case Op::sthu: emit_store(i, op); break;
+    case Op::lfs: case Op::lfsu: case Op::lfd: case Op::lfdu: emit_fload(i, op); break;
+    case Op::stfs: case Op::stfsu: case Op::stfd: case Op::stfdu: emit_fstore(i, op); break;
+    default: emit_runtime_call(I_ILLEGAL, pc, i.w); break;
+    }
+    site_ = false;
 }
 
 void Compiler::emit_runtime_call(Import fn, std::uint32_t pc, std::uint32_t word) {
@@ -1513,17 +2071,21 @@ void Compiler::emit_store(Insn i, Op op) {
     default: break;
     }
     unsigned s = i.rs(), a = i.ra();
+    std::uint32_t kv = 0;
+    const bool zero = known_reg(s, kv) && (size == 4 ? kv == 0 : size == 2 ? (kv & 0xFFFFu) == 0 : (kv & 0xFFu) == 0);
     if (!indexed && !update && !brev && op != Op::stwcx && fifo_address(a, i.simm())) {
-        const unsigned kind = analyzing_ ? 0u : pend_[s];
-        const bool raw = (size == 4 && kind == 1) || (size == 2 && kind >= 2);
-        unsigned val = raw ? static_cast<unsigned>(ireg_[V_R + s]) : ri(V_R + s);
-        if (analyzing_) return;
-        a_.mov(kT1, val);
-        gather_inline(size, [this, size, raw](unsigned at) {
-            const unsigned v = kScrI[3];
-            if (size == 4) { if (raw) a_.strw(kT1, at, 0); else { a_.rev(v, kT1); a_.strw(v, at, 0); } }
-            else if (size == 2) { if (!raw) a_.rev16(kT1, kT1); a_.ldst_uimm(1, false, false, kT1, at, 0); }
-            else a_.ldst_uimm(0, false, false, kT1, at, 0);
+        const unsigned kind = analyzing_ || zero ? 0u : pend_[s];
+        const bool raw = !zero && ((size == 4 && kind == 1) || (size == 2 && kind >= 2));
+        unsigned val = zero ? a64::ZR : raw ? static_cast<unsigned>(ireg_[V_R + s]) : ri(V_R + s, static_cast<int>(kT1));
+        if (analyzing_) { cur().saves = true; return; }   // gather_inline can call gc_gather_burst
+        gather_inline(size, [this, size, raw, zero, val](unsigned at, unsigned offset) {
+            unsigned v = val;
+            if (size > 1 && !raw && !zero) {
+                v = kT1;
+                if (size == 4) a_.rev(v, val);
+                else a_.rev16(v, val);
+            }
+            a_.ldst_simm9(size == 4 ? 2 : size == 2 ? 1 : 0, false, false, v, at, static_cast<int>(offset));
         });
         return;
     }
@@ -1531,14 +2093,14 @@ void Compiler::emit_store(Insn i, Op op) {
     const Ref at = indexed ? ref_x(a, i.rb(), update, check) : ref_d(a, i.simm(), size, update, check);
     const unsigned ea = at.reg;
     // A value still holding the bytes as loaded is stored as it is (both swaps cancel).
-    const unsigned kind = analyzing_ || brev || op == Op::stwcx ? 0u : pend_[s];
-    const bool raw = (size == 4 && kind == 1) || (size == 2 && kind >= 2);
-    unsigned val = raw ? static_cast<unsigned>(ireg_[V_R + s]) : ri(V_R + s);
+    const unsigned kind = analyzing_ || zero || brev || op == Op::stwcx ? 0u : pend_[s];
+    const bool raw = !zero && ((size == 4 && kind == 1) || (size == 2 && kind >= 2));
+    unsigned val = zero ? a64::ZR : raw ? static_cast<unsigned>(ireg_[V_R + s]) : ri(V_R + s);
     int cold_label = new_label(), cont = new_label();
     if (check) io_check(ea, cold_label);
     unsigned out = val;
-    if (size == 4 && !brev && !raw) { a_.rev(kT1, val); out = kT1; }
-    if (size == 2 && !brev && !raw) { a_.rev16(kT1, val); out = kT1; }
+    if (!zero && size == 4 && !brev && !raw) { a_.rev(kT1, val); out = kT1; }
+    if (!zero && size == 2 && !brev && !raw) { a_.rev16(kT1, val); out = kT1; }
     unsigned code = size == 4 ? 2 : size == 2 ? 1 : 0;
     access(at, code, false, false, out);
     if (update) set_i(V_R + a, ea);
@@ -1559,12 +2121,16 @@ void Compiler::emit_store(Insn i, Op op) {
     cold([=] {
         k_ = k;
         bind(cold_label);
-        a_.mov(kT1, val);
-        if (raw) { if (size == 4) a_.rev(kT1, kT1); else a_.rev16(kT1, kT1); }
-        if (brev && size == 4) a_.rev(kT1, kT1);
-        if (brev && size == 2) a_.rev16(kT1, kT1);
-        if (size == 2) a_.ubfx(kT1, kT1, 0, 16);
-        if (size == 1) a_.ubfx(kT1, kT1, 0, 8);
+        if (zero) {
+            a_.movz(kT1, 0);
+        } else {
+            a_.mov(kT1, val);
+            if (raw) { if (size == 4) a_.rev(kT1, kT1); else a_.rev16(kT1, kT1); }
+            if (brev && size == 4) a_.rev(kT1, kT1);
+            if (brev && size == 2) a_.rev16(kT1, kT1);
+            if (size == 2) a_.ubfx(kT1, kT1, 0, 16);
+            if (size == 1) a_.ubfx(kT1, kT1, 0, 8);
+        }
         if (ea != kT0) a_.mov(kT0, ea);
         if (update) set_i(V_R + a, kT0);
         int io = new_label();
@@ -1593,7 +2159,11 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
     int bad = new_label();
     bool check = needs_io_check(a, false, i.simm());
     if (check) io_check(ea, bad);
-    a_.add_uxtw(kT0, xm_, ea);
+    if (!opt_.zero_mem) a_.add_uxtw(kT0, xm_, ea);
+    const std::uint8_t rk = static_cast<std::uint8_t>(a64::kHostRef | (!check && a != 1 && a != 2 && a != 13 ? a64::kUnknownRef : 0));
+    auto note_lmw = [&] {
+        if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), rk});
+    };
     for (unsigned r = d; r < 32; r += 2) {
         iscr_ = 0;
         unsigned off = (r - d) * 4;
@@ -1601,8 +2171,8 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
         if (load) {
             unsigned x = wi(V_R + r);
             unsigned y = pair ? wi(V_R + r + 1) : 0;
-            if (pair && x != y) a_.ldstp(2, true, false, 2, x, y, kT0, static_cast<int>(off));
-            else { a_.ldrw(x, kT0, off); if (pair) a_.ldrw(y, kT0, off + 4); }
+            if (pair && x != y) { note_lmw(); a_.ldstp(2, true, false, 2, x, y, kT0, static_cast<int>(off)); }
+            else { note_lmw(); a_.ldrw(x, kT0, off); if (pair) { note_lmw(); a_.ldrw(y, kT0, off + 4); } }
             a_.rev(x, x);
             ci(V_R + r, x);
             if (pair) { a_.rev(y, y); ci(V_R + r + 1, y); }
@@ -1612,8 +2182,10 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
             if (pair) {
                 unsigned y = ri(V_R + r + 1);
                 a_.rev(14, y);
+                note_lmw();
                 a_.ldstp(2, false, false, 2, kT1, 14, kT0, static_cast<int>(off));
             } else {
+                note_lmw();
                 a_.strw(kT1, kT0, off);
             }
         }
@@ -1643,7 +2215,12 @@ void Compiler::emit_string(Insn i, bool load) {
         if (!load) a_.lsr_imm(15, ri(V_R + r), shift);
         add_imm32(kT1, kT0, static_cast<std::int32_t>(k));
         io_check(kT1, cold_label, 14);
-        a_.ldst_uxtw(0, load, false, 15, xm_, kT1);
+        if (opt_.zero_mem) {
+            if (!analyzing_) refs_.push_back({a_.pos(), a64::kHostRef});
+            a_.ldst_uimm(0, load, false, 15, kT1, 0);
+        } else {
+            a_.ldst_uxtw(0, load, false, 15, xm_, kT1);
+        }
         bind(cont);
         if (load) {
             iscr_ = 0;
@@ -1734,7 +2311,7 @@ bool Compiler::stacked_double(std::int32_t d, unsigned& hi, unsigned& lo) const 
 void Compiler::emit_fload(Insn i, Op op) {
     if (op == Op::lfd) {
         unsigned hi = 0, lo = 0;
-        if (i.ra() == 1 && stacked_double(i.simm(), hi, lo)) {
+        if (!site_ && i.ra() == 1 && stacked_double(i.simm(), hi, lo)) {
             const unsigned h = ri(V_R + hi, kT0), l = ri(V_R + lo, kT1);
             unsigned fd = wf(V_F + i.rd(), 31);
             if (analyzing_) return;
@@ -1755,31 +2332,30 @@ void Compiler::emit_fload(Insn i, Op op) {
     int cold_label = new_label(), conv = new_label();
     if (check) io_check(ea, cold_label);
     if (single) {
-        access(at, 2, true, false, kT1);
-        a_.rev(kT1, kT1);
-    } else {
-        access(at, 3, true, false, kT1);
-        a_.rev64(kT1, kT1);
-    }
-    if (update) set_i(V_R + a, ea);
-    bind(conv);
-    if (single) {
-        a_.fmov_to_s(31, kT1);
         unsigned fd = wf(V_F + d, 31);
-        a_.fcvt_ds(fd, 31);
+        access(at, 2, true, true, fd);
+        a_.rev32_8b(fd, fd);
         cf(V_F + d, fd);
-        unsigned pd = wf(V_P + d);
-        a_.fmov(pd, fd);
-        cf(V_P + d, pd);
+        if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+            unsigned pd = wf(V_P + d, 30);
+            a_.fcvt_ds(pd, fd);
+            cf(V_P + d, pd);
+        }
+        if (update) set_i(V_R + a, ea);
+        bind(conv);
     } else {
         unsigned fd = wf(V_F + d, 31);
-        a_.fmov_to_d(fd, kT1);
+        access(at, 3, true, true, fd);
+        a_.rev64_8b(fd, fd);
         cf(V_F + d, fd);
+        if (update) set_i(V_R + a, ea);
+        bind(conv);
     }
     if (!check) return;
     std::size_t k = k_;
     cold([=] {
         k_ = k;
+        iscr_ = fscr_ = 0;
         bind(cold_label);
         if (ea != kT0) a_.mov(kT0, ea);
         if (update) set_i(V_R + a, kT0);
@@ -1789,7 +2365,17 @@ void Compiler::emit_fload(Insn i, Op op) {
         call_import(single ? I_IO_R32 : I_IO_R64);
         a_.movx(kT1, 0);
         restore(keep);
-        if (single) a_.mov(kT1, kT1);
+        if (single) {
+            a_.fmov_to_s(31, kT1);
+            set_f(V_F + d, 31);
+            if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+                a_.fcvt_ds(30, 31);
+                set_f(V_P + d, 30);
+            }
+        } else {
+            a_.fmov_to_d(31, kT1);
+            set_f(V_F + d, 31);
+        }
         jmp(conv);
     });
 }
@@ -1801,44 +2387,45 @@ void Compiler::emit_fstore(Insn i, Op op) {
     bool word = single || op == Op::stfiwx;
     unsigned s = i.rs(), a = i.ra();
     if (!indexed && !update && op != Op::stfiwx && fifo_address(a, i.simm())) {
-        unsigned fs = rf(V_F + s);
-        if (analyzing_) return;
+        unsigned fs = single ? rf(V_F + s) : rf_d(V_F + s, 31);
+        if (analyzing_) { cur().saves = true; return; }   // gather_inline can call gc_gather_burst
         if (single) {
-            a_.fcvt_sd(31, fs);
-            a_.rev32_8b(31, 31);
-        } else {
-            a_.fmov(31, fs);
-        }
-        gather_inline(single ? 4 : 8, [this, single](unsigned at) {
-            if (single) {
-                a_.ldst_uimm(2, false, true, 31, at, 0);
+            if (is_s(s)) {
+                a_.rev32_8b(31, fs);
             } else {
-                a_.fmov_from_d(kT1, 31);
-                a_.rev64(kT1, kT1);
-                a_.ldst_uimm(3, false, false, kT1, at, 0);
+                a_.fcvt_sd(31, fs);
+                a_.rev32_8b(31, 31);
             }
+        } else {
+            a_.rev64_8b(31, fs);
+        }
+        gather_inline(single ? 4 : 8, [this, single](unsigned at, unsigned offset) {
+            a_.ldst_simm9(single ? 2 : 3, false, true, 31, at, static_cast<int>(offset));
         });
         return;
     }
     bool check = needs_io_check(a, indexed, i.simm(), i.rb());
-    unsigned fs = rf(V_F + s);
     const Ref at = indexed ? ref_x(a, i.rb(), update, check) : ref_d(a, i.simm(), word ? 4 : 8, update, check);
     const unsigned ea = at.reg;
     int cold_label = new_label(), cont = new_label();
-    if (single) {
-        a_.fcvt_sd(31, fs);
-        a_.fmov_from_s(15, 31);
-    } else {
-        a_.fmov_from_d(15, fs);
-        if (op == Op::stfiwx) a_.mov(15, 15);
-    }
     if (check) io_check(ea, cold_label);
-    if (word) {
-        a_.rev(kT1, 15);
-        access(at, 2, false, false, kT1);
+    if (single) {
+        unsigned fs = rf(V_F + s);
+        if (is_s(s)) {
+            a_.rev32_8b(31, fs);
+        } else {
+            a_.fcvt_sd(31, fs);
+            a_.rev32_8b(31, 31);
+        }
+        access(at, 2, false, true, 31);
+    } else if (word) {
+        unsigned fs = rf_d(V_F + s, 31);
+        a_.rev32_8b(31, fs);
+        access(at, 2, false, true, 31);
     } else {
-        a_.rev64(kT1, 15);
-        access(at, 3, false, false, kT1);
+        unsigned fs = rf_d(V_F + s, 31);
+        a_.rev64_8b(31, fs);
+        access(at, 3, false, true, 31);
     }
     if (update) set_i(V_R + a, ea);
     bind(cont);
@@ -1846,10 +2433,19 @@ void Compiler::emit_fstore(Insn i, Op op) {
     std::size_t k = k_;
     cold([=] {
         k_ = k;
+        iscr_ = fscr_ = 0;
         bind(cold_label);
         if (ea != kT0) a_.mov(kT0, ea);
         if (update) set_i(V_R + a, kT0);
-        a_.movx(kT1, 15);
+        if (single) {
+            unsigned x = rf(V_F + s, 31);
+            if (!is_s(s)) { a_.fcvt_sd(31, x); x = 31; }
+            a_.fmov_from_s(kT1, x);
+        } else {
+            unsigned x = rf_d(V_F + s, 31);
+            a_.fmov_from_d(kT1, x);
+            if (op == Op::stfiwx) a_.mov(kT1, kT1);
+        }
         int io = new_label();
         gather_append(word ? 4 : 8, [this, word](unsigned at) {
             const unsigned v = kScrI[3];
@@ -1872,12 +2468,12 @@ void Compiler::emit_fstore(Insn i, Op op) {
 // in its register. A full batch goes to gc_gather_burst, which keeps the bytes past its
 // last complete burst. Other addresses continue at other.
 void Compiler::gather_append(unsigned size, const std::function<void(unsigned at)>& store, int other, int cont) {
-    const unsigned gp = kScrI[0], fill = kScrI[1], at = kScrI[2];
+    const unsigned gp = opt_.zero_mem ? kXM : kScrI[0], fill = kScrI[1], at = kScrI[2];
     a_.movz(fill, 0x8000);
     a_.movk(fill, 0xCC00, 1);
     a_.cmp(kT0, fill);
     jcc(a64::NE, other);
-    load_import(gp, "gc_gp");
+    if (!opt_.zero_mem) load_import(gp, "gc_gp");
     a_.ldrw(fill, gp, offsetof(gc_gather, fill));
     a_.add_uxtw(at, gp, fill);
     store(at);
@@ -1893,16 +2489,26 @@ void Compiler::gather_append(unsigned size, const std::function<void(unsigned at
 }
 
 // A store whose address is known to be the write-gather pipe appends in line; store writes
-// the size bytes at the address in its register (any of kScrI[3], kT0, kT1 hold the value).
-void Compiler::gather_inline(unsigned size, const std::function<void(unsigned at)>& store) {
-    const unsigned gp = kScrI[0], fill = kScrI[1], at = kScrI[2];
-    load_import(gp, "gc_gp");
-    a_.ldrw(fill, gp, offsetof(gc_gather, fill));
-    a_.add_uxtw(at, gp, fill);
-    store(at);
-    a_.add_imm(fill, fill, size);
+// the size bytes at offset from the register (any of kScrI[3], kT0, kT1 hold the value).
+void Compiler::gather_inline(unsigned size, const std::function<void(unsigned at, unsigned offset)>& store) {
+    const unsigned gp = opt_.zero_mem ? kXM : kScrI[0], fill = kScrI[1], at = kScrI[2];
+    if (!gathered_) {
+        if (!opt_.zero_mem) load_import(gp, "gc_gp");
+        a_.ldrw(fill, gp, offsetof(gc_gather, fill));
+        a_.add_uxtw(at, gp, fill);
+    }
+    store(at, gathered_);
+    gathered_ += size;
+    if (gathered_ + 8 > GC_GATHER_RUN) close_gather();
+}
+
+void Compiler::close_gather() {
+    if (!gathered_) return;
+    const unsigned gp = opt_.zero_mem ? kXM : kScrI[0], fill = kScrI[1];
+    a_.add_imm(fill, fill, gathered_);
     a_.strw(fill, gp, offsetof(gc_gather, fill));
     a_.cmp_imm(fill, GC_GATHER_BATCH);
+    gathered_ = 0;
     int burst = new_label(), cont = new_label();
     jcc(a64::HS, burst);
     bind(cont);
@@ -1918,6 +2524,28 @@ void Compiler::gather_inline(unsigned size, const std::function<void(unsigned at
     });
 }
 
+bool Compiler::pipe_store(std::size_t k) const {
+    switch (ops_[k]) {
+    case Op::stb: case Op::sth: case Op::stw: case Op::stfs: case Op::stfd:
+        return fifo_address(insns_[k].ra(), insns_[k].simm());
+    default:
+        return false;
+    }
+}
+
+// Whether instruction k can stand inside a run of pipe stores: another such store, or one that
+// has no slow path, sets no condition or carry bits and needs no scratch register for its operands.
+bool Compiler::keeps_gather(std::size_t k) const {
+    const Insn i = insns_[k];
+    if (pipe_store(k)) return true;
+    if (ops_[k] == Op::mfspr || ops_[k] == Op::mtspr) return false;
+    if (!pure(ops_[k], i)) return false;
+    const VSet touched = info_[k].uses | info_[k].defs;
+    for (unsigned v = 0; v < NI; ++v)
+        if (touched.has_i(v) && (v >= V_CR || ireg_[v] < 0)) return false;
+    return true;
+}
+
 void Compiler::emit_psq(Insn i, Op op) {
     bool load = op == Op::psq_l || op == Op::psq_lu || op == Op::psq_lx || op == Op::psq_lux;
     bool indexed = op == Op::psq_lx || op == Op::psq_lux || op == Op::psq_stx || op == Op::psq_stux;
@@ -1925,16 +2553,24 @@ void Compiler::emit_psq(Insn i, Op op) {
     unsigned w = indexed ? i.psqx_w() : i.psq_w(), q = indexed ? i.psqx_i() : i.psq_i();
     unsigned d = i.rd(), a = i.ra();
     bool check = needs_io_check(a, indexed, indexed ? 0 : i.psq_d(), i.rb());
+    const bool packed = !analyzing_ && k_ && k_ == packed_store_;
     unsigned f0 = 0, f1 = 0;
     if (!load) {
-        f0 = rf(V_F + d, 30);
-        if (!w) f1 = rf(V_P + d, 31);
+        f0 = w ? rf(V_F + d, 30) : rf_d(V_F + d, 30);
+        if (!w && !packed) f1 = rf(V_P + d, 31);
     }
     const Ref at = indexed ? ref_x(a, i.rb(), update, check) : ref_d(a, i.psq_d(), w ? 4 : 8, update, check);
     int generic = new_label(), cont = new_label();
-    // Only the float format is handled inline; others go through the runtime's helper.
-    // GQR0 always holds it (mtspr GQR0 checks).
-    if (q != 0) {
+    // The float format is handled inline, and so are single values through GQR2-5, where the SDK
+    // keeps its integer casts (OSFastCast: u8, u16, s8, s16, unscaled). Other formats go through
+    // the runtime's helper. GQR0 always holds floats (mtspr GQR0 checks).
+    const bool cast = w && q >= 2 && q <= 5;
+    if (cast) {
+        a_.ldrw(kT1, xc_, offsetof(gc_ctx, gqr) + 4 * q);
+        a_.ubfx(kT1, kT1, load ? 16 : 0, 14);   // scale and type
+        a_.cmp_imm(kT1, q + 2);
+        jcc(a64::NE, generic);
+    } else if (q != 0) {
         a_.ldrw(kT1, xc_, offsetof(gc_ctx, gqr) + 4 * q);
         a_.tst_imm(kT1, load ? 0x70000u : 0x7u);
         jcc(a64::NE, generic);
@@ -1942,50 +2578,104 @@ void Compiler::emit_psq(Insn i, Op op) {
     if (check) io_check(at.reg, generic);
     if (update) set_i(V_R + a, at.reg);
     // Both halves move as one 64-bit vector: byte swap per word, then convert per lane.
-    if (load) {
-        if (w) {
-            access(at, 2, true, true, 30);
-            a_.rev32_8b(30, 30);
+    if (cast) {
+        const bool wide = q & 1, is_signed = q >= 4;
+        if (load) {
+            access(at, wide ? 1 : 0, true, false, kT1);
+            if (wide) a_.rev16(kT1, kT1);
+            if (is_signed && wide) a_.sxth(kT1, kT1);
+            if (is_signed && !wide) a_.sxtb(kT1, kT1);
             unsigned fd = wf(V_F + d, 30);
-            a_.fcvt_ds(fd, 30);
+            a_.scvtf_sw(fd, kT1);
             cf(V_F + d, fd);
-            unsigned pd = wf(V_P + d, 31);
-            a_.fmov_imm(pd, 0x70);
-            cf(V_P + d, pd);
+            if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+                unsigned pd = wf(V_P + d, 31);
+                a_.fmov_imm(pd, 0x70);
+                cf(V_P + d, pd);
+            }
         } else {
-            access(at, 3, true, true, 30);
-            a_.rev32_8b(30, 30);
-            a_.fcvtl_2d(30, 30);
-            unsigned pd = wf(V_P + d, 31);
-            a_.dup_d1(pd, 30);
-            cf(V_P + d, pd);
+            if (!is_s(d)) a_.fcvt_sd(29, f0);
+            a_.fcvtz_2s(29, is_s(d) ? f0 : 29, is_signed);
+            a_.qxtn(29, 29, 1, is_signed);
+            if (wide) a_.rev16_8b(29, 29);
+            else a_.qxtn(29, 29, 0, is_signed);
+            access(at, wide ? 1 : 0, false, true, 29);
+        }
+    } else if (load) {
+        if (w) {
             unsigned fd = wf(V_F + d, 30);
-            a_.fmov(fd, 30);
+            access(at, 2, true, true, fd);
+            a_.rev32_8b(fd, fd);
             cf(V_F + d, fd);
+            if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+                unsigned pd = wf(V_P + d, 31);
+                a_.fmov_imm(pd, 0x70);
+                cf(V_P + d, pd);
+            }
+        } else {
+            if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+                unsigned fd = wf(V_F + d, 30);
+                access(at, 3, true, true, fd);
+                a_.rev32_8b(fd, fd);
+                a_.fcvtl_2d(fd, fd);
+                // An adjacent store can use the converted pair as-is. Require
+                // a register home, a single incoming path and no helper on
+                // either access. Keep both conversions even for a plain copy.
+                bool split = true;
+                if (!analyzing_ && !site_ && op == Op::psq_l && !q && !check && freg_[V_F + d] >= 0 &&
+                    k_ + 1 < n_ && ops_[k_ + 1] == Op::psq_st && !site(pcs_[k_ + 1]) &&
+                    !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k_ + 1))) {
+                    const Insn next = insns_[k_ + 1];
+                    if (next.rs() == d && !next.psq_w() && !next.psq_i() &&
+                        !needs_io_check(next.ra(), false, next.psq_d())) {
+                        packed_store_ = k_ + 1;
+                        split = info_[k_ + 1].after.has_f(V_P + d);
+                    }
+                }
+                if (split) {
+                    unsigned pd = wf(V_P + d, 31);
+                    a_.dup_d1(pd, fd);
+                    cf(V_P + d, pd);
+                }
+                cf(V_F + d, fd);
+            } else {
+                unsigned fd = wf(V_F + d, 30);
+                access(at, 3, true, true, fd);
+                a_.rev32_8b(fd, fd);
+                cf(V_F + d, fd);
+            }
         }
     } else if (w) {
-        a_.fcvt_sd(29, f0);
-        a_.rev32_8b(29, 29);
+        if (is_s(d)) {
+            a_.rev32_8b(29, f0);
+        } else {
+            a_.fcvt_sd(29, f0);
+            a_.rev32_8b(29, 29);
+        }
         access(at, 2, false, true, 29);
     } else {
-        a_.fmov(29, f0);
-        a_.ins_d1(29, f1);
-        a_.fcvtn_2s(29, 29);
+        if (!packed) a_.zip1_2d(29, f0, f1);
+        a_.fcvtn_2s(29, packed ? f0 : 29);
         a_.rev32_8b(29, 29);
         access(at, 3, false, true, 29);
     }
+    if (!q && !check) return;   // neither test above can reach the generic path
     bind(cont);
     std::size_t k = k_;
     cold([=] {
         k_ = k;
         iscr_ = fscr_ = 0;
         bind(generic);
-        if (at.host) add_imm32(kT0, ri(V_R + a), i.psq_d());
-        else if (at.reg != kT0) a_.mov(kT0, at.reg);
+        if (!indexed && (at.off || (at.host && !opt_.zero_mem))) {
+            if (a) add_imm32(kT0, ri(V_R + a), i.psq_d());
+            else a_.mov32(kT0, static_cast<std::uint32_t>(i.psq_d()));
+        } else if (at.reg != kT0) {
+            a_.mov(kT0, at.reg);
+        }
         if (update) set_i(V_R + a, kT0);
         VSet keep = keep_set();
         if (!load) {
-            unsigned x0 = rf(V_F + d, 30);
+            unsigned x0 = rf_d(V_F + d, 30);
             a_.fmov(30, x0);
             if (!w) { unsigned x1 = rf(V_P + d, 31); a_.fmov(31, x1); }
             // Float quantization to the write-gather pipe (GX matrix and vertex uploads).
@@ -2015,11 +2705,12 @@ void Compiler::emit_psq(Insn i, Op op) {
         a_.movz(3, q);
         if (load) {
             call_import(I_PSQ_L);
-            a_.fmov(30, 0);
+            if (w || !info_[k_].after.has_f(V_P + d)) a_.fcvt_sd(30, 0);
+            else a_.fmov(30, 0);
             a_.fmov(31, 1);
             restore(keep);
             set_f(V_F + d, 30);
-            set_f(V_P + d, 31);
+            if (analyzing_ || info_[k_].after.has_f(V_P + d)) set_f(V_P + d, 31);
         } else {
             a_.fmov(0, 30);
             a_.fmov(1, w ? 30 : 31);
@@ -2161,7 +2852,9 @@ void Compiler::emit_rotate(Insn i, Op op) {
     unsigned s = i.rs(), a = i.ra(), sh = i.sh(), mb = i.mb(), me = i.me();
     std::uint32_t m = gcr::rotate_mask(mb, me);
     bool full = m == 0xFFFFFFFFu;
+    bool flags = false;
     if (op == Op::rlwinm) {
+        if (i.rcbit() && test_mask(s, a, m, sh)) return;
         unsigned x = ri(V_R + s);
         unsigned r = wi(V_R + a);
         unsigned p = 31 - me, width = me - mb + 1;      // mask as a bit run [p, p + width)
@@ -2169,15 +2862,18 @@ void Compiler::emit_rotate(Insn i, Op op) {
         if (full) {
             if (sh) a_.ror_imm(r, x, (32 - sh) % 32);
             else if (r != x) a_.mov(r, x);
-        } else if (mb <= me && src + width <= 32 && p == src) {
-            a_.logic_imm(false, 0, r, x, m);
+        } else if (!sh) {
+            // One run of bits, including a wrapping mask, fits an A64 immediate.
+            flags = i.rcbit();
+            a_.logic_imm(false, flags ? 3 : 0, r, x, m);
         } else if (mb <= me && src + width <= 32 && p == 0) {
             a_.ubfx(r, x, src, width);
         } else if (mb <= me && src == 0) {
             a_.ubfiz(r, x, p, width);
         } else {
             a_.ror_imm(r, x, (32 - sh) % 32);
-            a_.logic_imm(false, 0, r, r, m);
+            flags = i.rcbit();
+            a_.logic_imm(false, flags ? 3 : 0, r, r, m);
         }
         ci(V_R + a, r);
     } else if (op == Op::rlwimi) {
@@ -2210,52 +2906,97 @@ void Compiler::emit_rotate(Insn i, Op op) {
         a_.neg(kT1, n);
         unsigned r = wi(V_R + a);
         a_.rorv(r, x, kT1);
-        if (!full) a_.logic_imm(false, 0, r, r, m);
+        flags = !full && i.rcbit();
+        if (!full) a_.logic_imm(false, flags ? 3 : 0, r, r, m);
         ci(V_R + a, r);
     }
-    if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+    // ANDS clears V, so its signed conditions match comparing the result to zero.
+    if (flags) set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
+    else if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
 }
 
 void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb(), c = i.rc();
-    auto A = [&] { return rf(V_F + a, 28); };
-    auto B = [&] { return rf(V_F + b, 29); };
-    auto C = [&] { return rf(V_F + c, 30); };
+    auto A_d = [&] { return rf_d(V_F + a, 28); };
+    auto B_d = [&] { return rf_d(V_F + b, 29); };
+    auto C_d = [&] { return rf_d(V_F + c, 30); };
+    auto A_s = [&] { return rf(V_F + a, 28); };
+    auto B_s = [&] { return rf(V_F + b, 29); };
+    auto C_s = [&] { return rf(V_F + c, 30); };
     auto dst = [&] { return wf(V_F + d, 31); };
-    auto single_done = [&](unsigned r) {
-        rounding(r);
+    auto single_done_s = [&](unsigned r) {
         cf(V_F + d, r);
-        unsigned p = wf(V_P + d, 30);
-        a_.fmov(p, r);
-        cf(V_P + d, p);
+        if (analyzing_ || info_[k_].after.has_f(V_P + d)) {
+            unsigned p = wf(V_P + d, 30);
+            a_.fcvt_ds(p, r);
+            cf(V_P + d, p);
+        }
     };
     auto one = [&](unsigned reg) { a_.fmov_imm(reg, 0x70); };
     switch (op) {
-    case Op::fdivs: case Op::fsubs: case Op::fadds: case Op::fdiv: case Op::fsub: case Op::fadd: {
-        unsigned x = A(), y = B(), r = dst();
-        bool single = op == Op::fdivs || op == Op::fsubs || op == Op::fadds;
-        if (op == Op::fdivs || op == Op::fdiv) a_.fdiv(r, x, y);
-        else if (op == Op::fsubs || op == Op::fsub) a_.fsub(r, x, y);
-        else a_.fadd(r, x, y);
-        if (single) single_done(r); else cf(V_F + d, r);
+    case Op::fdivs: case Op::fsubs: case Op::fadds: {
+        if (is_s(a) && is_s(b)) {
+            unsigned x = A_s(), y = B_s(), r = dst();
+            if (op == Op::fdivs) a_.fdiv_s(r, x, y);
+            else if (op == Op::fsubs) a_.fsub_s(r, x, y);
+            else a_.fadd_s(r, x, y);
+            single_done_s(r);
+        } else {
+            unsigned x = A_d(), y = B_d(), r = dst();
+            if (op == Op::fdivs) a_.fdiv(31, x, y);
+            else if (op == Op::fsubs) a_.fsub(31, x, y);
+            else a_.fadd(31, x, y);
+            a_.fcvt_sd(r, 31);
+            single_done_s(r);
+        }
         break;
     }
-    case Op::fmuls: case Op::fmul: {
-        unsigned x = A(), z = C(), r = dst();
+    case Op::fdiv: case Op::fsub: case Op::fadd: {
+        unsigned x = A_d(), y = B_d(), r = dst();
+        if (op == Op::fdiv) a_.fdiv(r, x, y);
+        else if (op == Op::fsub) a_.fsub(r, x, y);
+        else a_.fadd(r, x, y);
+        cf(V_F + d, r);
+        break;
+    }
+    case Op::fmuls: {
+        if (is_s(a) && is_s(c)) {
+            unsigned x = A_s(), z = C_s(), r = dst();
+            a_.fmul_s(r, x, z);
+            single_done_s(r);
+        } else {
+            unsigned x = A_d(), z = C_d(), r = dst();
+            a_.fmul(31, x, z);
+            a_.fcvt_sd(r, 31);
+            single_done_s(r);
+        }
+        break;
+    }
+    case Op::fmul: {
+        unsigned x = A_d(), z = C_d(), r = dst();
         a_.fmul(r, x, z);
-        if (op == Op::fmuls) single_done(r); else cf(V_F + d, r);
+        cf(V_F + d, r);
         break;
     }
     case Op::fres: {
-        unsigned y = B();
-        one(28);
-        unsigned r = dst();
-        a_.fdiv(r, 28, y);
-        single_done(r);
+        if (is_s(b)) {
+            unsigned y = B_s();
+            a_.fmov_imm_s(28, 0x70);
+            unsigned r = dst();
+            a_.fdiv_s(r, 28, y);
+            single_done_s(r);
+        } else {
+            unsigned y = B_d();
+            one(28);
+            unsigned r = dst();
+            a_.fdiv(31, 28, y);
+            a_.fcvt_sd(r, 31);
+            single_done_s(r);
+        }
         break;
     }
     case Op::frsqrte: {
-        unsigned y = B();
+        unsigned y = B_d();
         a_.fsqrt(29, y);
         one(28);
         unsigned r = dst();
@@ -2263,48 +3004,88 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         cf(V_F + d, r);
         break;
     }
-    case Op::fmadds: case Op::fmsubs: case Op::fnmadds: case Op::fnmsubs:
-    case Op::fmadd: case Op::fmsub: case Op::fnmadd: case Op::fnmsub: {
-        unsigned x = A(), y = B(), z = C(), r = dst();
+    case Op::fmadds: case Op::fmsubs: case Op::fnmadds: case Op::fnmsubs: {
+        unsigned x = A_d(), y = B_d(), z = C_d(), r = dst();
         switch (op) {
-        case Op::fmadds: case Op::fmadd: a_.fmadd(r, x, z, y); break;
-        case Op::fmsubs: case Op::fmsub: a_.fnmsub(r, x, z, y); break;              // a*c - b
-        case Op::fnmadds: a_.fmadd(r, x, z, y); a_.fneg(r, r); break;               // -(a*c + b)
-        case Op::fnmsubs: a_.fnmsub(r, x, z, y); a_.fneg(r, r); break;              // -(a*c - b)
-        case Op::fnmadd: a_.fnmadd(r, x, z, y); break;                              // as clang: -b - a*c
-        case Op::fnmsub: a_.fmsub(r, x, z, y); break;                               // as clang: b - a*c
+        case Op::fmadds: a_.fmadd(31, x, z, y); break;
+        case Op::fmsubs: a_.fnmsub(31, x, z, y); break;
+        case Op::fnmadds: a_.fmadd(31, x, z, y); a_.fneg(31, 31); break;
+        case Op::fnmsubs: a_.fnmsub(31, x, z, y); a_.fneg(31, 31); break;
         default: break;
         }
-        if (op == Op::fmadds || op == Op::fmsubs || op == Op::fnmadds || op == Op::fnmsubs) single_done(r);
-        else cf(V_F + d, r);
+        a_.fcvt_sd(r, 31);
+        single_done_s(r);
+        break;
+    }
+    case Op::fmadd: case Op::fmsub: case Op::fnmadd: case Op::fnmsub: {
+        unsigned x = A_d(), y = B_d(), z = C_d(), r = dst();
+        switch (op) {
+        case Op::fmadd: a_.fmadd(r, x, z, y); break;
+        case Op::fmsub: a_.fnmsub(r, x, z, y); break;                     // a*c - b
+        // The result is negated, not the operands as FNMADD and FMSUB do: an exact zero becomes -0.
+        case Op::fnmadd: a_.fmadd(r, x, z, y); a_.fneg(r, r); break;
+        case Op::fnmsub: a_.fnmsub(r, x, z, y); a_.fneg(r, r); break;
+        default: break;
+        }
+        cf(V_F + d, r);
         break;
     }
     case Op::fsel: {
-        unsigned x = A(), y = B(), z = C(), r = dst();
-        a_.fcmp_zero(x);
-        a_.fcsel(r, z, y, a64::GE);
-        cf(V_F + d, r);
+        bool sa = is_s(a);
+        unsigned x = sa ? A_s() : A_d();
+        if (is_s(b) && is_s(c)) {
+            unsigned y = B_s(), z = C_s(), r = dst();
+            if (sa) a_.fcmp_zero_s(x); else a_.fcmp_zero(x);
+            a_.fcsel_s(r, z, y, a64::GE);
+            cf(V_F + d, r);
+        } else {
+            unsigned y = B_d(), z = C_d(), r = dst();
+            if (sa) a_.fcmp_zero_s(x); else a_.fcmp_zero(x);
+            a_.fcsel(r, z, y, a64::GE);
+            cf(V_F + d, r);
+        }
         break;
     }
     case Op::fneg: case Op::fabs: case Op::fnabs: case Op::fmr: {
-        unsigned y = B(), r = dst();
-        if (op == Op::fneg) a_.fneg(r, y);
-        else if (op == Op::fabs) a_.fabs(r, y);
-        else if (op == Op::fnabs) { a_.fabs(r, y); a_.fneg(r, r); }
-        else a_.fmov(r, y);
-        cf(V_F + d, r);
+        if (is_s(b)) {
+            unsigned y = B_s(), r = dst();
+            if (op == Op::fneg) a_.fneg_s(r, y);
+            else if (op == Op::fabs) a_.fabs_s(r, y);
+            else if (op == Op::fnabs) { a_.fabs_s(r, y); a_.fneg_s(r, r); }
+            else a_.fmov_s(r, y);
+            cf(V_F + d, r);
+        } else {
+            unsigned y = B_d(), r = dst();
+            if (op == Op::fneg) a_.fneg(r, y);
+            else if (op == Op::fabs) a_.fabs(r, y);
+            else if (op == Op::fnabs) { a_.fabs(r, y); a_.fneg(r, r); }
+            else a_.fmov(r, y);
+            cf(V_F + d, r);
+        }
         break;
     }
     case Op::frsp: {
-        unsigned y = B(), r = dst();
-        a_.fmov(r, y);
-        single_done(r);
+        if (is_s(b)) {
+            unsigned y = B_s(), r = dst();
+            a_.fmov_s(r, y);
+            single_done_s(r);
+        } else {
+            unsigned y = B_d(), r = dst();
+            a_.fcvt_sd(r, y);
+            single_done_s(r);
+        }
         break;
     }
     case Op::fctiwz: {
-        unsigned y = B();
-        a_.fcvtzs_wd(kT1, y);
-        a_.fcmp(y, y);
+        if (is_s(b)) {
+            unsigned y = B_s();
+            a_.fcvtzs_ws(kT1, y);
+            a_.fcmp_s(y, y);
+        } else {
+            unsigned y = B_d();
+            a_.fcvtzs_wd(kT1, y);
+            a_.fcmp(y, y);
+        }
         a_.mov32(kT0, 0x80000000u);
         a_.csel(kT1, kT0, kT1, a64::VS);
         a_.movz(kT0, 0xFFF8, 3, true);
@@ -2315,7 +3096,7 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         break;
     }
     case Op::fctiw: {
-        unsigned y = B();
+        unsigned y = B_d();
         a_.fmov(31, y);
         VSet keep = keep_set();
         save(keep);
@@ -2328,8 +3109,13 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         break;
     }
     case Op::fcmpu: case Op::fcmpo: {
-        unsigned x = A(), y = B();
-        a_.fcmp(x, y);
+        if (is_s(a) && is_s(b)) {
+            unsigned x = A_s(), y = B_s();
+            a_.fcmp_s(x, y);
+        } else {
+            unsigned x = A_d(), y = B_d();
+            a_.fcmp(x, y);
+        }
         set_field_from_flags(i.crfd(), a64::MI, a64::GT, a64::EQ, true);
         return;
     }
@@ -2343,7 +3129,7 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         break;
     }
     case Op::mtfsf: {
-        unsigned y = B();
+        unsigned y = B_d();
         a_.fmov_from_d(kT1, y);
         VSet keep = keep_set();
         save(keep);
@@ -2423,13 +3209,14 @@ void Compiler::emit_ps(Insn i, Op op) {
     struct Lane { Kind kind; unsigned va, vb, vc; };
     auto run = [&](Lane l0, Lane l1) {
         auto one = [&](unsigned out, Lane l) {
-            unsigned xa = uses_a(l.kind) ? rf(l.va, 28) : 28;
-            unsigned xb = uses_b(l.kind) ? rf(l.vb, 29) : 29;
-            unsigned xc = uses_c(l.kind) ? rf(l.vc, 30) : 30;
+            unsigned xa = uses_a(l.kind) ? rf_d(l.va, 28) : 28;
+            unsigned xb = uses_b(l.kind) ? rf_d(l.vb, 29) : 29;
+            unsigned xc = uses_c(l.kind) ? rf_d(l.vc, 30) : 30;
             lane(out, l.kind, xa, xb, xc);
         };
+        const bool need_p = analyzing_ || info_[k_].after.has_f(V_P + d);
         one(31, l0);
-        one(30, l1);
+        if (need_p) one(30, l1);
         auto finish = [&](unsigned v, unsigned out, Kind k) {
             unsigned h = wf(v, static_cast<int>(out));
             if (exact(k)) a_.fmov(h, out);
@@ -2437,7 +3224,7 @@ void Compiler::emit_ps(Insn i, Op op) {
             cf(v, h);
         };
         finish(V_F + d, 31, l0.kind);
-        finish(V_P + d, 30, l1.kind);
+        if (need_p) finish(V_P + d, 30, l1.kind);
     };
     unsigned fa = V_F + a, pa = V_P + a, fb = V_F + b, pb = V_P + b, fc = V_F + c, pc = V_P + c;
     switch (op) {
@@ -2468,7 +3255,7 @@ void Compiler::emit_ps(Insn i, Op op) {
     case Op::ps_merge11: run({COPY, 0, pa, 0}, {COPY, 0, pb, 0}); break;
     case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1: {
         bool one = op == Op::ps_cmpu1 || op == Op::ps_cmpo1;
-        unsigned x = rf(one ? pa : fa, 28), y = rf(one ? pb : fb, 29);
+        unsigned x = rf_d(one ? pa : fa, 28), y = rf_d(one ? pb : fb, 29);
         a_.fcmp(x, y);
         set_field_from_flags(i.crfd(), a64::MI, a64::GT, a64::EQ, true);
         return;
@@ -2479,6 +3266,7 @@ void Compiler::emit_ps(Insn i, Op op) {
 }
 
 void Compiler::emit_cr(Insn i, Op op) {
+    if (op == Op::cror && !analyzing_ && flags_.branch == k_ + 1) return;   // folded into the branch
     unsigned d = i.rd(), a = i.ra(), b = i.rb();
     switch (op) {
     case Op::mcrf: {
@@ -2657,20 +3445,43 @@ void Compiler::emit_spr(std::uint32_t, Insn i, Op op) {
         return;
     }
     case Op::mfmsr:
-        load_import(kT1, I_MSR);
-        a_.ldrw(kT1, kT1, 0);
+        if (opt_.zero_mem) a_.ldrw(kT1, kXM, offsetof(gc_hot_state, msr));
+        else {
+            load_import(kT1, I_MSR);
+            a_.ldrw(kT1, kT1, 0);
+        }
         set_i(V_R + d, kT1);
         return;
     case Op::mtmsr: {
         unsigned s = ri(V_R + d);
         a_.mov(kT0, s);
         store_r1();
-        VSet keep = keep_set();
-        save(keep);
-        a_.mov(1, kT0);
-        a_.movx(0, xc_);
-        call_import(I_MTMSR);
-        restore(keep);
+        auto write_msr = [this] {
+            const VSet keep = keep_set();
+            save(keep);
+            a_.mov(1, kT0);
+            a_.movx(0, xc_);
+            call_import(I_MTMSR);
+            restore(keep);
+        };
+        if (!opt_.zero_mem || !short_branches_) {
+            write_msr();
+            return;
+        }
+        // gc_mtmsr only delivers events on a rising MSR[EE]. A write
+        // with EE clear cannot do so, regardless of the previous value.
+        const int enable = new_label(), cont = new_label();
+        fix(enable, F_IMM14);
+        a_.tbz(kT0, 15, 0, true);
+        a_.strw(kT0, kXM, offsetof(gc_hot_state, msr));
+        bind(cont);
+        const auto k = k_;
+        cold([=] {
+            k_ = k;
+            bind(enable);
+            write_msr();
+            jmp(cont);
+        });
         return;
     }
     case Op::mfsr:
@@ -2751,8 +3562,26 @@ void Compiler::branch_if(bool when_taken, unsigned bo, unsigned bi, bool test_ct
     };
     auto cr_test = [&](bool goto_if_ok, int l) {
         bool branch_when_set = ((bo & 8) != 0) == goto_if_ok;
-        Cond c;
-        if (fused(bi, c)) {
+        if (!analyzing_ && flags_.branch == k_ && flags_.bit == bi) {
+            const Cond c = flags_.cond;
+            // Only the immediately preceding compare can be removed. Any
+            // CSETs for other live bits, spill code or swaps keep the old path.
+            if (c == a64::EQ && a_.pos()) {
+                const auto w = a_.code.back();
+                const unsigned reg = (w >> 5) & 31;
+                if ((w & 0xFFFFFC1Fu) == 0x7100001Fu && reg != a64::SP) {   // CMP Wn, #0
+                    a_.code.pop_back();
+                    jz(reg, l, !branch_when_set);
+                    return;
+                }
+                if (short_branches_ && (w & 0xFFE0FC1Fu) == 0x7200001Fu) {   // TST Wn, #one_bit
+                    a_.code.pop_back();
+                    fix(l, F_IMM14);
+                    const unsigned immr = (w >> 16) & 31;
+                    a_.tbz(reg, (32 - immr) & 31, 0, !branch_when_set);
+                    return;
+                }
+            }
             jcc(branch_when_set ? c : a64::invert(c), l);
             return;
         }
@@ -2828,19 +3657,36 @@ void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {
     }
     int slow = new_label();
     if (opt_.virtual_time) {
-        load_import(kT0, I_STEPS);
-        a_.ldrx(kT1, kT0, 0);
-        a_.add_imm(kT1, kT1, 1, true);
-        a_.strx(kT1, kT0, 0);
-        load_import(kT0, I_DEADLINE);
-        a_.ldrx(kT0, kT0, 0);
+        // The running context's attention flag is independent of the guest
+        // clock. Start both reads before waiting for either result.
+        const unsigned attention = kScrI[3];
+        // Only the guest thread writes the deadline. No callback can
+        // intervene between incrementing the count and testing the deadline.
+        if (opt_.zero_mem) {
+            constexpr unsigned steps = offsetof(gc_hot_state, steps);
+            static_assert(steps + 8 == offsetof(gc_hot_state, step_deadline) && steps <= 504);
+            a_.ldstp(3, true, false, 2, kT1, kT0, kXM, steps);
+            a_.ldrw(attention, xc_, offsetof(gc_ctx, attn));
+            a_.add_imm(kT1, kT1, 1, true);
+            a_.strx(kT1, kXM, steps);
+        } else {
+            load_import(kT0, I_STEPS);
+            a_.ldrx(kT1, kT0, 0);
+            a_.ldrw(attention, xc_, offsetof(gc_ctx, attn));
+            a_.add_imm(kT1, kT1, 1, true);
+            a_.strx(kT1, kT0, 0);
+            load_import(kT0, I_DEADLINE);
+            a_.ldrx(kT0, kT0, 0);
+        }
+        // Continue only when steps < deadline AND attn == 0. At or past
+        // the deadline CCMP supplies Z=0, forcing the same safepoint.
         a_.cmp(kT1, kT0, true);
-        jcc(a64::HS, slow);
+        a_.ccmp_imm(attention, 0, 0, a64::LO);
+        if (!analyzing_) jcc(a64::EQ, guest_label(target));
+    } else {
+        a_.ldrw(kT0, xc_, offsetof(gc_ctx, attn));
+        if (!analyzing_) jz(kT0, guest_label(target), false);
     }
-    // The running context's copy of gc_attn: one load from a line the code already uses. The
-    // loop continues on zero; otherwise the safepoint runs out of line first.
-    a_.ldrw(kT0, xc_, offsetof(gc_ctx, attn));
-    if (!analyzing_) jz(kT0, guest_label(target), false);
     jmp(slow);
     std::size_t k = k_;
     cold([=] {
@@ -2857,10 +3703,14 @@ void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {
     });
 }
 
+void Compiler::reload_external() {
+    reload(abi_ & info_[k_ + 1].live_in);
+}
+
 void Compiler::guest_call(std::uint32_t pc, std::uint32_t target) {
     VSet lr;
     lr.add_i(V_LR);
-    if (p_.save_context.count(target)) {
+    if (!site(pc) && p_.save_context.count(target)) {
         // Returns once now and again, with r3 from gcrt_longjmp, when the saved context is loaded.
         VSet r3;
         r3.add_i(V_R + 3);
@@ -2890,18 +3740,18 @@ void Compiler::guest_call(std::uint32_t pc, std::uint32_t target) {
         bind(done);
         return;
     }
-    int callee = callee_at(target);
+    const int callee = site(pc) ? -1 : callee_at(target);
     path(kFall, P_FLUSH | P_RELOAD | P_LR_IMM | P_ABI, {}, lr, callee);
     if (analyzing_) return;
     VSet after = info_[k_ + 1].live_in;
-    flush((flush_here() | (info_[k_].flush_live & after)) - lr, false);
+    flush((flush_here() | (info_[k_].flush_live & (after | info_[k_].context_after))) - lr, false);
     if (info_[k_].store_lr) {
         a_.mov32(kT1, pc + 4);
         a_.strw(kT1, xc_, offsetof(gc_ctx, lr));
     }
     if (callee >= 0) {
         const Summary& s = sums_[static_cast<std::size_t>(callee)];
-        arg_moves(s.in, true);
+        pass(s.in);
         out_.calls.push_back({static_cast<std::uint32_t>(a_.pos()), target});
         a_.bl(0);
         // Results this function does not use, where their context copy may still be read.
@@ -2911,24 +3761,32 @@ void Compiler::guest_call(std::uint32_t pc, std::uint32_t target) {
         for (unsigned v = 0; v < NF; ++v)
             if (stored.has_f(v)) a_.strd(static_cast<unsigned>(arg_reg_f(v)), xc_, ctx_off_f(v));
         arg_moves(s.out & after, false);
-        reload((abi_ & after) - s.out);
+        VSet rel = abi_;
+        if (!f_.exact) {
+            if (!(s.writes_sda & 1)) rel.a &= ~(1ull << (V_R + 2));
+            if (!(s.writes_sda & 2)) rel.a &= ~(1ull << (V_R + 13));
+        }
+        reload((rel & after) - s.out);
     } else {
         a_.movx(0, xc_);
         a_.mov32(1, site(pc) ? pc : target);
         call_import(site(pc) ? I_CALL_SITE : I_CALL);
-        reload(abi_ & after);
+        reload_external();
     }
+    widen_after_call();
 }
 
 // A tail branch whose target returns other registers than this function becomes a call
 // followed by this function's return.
 void Compiler::guest_tail(std::uint32_t target, std::uint32_t from) {
+    const bool at_site = from && site(from);
+    const int callee = at_site ? -1 : callee_at(target);
+    path(kExit, P_FLUSH, {}, {}, callee);
     if (analyzing_) return;
-    int callee = callee_at(target);
     flush(flush_here());
     if (callee >= 0) {
         const Summary& s = sums_[static_cast<std::size_t>(callee)];
-        arg_moves(s.in, true);
+        pass(s.in);
         if (s.out == out_regs_) {
             epilogue();
             out_.calls.push_back({static_cast<std::uint32_t>(a_.pos()), target});
@@ -2941,18 +3799,16 @@ void Compiler::guest_tail(std::uint32_t target, std::uint32_t from) {
         return_after_call(s.out);
         return;
     }
-    const bool at_site = from && site(from);
     a_.movx(0, xc_);
     a_.mov32(1, at_site ? from : target);
-    if (out_regs_ == VSet{}) {
-        epilogue();
-        load_import(kT0, at_site ? I_CALL_SITE : I_CALL);
-        a_.br(kT0);
-        return;
+    if (out_regs_ == VSet{}) epilogue();
+    else if (leaf_) a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -16);
+    load_import(kT0, at_site ? I_CALL_SITE : I_CALL);
+    if (out_regs_ == VSet{}) a_.br(kT0);
+    else {
+        a_.blr(kT0);
+        return_after_call(VSet{});
     }
-    if (leaf_) a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -16);
-    call_import(at_site ? I_CALL_SITE : I_CALL);
-    return_after_call({});
 }
 
 void Compiler::guest_return() {
@@ -2967,14 +3823,12 @@ void Compiler::indirect_call(std::uint32_t pc, unsigned target_value) {
     if (analyzing_) return;
     VSet lr;
     lr.add_i(V_LR);
-    a_.mov(kT0, target_value);
-    flush(flush_here() - lr, false);
-    a_.mov32(kT1, pc + 4);
-    a_.strw(kT1, xc_, offsetof(gc_ctx, lr));
-    a_.mov(1, kT0);
+    flush(flush_here() | lr, true, pc + 4);
+    a_.mov(1, target_value);
     a_.movx(0, xc_);
     call_import(I_CALL);
-    reload(abi_ & info_[k_ + 1].live_in);
+    reload_external();
+    widen_after_call();
 }
 
 void Compiler::emit_switch(std::uint32_t pc) {
@@ -2989,6 +3843,14 @@ void Compiler::emit_switch(std::uint32_t pc) {
     unsigned tv = ri(V_CTR);
     if (analyzing_) return;
     if (!cases.empty()) {
+        std::uint32_t need_s = 0;
+        for (auto c : cases) {
+            const VSet& clive = info_[static_cast<std::size_t>((c - f_.start) / 4)].live_in;
+            for (unsigned f = 0; f < 32; ++f)
+                if (rep_out_[k_][f] == REP_S && clive.has_f(V_F + f)) need_s |= 1u << f;
+        }
+        for (unsigned f = 0; f < 32; ++f)
+            if ((need_s >> f) & 1) { widen_home(f); widened_ |= 1u << f; }
         std::uint32_t lo = cases.front(), hi = cases.back();
         std::uint32_t count = (hi - lo) / 4 + 1;
         if (cases.size() <= 4 || count > 4 * cases.size() + 64) {
@@ -3022,9 +3884,8 @@ void Compiler::emit_switch(std::uint32_t pc) {
             tables_.push_back(t);
         }
     }
-    a_.mov(kT0, tv);
     flush(flush_here());
-    a_.mov(1, kT0);
+    a_.mov(1, tv);
     a_.mov32(2, pc);
     a_.movx(0, xc_);
     if (out_regs_ == VSet{}) {
@@ -3035,12 +3896,20 @@ void Compiler::emit_switch(std::uint32_t pc) {
     }
     if (leaf_) a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -16);
     call_import(I_JUMP);
-    return_after_call({});
+    return_after_call(VSet{});
 }
 
 void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
     auto inside = [&](std::uint32_t t) { return t >= f_.start && t < f_.end; };
     auto index = [&](std::uint32_t t) { return static_cast<int>((t - f_.start) / 4); };
+    auto widen_before_cond_call = [&] {
+        if (analyzing_ || !info_[k_].falls) return;
+        for (unsigned f = 0; f < 32; ++f)
+            if (rep_out_[k_][f] == REP_S && rep_in_[k_ + 1][f] == REP_D) {
+                widen_home(f);
+                widened_ |= 1u << f;
+            }
+    };
     VSet r1;
     r1.add_i(V_R + 1);
     if (op == Op::b) {
@@ -3059,11 +3928,11 @@ void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
         if (analyzing_) cur().falls = false;
         if (inside(target)) {
             path(index(target), 0, target <= pc ? r1 : VSet{});
+            if (!analyzing_) widen_for(static_cast<std::size_t>(index(target)));
             if (target <= pc) backedge(pc, target);   // ends with the branch to target
             else if (!analyzing_) jmp(guest_label(target));
             return;
         }
-        path(kExit, P_FLUSH, {}, {}, callee_at(target));
         guest_tail(target, pc);
         return;
     }
@@ -3075,26 +3944,52 @@ void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
         if (!(bo & 4)) decrement_ctr();
         if (i.lk()) {
             int skip = new_label();
+            widen_before_cond_call();
             branch_if(false, bo, bi, true, skip);
             guest_call(pc, target);
             bind(skip);
         } else if (inside(target)) {
+            const std::size_t ti = static_cast<std::size_t>(index(target));
             path(index(target), 0, target <= pc ? r1 : VSet{});
             if (target <= pc) {
                 int skip = new_label();
                 branch_if(false, bo, bi, true, skip);
+                if (!analyzing_) widen_for(ti);
                 backedge(pc, target);
                 bind(skip);
             } else if (!analyzing_) {
-                branch_if(true, bo, bi, true, guest_label(target));
+                const VSet& tlive = info_[ti].live_in;
+                for (unsigned n = 0; n < 32; ++n)
+                    if (pend_[n] && tlive.has_i(V_R + n)) resolve(n);
+                std::uint32_t need_t = 0;
+                bool can_before = !info_[k_].falls;
+                for (unsigned f = 0; f < 32; ++f)
+                    if (rep_out_[k_][f] == REP_S && rep_in_[ti][f] == REP_D) need_t |= 1u << f;
+                if (need_t && !can_before) {
+                    can_before = true;
+                    for (unsigned f = 0; f < 32; ++f)
+                        if (((need_t >> f) & 1) && rep_in_[k_ + 1][f] == REP_S) can_before = false;
+                }
+                if (!need_t) {
+                    branch_if(true, bo, bi, true, guest_label(target));
+                } else if (can_before) {
+                    for (unsigned f = 0; f < 32; ++f)
+                        if ((need_t >> f) & 1) { widen_home(f); widened_ |= 1u << f; }
+                    branch_if(true, bo, bi, true, guest_label(target));
+                } else {
+                    int skip = new_label();
+                    branch_if(false, bo, bi, true, skip);
+                    widen_for(ti);
+                    jmp(guest_label(target));
+                    bind(skip);
+                }
             } else {
                 branch_if(true, bo, bi, true, new_label());
             }
         } else {
-            path(kExit, P_FLUSH, {}, {}, callee_at(target));
             int skip = new_label();
             branch_if(false, bo, bi, true, skip);
-            guest_tail(target);
+            guest_tail(target, pc);
             bind(skip);
         }
         return;
@@ -3106,6 +4001,7 @@ void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
             VSet lr;
             lr.add_i(V_LR);
             path(kFall, P_FLUSH | P_RELOAD | P_LR_IMM | P_ABI, lr, lr);
+            widen_before_cond_call();
             branch_if(false, bo, bi, true, skip);
             unsigned t = ri(V_LR);
             indirect_call(pc, t);
@@ -3124,12 +4020,15 @@ void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
             ctr.add_i(V_CTR);
             lr.add_i(V_LR);
             path(kFall, P_FLUSH | P_RELOAD | P_LR_IMM | P_ABI, ctr, lr);
+            widen_before_cond_call();
             branch_if(false, bo, bi, false, skip);
             unsigned t = ri(V_CTR);
             indirect_call(pc, t);
         } else {
+            const std::uint32_t saved_w = widened_;
             branch_if(false, bo, bi, false, skip);
             emit_switch(pc);
+            widened_ = saved_w;
         }
         bind(skip);
     }
@@ -3144,13 +4043,21 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         emit_runtime_call(I_ILLEGAL, pc, i.w);
         return;
     case Op::addi:
-        if (!a) { unsigned r = wi(V_R + d); a_.mov32(r, static_cast<std::uint32_t>(i.simm())); ci(V_R + d, r); }
-        else { unsigned x = ri(V_R + a); unsigned r = wi(V_R + d); add_imm32(r, x, i.simm()); ci(V_R + d, r); }
-        return;
     case Op::addis: {
-        std::uint32_t v = static_cast<std::uint32_t>(i.simm()) << 16;
-        if (!a) { unsigned r = wi(V_R + d); a_.mov32(r, v); ci(V_R + d, r); }
-        else { unsigned x = ri(V_R + a); unsigned r = wi(V_R + d); add_imm32(r, x, static_cast<std::int32_t>(v)); ci(V_R + d, r); }
+        std::uint32_t imm = op == Op::addi ? static_cast<std::uint32_t>(i.simm())
+                                           : static_cast<std::uint32_t>(i.simm()) << 16;
+        if (a && a == d && !imm) return;
+        std::uint32_t x = 0;
+        if (constant(a, x)) {
+            unsigned r = wi(V_R + d);
+            a_.mov32(r, x + imm);
+            ci(V_R + d, r);
+        } else {
+            unsigned s = ri(V_R + a);
+            unsigned r = wi(V_R + d);
+            add_imm32(r, s, static_cast<std::int32_t>(imm));
+            ci(V_R + d, r);
+        }
         return;
     }
     case Op::addic: case Op::addic_rc: {
@@ -3160,11 +4067,7 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         if (v >= 0 && v < 4096) a_.addsub_imm(false, false, true, r, x, static_cast<unsigned>(v));
         else if (v < 0 && -v < 4096) a_.addsub_imm(false, true, true, r, x, static_cast<unsigned>(-v));
         else { a_.mov32(kT1, static_cast<std::uint32_t>(v)); a_.adds(r, x, kT1); }
-        unsigned c = wi(V_CA);
-        a_.cset(c, a64::HS);
-        ci(V_CA, c);
-        ci(V_R + d, r);
-        if (op == Op::addic_rc) { iscr_ = 0; record(ri(V_R + d)); }
+        finish_carry(V_R + d, r, op == Op::addic_rc);
         return;
     }
     case Op::subfic: {
@@ -3187,8 +4090,9 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         return;
     }
     case Op::cmpi: {
-        unsigned x = ri(V_R + a);
         std::int32_t v = i.simm();
+        const bool raw = !analyzing_ && v == 0 && pend_[a] && only_eq(i.crfd());
+        unsigned x = raw ? static_cast<unsigned>(ireg_[V_R + a]) : ri(V_R + a);
         if (v >= 0 && v < 4096) a_.cmp_imm(x, static_cast<unsigned>(v));
         else if (v < 0 && -v < 4096) a_.cmn_imm(x, static_cast<unsigned>(-v));
         else { a_.mov32(kT1, static_cast<std::uint32_t>(v)); a_.cmp(x, kT1); }
@@ -3196,38 +4100,53 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         return;
     }
     case Op::cmpli: {
-        unsigned x = ri(V_R + a);
         std::uint32_t v = i.uimm();
+        const bool raw = !analyzing_ && v == 0 && pend_[a] && only_eq(i.crfd());
+        unsigned x = raw ? static_cast<unsigned>(ireg_[V_R + a]) : ri(V_R + a);
         if (v < 4096) a_.cmp_imm(x, v);
         else { a_.mov32(kT1, v); a_.cmp(x, kT1); }
         set_field_from_flags(i.crfd(), a64::LO, a64::HI, a64::EQ, false);
         return;
     }
     case Op::cmp: case Op::cmpl: {
-        unsigned x = ri(V_R + a), y = ri(V_R + b);
-        a_.cmp(x, y);
+        std::uint32_t bv = 0;
+        if (known_reg(b, bv) && bv == 0) {
+            const bool raw = !analyzing_ && pend_[a] && only_eq(i.crfd());
+            unsigned x = raw ? static_cast<unsigned>(ireg_[V_R + a]) : ri(V_R + a);
+            a_.cmp_imm(x, 0);
+        } else {
+            unsigned x = ri(V_R + a), y = ri(V_R + b);
+            a_.cmp(x, y);
+        }
         if (op == Op::cmp) set_field_from_flags(i.crfd(), a64::LT, a64::GT, a64::EQ, false);
         else set_field_from_flags(i.crfd(), a64::LO, a64::HI, a64::EQ, false);
         return;
     }
     case Op::andi_rc: case Op::andis_rc: {
+        std::uint32_t m = op == Op::andi_rc ? i.uimm() : i.uimm() << 16;
+        if (test_mask(d, a, m, 0)) return;
         unsigned x = ri(V_R + d);
         unsigned r = wi(V_R + a);
-        std::uint32_t m = op == Op::andi_rc ? i.uimm() : i.uimm() << 16;
-        if (m) logic_imm32(0, r, x, m);
-        else a_.movz(r, 0);
+        if (m) logic_imm32(3, r, x, m);
+        else a_.ands(r, x, a64::ZR);
         ci(V_R + a, r);
-        iscr_ = 0;
-        record(ri(V_R + a));
+        set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
         return;
     }
     case Op::ori: case Op::oris: case Op::xori: case Op::xoris: {
-        if (op == Op::ori && !d && !a && !i.uimm()) return;
         std::uint32_t m = (op == Op::ori || op == Op::xori) ? i.uimm() : i.uimm() << 16;
-        unsigned x = ri(V_R + d);
+        if (!m && d == a) return;
+        std::uint32_t x = 0;
+        if (known_reg(d, x)) {
+            unsigned r = wi(V_R + a);
+            a_.mov32(r, (op == Op::ori || op == Op::oris) ? (x | m) : (x ^ m));
+            ci(V_R + a, r);
+            return;
+        }
+        unsigned s = ri(V_R + d);
         unsigned r = wi(V_R + a);
-        if (m) logic_imm32((op == Op::ori || op == Op::oris) ? 1 : 2, r, x, m);
-        else if (r != x) a_.mov(r, x);
+        if (m) logic_imm32((op == Op::ori || op == Op::oris) ? 1 : 2, r, s, m);
+        else if (r != s) a_.mov(r, s);
         ci(V_R + a, r);
         return;
     }
@@ -3235,9 +4154,20 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         emit_rotate(i, op);
         return;
     case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor: case Op::eqv: {
-        unsigned x = ri(V_R + d), y = b == d ? x : ri(V_R + b);
         const bool move = b == d && (op == Op::or_ || op == Op::and_);
+        if (move && d == a && i.rcbit() && !analyzing_ && pend_[d] && only_eq(0)) {
+            a_.cmp_imm(static_cast<unsigned>(ireg_[V_R + d]), 0);
+            set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
+            return;
+        }
+        unsigned x = ri(V_R + d), y = b == d ? x : ri(V_R + b);
         unsigned r = wi(V_R + a, move ? static_cast<int>(x) : -1);
+        if (i.rcbit() && (op == Op::and_ || op == Op::andc)) {
+            a_.logic_reg(false, 3, op == Op::andc, r, x, y);
+            ci(V_R + a, r);
+            set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
+            return;
+        }
         switch (op) {
         case Op::and_: if (x == y) { if (r != x) a_.mov(r, x); } else a_.and_(r, x, y); break;
         case Op::andc: a_.bic(r, x, y); break;
@@ -3360,8 +4290,10 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         int skip = new_label();
         a_.logic_imm(false, 0, kT0, ea, ~31u);
         io_check(kT0, skip);
-        a_.add_uxtw(kT0, xm_, kT0);
+        if (!opt_.zero_mem) a_.add_uxtw(kT0, xm_, kT0);
+        if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), a64::kHostRef});
         a_.ldstp(3, false, false, 2, a64::ZR, a64::ZR, kT0, 0);
+        if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), a64::kHostRef});
         a_.ldstp(3, false, false, 2, a64::ZR, a64::ZR, kT0, 16);
         bind(skip);
         return;
@@ -3405,7 +4337,7 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
     emit_runtime_call(I_ILLEGAL, pc, i.w);
 }
 
-void Compiler::track(std::size_t k) {
+void Compiler::track_defs(std::size_t k) {
     Insn i = insns_[k];
     Op op = ops_[k];
     bool have = false;
@@ -3422,35 +4354,38 @@ void Compiler::track(std::size_t k) {
         break;
     case Op::ori: case Op::oris: case Op::xori: case Op::xoris:
         dst = i.ra();
-        if (i.rs() == 0 ? false : known_[i.rs()].known) {
+        if (known_reg(i.rs(), x)) {
             have = true;
-            x = known_[i.rs()].value;
             std::uint32_t imm = (op == Op::ori || op == Op::xori) ? i.uimm() : i.uimm() << 16;
             value = (op == Op::ori || op == Op::oris) ? (x | imm) : (x ^ imm);
         }
         break;
     case Op::rlwinm:
         dst = i.ra();
-        if (i.rs() != 0 && known_[i.rs()].known) {
+        if (known_reg(i.rs(), x)) {
             have = true;
-            value = GC_ROTL(known_[i.rs()].value, i.sh()) & gcr::rotate_mask(i.mb(), i.me());
+            value = GC_ROTL(x, i.sh()) & gcr::rotate_mask(i.mb(), i.me());
         }
         break;
     case Op::or_:
         dst = i.ra();
-        if (i.rs() == i.rb() && i.rs() != 0 && known_[i.rs()].known) {
+        if (i.rs() == i.rb() && known_reg(i.rs(), x)) {
             have = true;
-            value = known_[i.rs()].value;
+            value = x;
         }
         break;
     default:
         break;
     }
     const Info& in = info_[k];
-    if (!in.paths.empty()) forget_all();
-    for (unsigned r = 1; r < 32; ++r)
+    for (unsigned r = 0; r < 32; ++r)
         if (in.defs.has_i(V_R + r)) known_[r].known = false;
-    if (have && dst != 0) known_[dst] = {true, value};
+    if (have) known_[dst] = {true, value};
+}
+
+void Compiler::track(std::size_t k) {
+    if (info_[k].paths.empty()) track_defs(k);
+    else forget_all();
 }
 
 bool Compiler::keeps_pending(Op op, Insn i) const {
@@ -3466,6 +4401,12 @@ bool Compiler::keeps_pending(Op op, Insn i) const {
     case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux:
     case Op::psq_st: case Op::psq_stu: case Op::psq_stx: case Op::psq_stux:
         return true;
+    case Op::bc:
+        if (!i.lk() && (i.bo() & 0x14) != 0x14) {
+            std::uint32_t t = i.aa() ? static_cast<std::uint32_t>(i.bd()) : pcs_[k_] + i.bd();
+            return t > pcs_[k_] && t < f_.end;
+        }
+        return false;
     default:
         return pure(op, i);
     }
@@ -3505,53 +4446,45 @@ bool Compiler::pure(Op op, Insn i) const {
     }
 }
 
+void Compiler::external_entry() {
+    // Keep the C address and the call to the body here, so a stack walk still identifies
+    // the function. The two other branches are linked to shared adapters at image layout.
+    out_.entries.push_back(static_cast<std::uint32_t>(a_.pos()));
+    a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -32);
+    a_.bl(0);   // set x27/x28 and load arguments
+    a_.bl(8);   // internal entry
+    a_.b(0);    // store results and return to C
+}
+
 void Compiler::generate() {
     a_.code.clear();
     label_pos_.clear();
     fixes_.clear();
-    literals_.clear();
+    loads_.clear();
     tables_.clear();
     cold_.clear();
     refs_.clear();
     labels_.clear();
     for (auto pc : label_pcs_) labels_[pc] = new_label();
-    // External entry: keeps the host caller's x27/x28 and calls the internal entry below, with
-    // the passed registers loaded from the context and the returned ones stored back.
-    a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -32);
-    a_.add_imm(a64::FP, a64::SP, 0, true);
-    a_.ldstp(3, false, false, 2, kXC, kXM, a64::SP, 16);
-    a_.movx(kXC, 0);
-    a_.ldrx(kXM, kXC, offsetof(gc_ctx, mem));
-    for (unsigned v = 0; v < NI; ++v)
-        if (in_.has_i(v)) a_.ldrw(static_cast<unsigned>(arg_reg_i(v)), kXC, ctx_off_i(v));
-    for (unsigned v = 0; v < NF; ++v)
-        if (in_.has_f(v)) a_.ldrd(static_cast<unsigned>(arg_reg_f(v)), kXC, ctx_off_f(v));
-    int body = new_label();
-    fix(body, F_IMM26);
-    a_.bl(0);
-    for (unsigned v = 0; v < NI; ++v)
-        if (out_regs_.has_i(v)) a_.strw(static_cast<unsigned>(arg_reg_i(v)), kXC, ctx_off_i(v));
-    for (unsigned v = 0; v < NF; ++v)
-        if (out_regs_.has_f(v)) a_.strd(static_cast<unsigned>(arg_reg_f(v)), kXC, ctx_off_f(v));
-    a_.ldstp(3, true, false, 2, kXC, kXM, a64::SP, 16);
-    a_.ldstp(3, true, false, 1, a64::FP, a64::LR, a64::SP, 32);
-    a_.ret();
-    bind(body);
+    external_entry();
     out_.entry = static_cast<std::uint32_t>(a_.pos());
+    if (!f_.wrap.empty()) {
+        // The wrapper can call the original from arbitrary C code. Give it a
+        // separate C entry that establishes x27/x28 and bypasses the wrapper.
+        const int original = new_label();
+        a_.movx(0, kXC);
+        fix(original, F_ADR);
+        a_.adr(1, 0);
+        load_import(kT0, "wrap_" + f_.wrap);
+        a_.br(kT0);
+        bind(original);
+        external_entry();
+    }
     if (!f_.hle.empty()) {
         a_.movx(0, kXC);
         load_import(kT0, "hle_" + f_.hle);
         a_.br(kT0);
         return;
-    }
-    if (!f_.wrap.empty()) {
-        fail("wrap functions are not supported by the translated build");
-        int body = new_label();
-        fix(body, F_ADR);
-        a_.adr(1, 0);
-        load_import(kT0, "wrap_" + f_.wrap);
-        a_.br(kT0);
-        bind(body);
     }
     if (!f_.entry.empty()) {
         // Fixed convention: every guest value is in the context, so only the return address is live.
@@ -3565,25 +4498,41 @@ void Compiler::generate() {
     std::memset(pend_, 0, sizeof pend_);
     arg_moves(in_ & info_[0].live_in, false);
     reload(info_[0].live_in - in_);
-    flags_.valid = false;
+    flags_ = {};
+    packed_store_ = 0;
+    gathered_ = 0;
     for (std::size_t k = 0; k < n_; ++k) {
         k_ = k;
         iscr_ = fscr_ = 0;
+        widened_ = 0;
         std::uint32_t pc = f_.start + 4 * static_cast<std::uint32_t>(k);
-        if (label_pcs_.count(pc)) {
+        const bool label = label_pcs_.count(pc) != 0;
+        if (label) {
+            close_gather();
             resolve_all();
             bind(labels_[pc]);
-            forget_all();
         }
+        restart_tracking(k);
+        if (gathered_ && !keeps_gather(k)) close_gather();
+        // Its register may hold another value from here on.
+        for (unsigned v = 0; v < 32; ++v)
+            if (pend_[v] && !info_[k].live_in.has_i(V_R + v)) pend_[v] = 0;
         // Pure instructions whose results are all dead are dropped.
         const Info& in = info_[k];
-        bool dead = pure(ops_[k], insns_[k]) && (in.defs & in.after) == VSet{};
+        const bool dead = dropped(k);
         if (!dead && !keeps_pending(ops_[k], insns_[k])) resolve_all();
         if (!dead) emit_insn(pcs_[k], insns_[k], ops_[k]);
+        if (in.falls) {
+            for (unsigned f = 0; f < 32; ++f)
+                if (rep_out_[k][f] == REP_S && rep_in_[k + 1][f] == REP_D && !((widened_ >> f) & 1))
+                    widen_home(f);
+        }
         track(k);
     }
+    close_gather();
     if (!ended_) {
         k_ = n_;
+        widened_ = 0;
         guest_tail(f_.end);
     }
 }
@@ -3602,13 +4551,6 @@ bool Compiler::finish() {
             fixes_.push_back({a_.pos(), e, F_WORD, base});
             a_.emit(0);
         }
-    }
-    if (a_.pos() & 1) a_.emit(0xD503201Fu);   // nop: 8-byte aligned literals
-    for (auto& [name, l] : literals_) {
-        bind(l);
-        out_.relocs.push_back({static_cast<std::uint32_t>(a_.pos() * 4), name});
-        a_.emit(0);
-        a_.emit(0);
     }
     for (auto& fx : fixes_) {
         int target = label_pos_[static_cast<std::size_t>(fx.label)];
@@ -3640,6 +4582,31 @@ bool Compiler::finish() {
         a_.code[fx.at] = w;
     }
     return true;
+}
+
+// Functions share a runtime address while their loads of it are in range.
+void Compiler::place_literals(std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
+    for (const auto& [name, words] : loads_) {
+        auto it = pool.find(name);
+        const auto last = *std::max_element(words.begin(), words.end());
+        std::uint32_t slot;
+        if (it != pool.end() && start + 4 * last - it->second <= (1u << 20)) {
+            slot = it->second;
+        } else {
+            if (a_.pos() & 1) a_.emit(0xD503201Fu);   // 8-byte alignment
+            const auto byte = static_cast<std::uint32_t>(a_.pos() * 4);
+            slot = start + byte;
+            out_.relocs.push_back({byte, name});
+            a_.emit(0);
+            a_.emit(0);
+            pool[name] = slot;
+        }
+        for (auto word : words) {
+            const std::int64_t off = std::int64_t(slot) - start - 4 * std::int64_t(word);
+            if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("literal out of range");
+            a_.code[word] |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
+        }
+    }
 }
 
 // Host instruction scheduling (a64_sched.cpp) of the body and slow paths, before the tables and
@@ -3676,11 +4643,14 @@ void Compiler::schedule_code() {
             if (fx.at < moved.size()) fx.at = moved[fx.at];
         for (auto& c : out_.calls) c.first = moved[c.first];
         for (auto& c : out_.external_calls) c.first = moved[c.first];
+        for (auto& e : out_.entries) e = moved[e];
+        for (auto& item : loads_)
+            for (auto& word : item.second) word = moved[word];
         for (auto& a : refs_) a.first = moved[a.first];
     };
     flow();
-    if (!refs_.empty()) {
-        const std::vector<std::uint32_t> moved = a64::share_bases(a_.code, leader, target);
+    if (end > 4) {
+        const std::vector<std::uint32_t> moved = a64::compact_a53(a_.code, leader, target, opt_.zero_mem);
         if (a_.code.size() != end) {
             move(moved);
             for (int& p : label_pos_)
@@ -3690,100 +4660,8 @@ void Compiler::schedule_code() {
             flow();
         }
     }
-    move(a64::schedule_a53(a_.code, end, leader, target, refs));
+    move(a64::schedule_a53(a_.code, end, leader, target, refs, opt_.zero_mem));
 }
-
-// Load scheduling for the in-order A53 (3-cycle load-to-use): within a basic block, each
-// load moves above earlier instructions it does not depend on, so its value (and its
-// deferred byte swap) is ready when used. Positions, labels and branches stay; only which
-// instruction sits at a position changes. Anything not decoded below is a barrier.
-namespace {
-struct Effects {
-    std::uint32_t gr = 0, gw = 0, fr = 0, fw = 0;   // GPRs and FPRs (both halves) read/written
-    int mem = 0;                                    // 1 load, 2 store
-    bool barrier = false, dform = false;
-    unsigned base = 0, size = 0;
-    std::int32_t disp = 0;
-};
-Effects effects(Op op, Insn i) {
-    Effects e;
-    auto g = [](unsigned r) { return 1u << r; };
-    auto ga = [&] { return i.ra() ? g(i.ra()) : 0u; };
-    auto mem = [&](int kind, unsigned size, bool indexed) {
-        e.mem = kind;
-        e.gr |= ga() | (indexed ? g(i.rb()) : 0u);
-        e.dform = !indexed;
-        e.base = i.ra();
-        e.disp = i.simm();
-        e.size = size;
-    };
-    switch (op) {
-    case Op::addi: case Op::addis: e.gr = ga(); e.gw = g(i.rd()); break;
-    case Op::addic: case Op::addic_rc: case Op::subfic: case Op::mulli: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
-    case Op::ori: case Op::oris: case Op::xori: case Op::xoris: case Op::andi_rc: case Op::andis_rc: case Op::rlwinm:
-    case Op::srawi: case Op::extsb: case Op::extsh: case Op::cntlzw:
-        e.gr = g(i.rs()); e.gw = g(i.ra()); break;
-    case Op::rlwimi: e.gr = g(i.rs()) | g(i.ra()); e.gw = g(i.ra()); break;
-    case Op::rlwnm: case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor:
-    case Op::eqv: case Op::slw: case Op::srw: case Op::sraw:
-        e.gr = g(i.rs()) | g(i.rb()); e.gw = g(i.ra()); break;
-    case Op::cmpi: case Op::cmpli: e.gr = g(i.ra()); break;
-    case Op::cmp: case Op::cmpl: e.gr = g(i.ra()) | g(i.rb()); break;
-    case Op::add: case Op::addc: case Op::adde: case Op::subf: case Op::subfc: case Op::subfe: case Op::mullw:
-    case Op::mulhw: case Op::mulhwu: case Op::divw: case Op::divwu:
-        e.gr = g(i.ra()) | g(i.rb()); e.gw = g(i.rd()); break;
-    case Op::addze: case Op::addme: case Op::subfze: case Op::subfme: case Op::neg: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
-    case Op::mfcr: e.gw = g(i.rd()); break;
-    case Op::mtcrf: e.gr = g(i.rs()); break;
-    case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
-    case Op::crnor: case Op::creqv:
-        break;
-    case Op::mfspr: if (i.spr() == 8 || i.spr() == 9) e.gw = g(i.rd()); else e.barrier = true; break;
-    case Op::mtspr: if (i.spr() == 8 || i.spr() == 9) e.gr = g(i.rs()); else e.barrier = true; break;
-    case Op::lwz: mem(1, 4, false); e.gw = g(i.rd()); break;
-    case Op::lhz: case Op::lha: mem(1, 2, false); e.gw = g(i.rd()); break;
-    case Op::lbz: mem(1, 1, false); e.gw = g(i.rd()); break;
-    case Op::lwzx: case Op::lhzx: case Op::lhax: case Op::lbzx: mem(1, 4, true); e.gw = g(i.rd()); break;
-    case Op::lfs: mem(1, 4, false); e.fw = g(i.rd()); break;
-    case Op::lfd: mem(1, 8, false); e.fw = g(i.rd()); break;
-    case Op::lfsx: case Op::lfdx: mem(1, 8, true); e.fw = g(i.rd()); break;
-    case Op::stw: mem(2, 4, false); e.gr |= g(i.rs()); break;
-    case Op::sth: mem(2, 2, false); e.gr |= g(i.rs()); break;
-    case Op::stb: mem(2, 1, false); e.gr |= g(i.rs()); break;
-    case Op::stwx: case Op::sthx: case Op::stbx: mem(2, 4, true); e.gr |= g(i.rs()); break;
-    case Op::stfs: mem(2, 4, false); e.fr = g(i.rs()); break;
-    case Op::stfd: mem(2, 8, false); e.fr = g(i.rs()); break;
-    case Op::stfsx: case Op::stfdx: case Op::stfiwx: mem(2, 8, true); e.fr = g(i.rs()); break;
-    case Op::fcmpu: case Op::fcmpo: case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1:
-        e.fr = g(i.ra()) | g(i.rb()); break;
-    case Op::fdivs: case Op::fsubs: case Op::fadds: case Op::fres: case Op::fmuls: case Op::fmsubs: case Op::fmadds:
-    case Op::fnmsubs: case Op::fnmadds: case Op::fdiv: case Op::fsub: case Op::fadd: case Op::fsel: case Op::fmul:
-    case Op::frsqrte: case Op::fmsub: case Op::fmadd: case Op::fnmsub: case Op::fnmadd: case Op::frsp: case Op::fctiwz:
-    case Op::fneg: case Op::fmr: case Op::fnabs: case Op::fabs:
-    case Op::ps_sum0: case Op::ps_sum1: case Op::ps_muls0: case Op::ps_muls1: case Op::ps_madds0: case Op::ps_madds1:
-    case Op::ps_div: case Op::ps_sub: case Op::ps_add: case Op::ps_sel: case Op::ps_res: case Op::ps_mul:
-    case Op::ps_rsqrte: case Op::ps_msub: case Op::ps_madd: case Op::ps_nmsub: case Op::ps_nmadd: case Op::ps_neg:
-    case Op::ps_mr: case Op::ps_nabs: case Op::ps_abs: case Op::ps_merge00: case Op::ps_merge01: case Op::ps_merge10:
-    case Op::ps_merge11:
-        e.fr = g(i.ra()) | g(i.rb()) | g(i.rc()); e.fw = g(i.rd()); break;
-    default: e.barrier = true; break;
-    }
-    return e;
-}
-// Bases that never address hardware registers (needs_io_check).
-bool plain_base(const Effects& e) { return e.dform && (e.base == 1 || e.base == 2 || e.base == 13); }
-// Whether load x (below) may move above y.
-bool may_pass(const Effects& x, const Effects& y) {
-    if (y.barrier) return false;
-    if ((y.gw & x.gr) || (y.fw & x.fr) || (x.gw & (y.gr | y.gw)) || (x.fw & (y.fr | y.fw))) return false;
-    if (y.mem == 2) {
-        if (!(x.dform && y.dform && x.base == 1 && y.base == 1)) return false;
-        return x.disp + static_cast<std::int32_t>(x.size) <= y.disp || y.disp + static_cast<std::int32_t>(y.size) <= x.disp;
-    }
-    if (y.mem == 1) return plain_base(x) || plain_base(y);
-    return true;
-}
-} // namespace
 
 void Compiler::schedule() {
     std::size_t block = 0;
@@ -3802,7 +4680,7 @@ void Compiler::schedule() {
     }
 }
 
-FunctionCode Compiler::run() {
+FunctionCode Compiler::run(std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
     decode();
     if (f_.hle.empty()) {
         schedule();
@@ -3811,14 +4689,13 @@ FunctionCode Compiler::run() {
             for (auto& p : info_[k].paths)
                 if (p.flags & (P_RELOAD | P_RELOAD_ALL)) has_calls_ = true;
         liveness();
-        // Live after a guest call without being reloaded: scratch state that the call does not
-        // synchronise (non-EABI code reads it), kept in callee-saved registers.
-        across_ = VSet{};
+        compute_fp_rep();
+        crossing_ = VSet{};
         for (std::size_t k = 0; k < n_; ++k)
             for (auto& p : info_[k].paths) {
                 if (!(p.flags & P_RELOAD) || p.target == kExit) continue;
                 const VSet& t = p.target == kFall ? info_[k + 1].live_in : info_[static_cast<std::size_t>(p.target)].live_in;
-                across_ |= (t - p.defs) & mask_;
+                crossing_ |= t - p.defs;
             }
         leaf_ = !has_calls_;
         allocate();
@@ -3827,11 +4704,12 @@ FunctionCode Compiler::run() {
     const FunctionCode counts = out_;
     generate();
     if (!finish()) {
-        near_io_ = false;
+        short_branches_ = false;
         out_ = counts;
         generate();
         if (!finish()) throw std::runtime_error("branch out of range");
     }
+    place_literals(start, pool);
     out_.code = std::move(a_.code);
     out_.instructions = n_;
     return std::move(out_);
@@ -3848,6 +4726,17 @@ Summary Compiler::summarize(std::vector<Site>& sites) {
     s.in = info_[0].live_in & pass_set(false);
     if (exits_) s.out = ret_must_;
     s.reads = reads_;
+    std::uint8_t sda = (written_.has_i(V_R + 2) ? 1u : 0u) | (written_.has_i(V_R + 13) ? 2u : 0u);
+    for (std::size_t k = 0; k < n_; ++k)
+        for (const Path& p : info_[k].paths) {
+            if (p.flags & (P_RELOAD_ALL | P_FLUSH_ALL)) sda |= 3u;
+            else if (p.callee < 0) {
+                if (p.flags & (P_ABI | P_RELOAD)) sda |= 3u;
+                else if (p.target == kExit && (p.flags & P_FLUSH) && !(p.flags & P_RET)) sda |= 3u;
+            }
+        }
+    if (!ended_ && callee_at(f_.end) < 0) sda |= 3u;
+    s.writes_sda = sda;
     return s;
 }
 
@@ -3980,6 +4869,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         own[n].in = own[n].in | s.in;
         own[n].out = own[n].out | s.out;
         own[n].reads = s.reads;
+        own[n].writes_sda = s.writes_sda;
         moved = here != sites[n];
         sites[n] = std::move(here);
         return true;
@@ -4007,18 +4897,73 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     // What a function reads includes what its callees read. Each function's last analysis
     // saw the final conventions: a change to one requeues the function and its callers.
     for (std::size_t n = 0; n < count; ++n)
-        if (!sums[n].fixed) sums[n].reads = own[n].reads;
+        if (!sums[n].fixed) {
+            sums[n].reads = own[n].reads;
+            sums[n].writes_sda = own[n].writes_sda;
+        }
     for (bool changed = true; changed;) {
         changed = false;
         for (std::size_t n = 0; n < count; ++n) {
             if (sums[n].fixed) continue;
             VSet r = sums[n].reads;
-            for (const Site& site : sites[n]) r |= sums[site.callee].reads;
-            if (r != sums[n].reads) { sums[n].reads = r; changed = true; }
+            std::uint8_t w = sums[n].writes_sda;
+            for (const Site& site : sites[n]) {
+                r |= sums[site.callee].reads;
+                w |= sums[site.callee].writes_sda;
+            }
+            if (r != sums[n].reads || w != sums[n].writes_sda) {
+                sums[n].reads = r;
+                sums[n].writes_sda = w;
+                changed = true;
+            }
         }
     }
     return true;
 }
+
+// The C stubs save FP/LR before calling the argument adapter. It returns to the
+// stub with the internal register convention set up. The result adapter undoes
+// the frame and returns to the original C caller. Only the GPR/FPR masks vary.
+struct Adapters {
+    explicit Adapters(bool zero) : zero_mem(zero) {}
+    bool zero_mem;
+    std::vector<std::uint32_t> hot_slots;
+    a64::Asm a;
+    using Key = std::pair<std::uint64_t, std::uint64_t>;
+    std::map<Key, std::uint32_t> inputs, outputs;
+
+    std::uint32_t get(const VSet& s, bool load) {
+        auto& index = load ? inputs : outputs;
+        auto [it, fresh] = index.try_emplace(Key{s.a, s.f}, static_cast<std::uint32_t>(4 * a.pos()));
+        if (!fresh) return it->second;
+        if (load) {
+            // The C entry establishes the data base once for the entire
+            // translated call chain. Keep a literal in range of each adapter.
+            if (zero_mem && (hot_slots.empty() || 4 * a.pos() + 12 - hot_slots.back() > (1u << 20))) {
+                if (a.pos() & 1) a.emit(0);
+                hot_slots.push_back(static_cast<std::uint32_t>(4 * a.pos()));
+                a.emit(0);
+                a.emit(0);
+                it->second = static_cast<std::uint32_t>(4 * a.pos());
+            }
+            a.add_imm(a64::FP, a64::SP, 0, true);
+            a.ldstp(3, false, false, 2, kXC, kXM, a64::SP, 16);
+            a.movx(kXC, 0);
+            if (zero_mem) a.ldr_lit(kXM, -static_cast<std::int32_t>(4 * a.pos() - hot_slots.back()));
+            else a.ldrx(kXM, kXC, offsetof(gc_ctx, mem));
+        }
+        for (unsigned v = 0; v < 32; ++v)
+            if (s.has_i(v)) a.ldst_uimm(2, load, false, static_cast<unsigned>(arg_reg_i(v)), kXC, ctx_off_i(v));
+        for (unsigned v = 0; v < NF; ++v)
+            if (s.has_f(v)) a.ldst_uimm(3, load, true, static_cast<unsigned>(arg_reg_f(v)), kXC, ctx_off_f(v));
+        if (!load) {
+            a.ldstp(3, true, false, 2, kXC, kXM, a64::SP, 16);
+            a.ldstp(3, true, false, 1, a64::FP, a64::LR, a64::SP, 32);
+        }
+        a.ret();
+        return it->second;
+    }
+};
 
 } // namespace
 
@@ -4029,26 +4974,31 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     std::size_t first = 0;
     for (auto& f : functions) first += f.hle.empty() && f.wrap.empty() && f.entry.empty() && !f.exact;
     if (!summarize_all(program, options, sums, progress, first + functions.size(), error)) return false;
+    static_assert(offsetof(gc_hot_state, gp) == 0);
+    Adapters adapters(options.zero_mem);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> stubs;
+    stubs.reserve(sums.size());
+    for (const Summary& s : sums) stubs.push_back({adapters.get(s.in, true), adapters.get(s.out, false)});
+    std::map<std::string, std::uint32_t> pool;
+    std::vector<std::uint32_t> offset(functions.size());
+    auto at = static_cast<std::uint32_t>(4 * adapters.a.pos());
     std::vector<FunctionCode> code(functions.size());
     for (std::size_t n = 0; n < functions.size(); ++n) {
+        at = (at + 7) & ~7u;
+        offset[n] = at;
         try {
             Compiler c(program, functions[n], options, sums);
-            code[n] = c.run();
+            code[n] = c.run(at, pool);
+            at += static_cast<std::uint32_t>(code[n].code.size() * 4);
         } catch (const std::exception& e) {
             function_error(functions[n], e, error);
             return false;
         }
         if (progress) progress(first + n + 1, first + functions.size());
     }
-    std::vector<std::uint32_t> offset(functions.size());
-    std::uint32_t at = 0;
-    for (std::size_t n = 0; n < functions.size(); ++n) {
-        at = (at + 15) & ~15u;
-        offset[n] = at;
-        at += static_cast<std::uint32_t>(code[n].code.size() * 4);
-    }
     std::uint32_t code_size = (at + 15) & ~15u;
     std::vector<std::uint8_t> text(code_size, 0);
+    if (adapters.a.pos()) std::memcpy(text.data(), adapters.a.code.data(), 4 * adapters.a.pos());
     std::vector<std::string> imports;
     std::map<std::string, std::uint32_t> import_index;
     for (unsigned i = 0; i < I_COUNT; ++i) {
@@ -4056,18 +5006,26 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
         imports.push_back(kImportNames[i]);
     }
     std::vector<gcbe_reloc> relocs;
+    for (auto off : adapters.hot_slots) relocs.push_back({off, I_HOT});
     stats = Stats{};
     for (std::size_t n = 0; n < functions.size(); ++n) {
         auto& fc = code[n];
+        auto branch = [&](std::uint32_t word, std::int64_t dest) {
+            const auto off = dest - (offset[n] + std::int64_t(word) * 4);
+            if (off < -(1ll << 27) || off >= (1ll << 27)) { error = "code image exceeds the branch range"; return false; }
+            fc.code[word] |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
+            return true;
+        };
+        for (auto word : fc.entries) {
+            if (!branch(word + 1, stubs[n].first) || !branch(word + 3, stubs[n].second)) return false;
+        }
         // Direct calls enter at the callee's internal entry; resume points at its external entry.
         for (int external = 0; external < 2; ++external)
             for (auto& [word, target] : external ? fc.external_calls : fc.calls) {
                 auto it = program.by_start.find(target);
                 if (it == program.by_start.end()) { error = "call to a missing function"; return false; }
                 std::int64_t entry = external ? 0 : 4 * std::int64_t(code[it->second].entry);
-                std::int64_t off = static_cast<std::int64_t>(offset[it->second]) + entry - (offset[n] + std::int64_t(word) * 4);
-                if (off < -(1ll << 27) || off >= (1ll << 27)) { error = "code image exceeds the branch range"; return false; }
-                fc.code[word] |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
+                if (!branch(word, offset[it->second] + entry)) return false;
             }
         for (auto& [byte, name] : fc.relocs) {
             auto it = import_index.find(name);
@@ -4100,7 +5058,9 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     gcbe_header h{};
     h.magic = GCBE_MAGIC;
     h.version = GCBE_VERSION;
-    h.flags = (options.virtual_time ? GCBE_FLAG_VIRTUAL_TIME : 0) | (options.discovered ? GCBE_FLAG_DISCOVERED : 0);
+    h.flags = (options.virtual_time ? GCBE_FLAG_VIRTUAL_TIME : 0) |
+              (options.discovered ? GCBE_FLAG_DISCOVERED : 0) |
+              (options.zero_mem ? GCBE_FLAG_ZERO_MEM : 0);
     h.translator = GCBE_TRANSLATOR;
     h.dol_hash = gcr::fnv1a(program.image->bytes());
     sha1(program.image->bytes().data(), program.image->bytes().size(), h.dol_sha1);
@@ -4122,7 +5082,8 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     blob.assign(pos, 0);
     std::memcpy(blob.data(), &h, sizeof h);
     for (std::size_t n = 0; n < functions.size(); ++n) {
-        gcbe_function f{functions[n].start, functions[n].end, offset[n], static_cast<std::uint32_t>(code[n].code.size() * 4)};
+        gcbe_function f{functions[n].start, functions[n].end, offset[n],
+                        static_cast<std::uint32_t>(code[n].code.size() * 4)};
         std::memcpy(blob.data() + h.functions_offset + n * sizeof f, &f, sizeof f);
     }
     std::memcpy(blob.data() + h.imports_offset, names.data(), names.size());

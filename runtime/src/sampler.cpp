@@ -68,7 +68,7 @@ void handler(int, siginfo_t*, void* context) {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
     s.cpu_ns = static_cast<std::uint64_t>(cpu.tv_sec) * 1000000000ull + static_cast<std::uint64_t>(cpu.tv_nsec);
     std::uint32_t current = 0;
-    if (gc_mem) std::memcpy(&current, gc_mem + 0x800000E4u, 4);
+    if (memory_ready()) std::memcpy(&current, host(0x800000E4u), 4);
     s.thread = __builtin_bswap32(current);
     s.pc = reinterpret_cast<void*>(pc);
     s.lr = reinterpret_cast<void*>(lr);
@@ -265,7 +265,7 @@ void fault(int signal, siginfo_t* info, void* context) {
     char line[160];
     auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
     auto base = reinterpret_cast<std::uintptr_t>(gc_mem);
-    if (address >= base && address < base + 0x100000000ull)
+    if (memory_ready() && address >= base && address < base + 0x100000000ull)
         std::snprintf(line, sizeof line, "gcrt: fatal signal %d at guest address %08llx\n", signal,
                       static_cast<unsigned long long>(address - base));
     else

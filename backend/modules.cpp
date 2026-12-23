@@ -242,6 +242,7 @@ gcbe_program* translate_module(const Module& module, std::uint64_t key) {
         request.dol_bytes = std::move(dol);
         request.out = path;
         request.options.virtual_time = gcrt::virtual_time;
+        request.options.zero_mem = gcrt::memory_zero_based();
         for (const auto& site : module.sites) request.options.sites.push_back(site.address);
         // Reached only through sites once they are translated as such.
         for (std::uint32_t entry : {module.epilog, module.unresolved})

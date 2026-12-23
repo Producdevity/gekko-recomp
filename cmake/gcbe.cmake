@@ -34,21 +34,41 @@ target_link_libraries(gc-headless-gcbe PRIVATE gcbe_modules)
 target_compile_definitions(gc-headless-gcbe PRIVATE GCRT_TRANSLATED)
 set_target_properties(gc-headless-gcbe PROPERTIES ENABLE_EXPORTS ON)
 
+# Translates a test DOL for both guest memory layouts: PREFIX.gcbe, PREFIX-base.gcbe.
+function(gcbe_test_images prefix target dol symbols)
+    foreach(layout "" "-base")
+        add_custom_command(OUTPUT "${prefix}${layout}.gcbe"
+            COMMAND gcbe --dol "${dol}" --symbols "${symbols}" ${ARGN} $<$<STREQUAL:${layout},-base>:--no-zero-mem>
+                    --out "${prefix}${layout}.gcbe"
+            COMMAND_EXPAND_LISTS DEPENDS gcbe "${dol}" "${symbols}")
+    endforeach()
+    add_custom_target(${target} ALL DEPENDS "${prefix}.gcbe" "${prefix}-base.gcbe")
+endfunction()
+
+# NAME runs in the zero-based layout, which macOS does not allow, and NAME_base in the other.
+function(gcbe_add_layout_tests name zero base)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME ${name} COMMAND ${zero})
+    endif()
+    add_test(NAME ${name}_base COMMAND ${base})
+    set_tests_properties(${name}_base PROPERTIES ENVIRONMENT "GCRT_NO_ZERO_MEM=1")
+endfunction()
+
 if(GC_TESTS AND TARGET gc-ppc-gen)
     set(gcbe_ppc "${CMAKE_BINARY_DIR}/gcbe-ppc")
     file(MAKE_DIRECTORY "${gcbe_ppc}")
     add_custom_command(OUTPUT "${gcbe_ppc}/tests.dol" "${gcbe_ppc}/symbols.txt"
         COMMAND gc-ppc-gen "${gcbe_ppc}/tests.dol" "${gcbe_ppc}/symbols.txt"
         DEPENDS gc-ppc-gen)
-    add_custom_command(OUTPUT "${gcbe_ppc}/tests.gcbe"
-        COMMAND gcbe --dol "${gcbe_ppc}/tests.dol" --symbols "${gcbe_ppc}/symbols.txt" --exact --out "${gcbe_ppc}/tests.gcbe"
-        DEPENDS gcbe "${gcbe_ppc}/tests.dol" "${gcbe_ppc}/symbols.txt")
-    add_custom_target(gcbe_ppc_image ALL DEPENDS "${gcbe_ppc}/tests.gcbe")
+    gcbe_test_images("${gcbe_ppc}/tests" gcbe_ppc_image "${gcbe_ppc}/tests.dol" "${gcbe_ppc}/symbols.txt" --exact)
     add_executable(gc-ppc-tests-gcbe ${gcbe_root}/tests/ppc_run.cpp)
     target_link_libraries(gc-ppc-tests-gcbe PRIVATE gcbe_loader)
-    target_compile_definitions(gc-ppc-tests-gcbe PRIVATE GCRT_TRANSLATED GCBE_TEST_BLOB="${gcbe_ppc}/tests.gcbe")
+    target_compile_definitions(gc-ppc-tests-gcbe PRIVATE GCRT_TRANSLATED)
     add_dependencies(gc-ppc-tests-gcbe gcbe_ppc_image)
-    add_test(NAME ppc_instructions_gcbe COMMAND gc-ppc-tests-gcbe)
+    # The loader has to refuse the second image, made for the other layout.
+    gcbe_add_layout_tests(ppc_instructions_gcbe
+        "gc-ppc-tests-gcbe;${gcbe_ppc}/tests.gcbe;${gcbe_ppc}/tests-base.gcbe"
+        "gc-ppc-tests-gcbe;${gcbe_ppc}/tests-base.gcbe;${gcbe_ppc}/tests.gcbe")
 endif()
 
 # REL modules read from guest memory, as DOL images, discovered and translated.
@@ -56,8 +76,9 @@ if(GC_TESTS)
     add_executable(gc-rel-modules-test ${gcbe_root}/tests/rel_modules_run.cpp)
     target_link_libraries(gc-rel-modules-test PRIVATE gcbe_modules)
     set_target_properties(gc-rel-modules-test PROPERTIES ENABLE_EXPORTS ON)
-    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/rel-modules")
-    add_test(NAME rel_modules COMMAND gc-rel-modules-test "${CMAKE_BINARY_DIR}/rel-modules")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/rel-modules" "${CMAKE_BINARY_DIR}/rel-modules-base")
+    gcbe_add_layout_tests(rel_modules "gc-rel-modules-test;${CMAKE_BINARY_DIR}/rel-modules"
+        "gc-rel-modules-test;${CMAKE_BINARY_DIR}/rel-modules-base")
 endif()
 
 # Runtime replacements of SDK functions against their translated guest code, which the test
@@ -80,14 +101,9 @@ if(GC_TESTS AND GC_NATIVES_DOL)
     add_custom_command(OUTPUT "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt"
         COMMAND gc-natives-gen "${GC_NATIVES_DOL}" "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt" ${gcbe_nat_games}
         DEPENDS gc-natives-gen "${GC_NATIVES_DOL}" ${GC_NATIVES_SMS_DOL} ${GC_NATIVES_WII_DOL})
-    add_custom_command(OUTPUT "${gcbe_nat}/natives.gcbe"
-        COMMAND gcbe --dol "${gcbe_nat}/natives.dol" --symbols "${gcbe_nat}/symbols.txt" --no-natives
-                --out "${gcbe_nat}/natives.gcbe"
-        DEPENDS gcbe "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt")
-    add_custom_target(gcbe_natives_image ALL DEPENDS "${gcbe_nat}/natives.gcbe")
+    gcbe_test_images("${gcbe_nat}/natives" gcbe_natives_image "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt" --no-natives)
     add_executable(gc-natives-test ${gcbe_root}/tests/natives_run.cpp)
     target_link_libraries(gc-natives-test PRIVATE gcbe_loader)
-    target_compile_definitions(gc-natives-test PRIVATE GCBE_NATIVES_BLOB="${gcbe_nat}/natives.gcbe")
     if(GC_NATIVES_SMS_DOL)
         target_compile_definitions(gc-natives-test PRIVATE GCBE_NATIVES_SMS_DOL="${GC_NATIVES_SMS_DOL}")
     endif()
@@ -95,7 +111,7 @@ if(GC_TESTS AND GC_NATIVES_DOL)
         target_compile_definitions(gc-natives-test PRIVATE GCBE_NATIVES_WII=1)
     endif()
     add_dependencies(gc-natives-test gcbe_natives_image)
-    add_test(NAME natives_exact COMMAND gc-natives-test)
+    gcbe_add_layout_tests(natives_exact "gc-natives-test;${gcbe_nat}/natives.gcbe" "gc-natives-test;${gcbe_nat}/natives-base.gcbe")
 endif()
 foreach(t gcbe_translator gcbe gcbe_loader gcbe_modules)
     target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra>)
@@ -111,25 +127,20 @@ if(GC_TESTS)
         COMMAND gc-gcbe-fuzz-gen "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" ${GCBE_FUZZ_SEED}
         DEPENDS gc-gcbe-fuzz-gen ${gcbe_root}/tests/gcbe_fuzz.hpp)
     gekko_recompile(gc_gcbe_fuzz_code DOL "${gcbe_fuzz}/fuzz.dol" SYMBOLS "${gcbe_fuzz}/symbols.txt" FILES 4)
-    add_custom_command(OUTPUT "${gcbe_fuzz}/fuzz.gcbe"
-        COMMAND gcbe --dol "${gcbe_fuzz}/fuzz.dol" --symbols "${gcbe_fuzz}/symbols.txt" --out "${gcbe_fuzz}/fuzz.gcbe"
-        DEPENDS gcbe "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt")
-    add_custom_target(gcbe_fuzz_image ALL DEPENDS "${gcbe_fuzz}/fuzz.gcbe")
+    gcbe_test_images("${gcbe_fuzz}/fuzz" gcbe_fuzz_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt")
     add_executable(gc-gcbe-fuzz ${gcbe_root}/tests/gcbe_fuzz_run.cpp)
     target_link_libraries(gc-gcbe-fuzz PRIVATE gc_gcbe_fuzz_code gcbe_loader)
     add_dependencies(gc-gcbe-fuzz gcbe_fuzz_image)
-    add_test(NAME gcbe_differential COMMAND gc-gcbe-fuzz "${gcbe_fuzz}/fuzz.gcbe" ${GCBE_FUZZ_SEED})
+    gcbe_add_layout_tests(gcbe_differential "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz.gcbe;${GCBE_FUZZ_SEED}"
+        "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz-base.gcbe;${GCBE_FUZZ_SEED}")
 
     # The same program with every function in exact mode (all registers synchronised).
     gekko_recompile(gc_gcbe_fuzz_exact DOL "${gcbe_fuzz}/fuzz.dol" SYMBOLS "${gcbe_fuzz}/symbols.txt" FILES 4 FLAGS --exact)
-    add_custom_command(OUTPUT "${gcbe_fuzz}/fuzz-exact.gcbe"
-        COMMAND gcbe --dol "${gcbe_fuzz}/fuzz.dol" --symbols "${gcbe_fuzz}/symbols.txt" --exact
-                --out "${gcbe_fuzz}/fuzz-exact.gcbe"
-        DEPENDS gcbe "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt")
-    add_custom_target(gcbe_fuzz_exact_image ALL DEPENDS "${gcbe_fuzz}/fuzz-exact.gcbe")
+    gcbe_test_images("${gcbe_fuzz}/fuzz-exact" gcbe_fuzz_exact_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" --exact)
     add_executable(gc-gcbe-fuzz-exact ${gcbe_root}/tests/gcbe_fuzz_run.cpp)
     target_link_libraries(gc-gcbe-fuzz-exact PRIVATE gc_gcbe_fuzz_exact gcbe_loader)
     target_compile_definitions(gc-gcbe-fuzz-exact PRIVATE GCBE_FUZZ_EXACT)
     add_dependencies(gc-gcbe-fuzz-exact gcbe_fuzz_exact_image)
-    add_test(NAME gcbe_differential_exact COMMAND gc-gcbe-fuzz-exact "${gcbe_fuzz}/fuzz-exact.gcbe" ${GCBE_FUZZ_SEED})
+    gcbe_add_layout_tests(gcbe_differential_exact "gc-gcbe-fuzz-exact;${gcbe_fuzz}/fuzz-exact.gcbe;${GCBE_FUZZ_SEED}"
+        "gc-gcbe-fuzz-exact;${gcbe_fuzz}/fuzz-exact-base.gcbe;${GCBE_FUZZ_SEED}")
 endif()

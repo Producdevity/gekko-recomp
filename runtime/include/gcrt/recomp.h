@@ -43,8 +43,30 @@ extern const unsigned long long gc_dol_hash;
 extern uint8_t* gc_mem;
 /* Nonzero when an interrupt, timer or device event may need attention. */
 extern volatile uint32_t gc_attn;
-extern uint32_t gc_msr;
 extern uint32_t gc_sr[16];
+
+/* The write-gather pipe: stores to 0xCC008000 append big-endian bytes here, and the
+   runtime takes the complete 32-byte bursts once GC_GATHER_BATCH bytes are gathered
+   (gc_gather_burst), and before any other hardware access (gc_gather_sync). */
+#define GC_GATHER_BATCH 256u
+/* Translated code counts up to this many bytes at once, after storing them. */
+#define GC_GATHER_RUN 72u
+typedef struct gc_gather {
+    uint8_t bytes[GC_GATHER_BATCH + GC_GATHER_RUN];
+    uint32_t fill;                        /* below GC_GATHER_BATCH between stores */
+} gc_gather;
+/* What translated code reaches through one register when guest addresses are host addresses;
+   the gather bytes come first. */
+typedef struct gc_hot_state {
+    gc_gather gp;
+    uint32_t msr;
+    uint64_t steps, step_deadline;
+} gc_hot_state;
+extern gc_hot_state gc_hot;
+#define gc_gp gc_hot.gp
+#define gc_msr gc_hot.msr
+#define gc_steps gc_hot.steps
+#define gc_step_deadline gc_hot.step_deadline
 
 void gc_safepoint(gc_ctx*);
 void gc_spin(gc_ctx*);
@@ -58,9 +80,8 @@ void gc_sc(gc_ctx*);
 void gc_rfi(gc_ctx*, uint32_t pc);
 void gc_trap(gc_ctx*, uint32_t pc);
 void gc_illegal(gc_ctx*, uint32_t pc, uint32_t word);
-/* A REL module site (gcbe::RelocSite) as its word reads now: a D-form load, store or add, or
-   a branch (gc_call_site; the translated code has set LR for bl). */
-void gc_site(gc_ctx*, uint32_t pc);
+/* A REL module's branch to another module (gcbe::RelocSite) as its word reads now; the
+   translated code has set LR for bl. */
 void gc_call_site(gc_ctx*, uint32_t pc);
 /* Runtime replacements of recognised SDK functions (recompiler/natives.hpp). */
 void hle_Nop(gc_ctx*);
@@ -110,7 +131,6 @@ void gc_io_write64(uint32_t, uint64_t);
 
 /* Loop back-edges. With GC_VIRTUAL_TIME (deterministic debugging), every back-edge is a
    step of guest time and the runtime stops at the step its next event is due. */
-extern uint64_t gc_steps, gc_step_deadline;
 #ifdef GC_VIRTUAL_TIME
 #define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn | (++gc_steps >= gc_step_deadline))) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
 #else
@@ -138,15 +158,6 @@ void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
    selects them; any other address with that bit is reported as unmapped hardware. */
 static inline int gc_is_io(uint32_t ea) { return (ea & 0x08000000u) != 0; }
 
-/* The write-gather pipe: stores to 0xCC008000 append big-endian bytes here, and the
-   runtime takes the complete 32-byte bursts once GC_GATHER_BATCH bytes are gathered
-   (gc_gather_burst), and before any other hardware access (gc_gather_sync). */
-#define GC_GATHER_BATCH 256u
-typedef struct gc_gather {
-    uint8_t bytes[GC_GATHER_BATCH + 8];   /* a store may run up to 8 bytes past the batch */
-    uint32_t fill;                        /* below GC_GATHER_BATCH between stores */
-} gc_gather;
-extern gc_gather gc_gp;
 void gc_gather_burst(void);
 /* Appends size bytes of v, most significant first; false when the store is not a whole
    gather-pipe write (0xCC008000). Bytes past a completed burst open the next one. */
@@ -160,50 +171,55 @@ static inline int gc_gather_store(uint32_t ea, uint64_t v, unsigned size) {
     return 1;
 }
 
+/* Not m + ea: m is null when guest addresses are host addresses. */
+static inline uint8_t* gc_ptr(uint8_t* m, uint32_t ea) {
+    return (uint8_t*)((uintptr_t)m + (uintptr_t)ea);
+}
+
 static inline uint32_t gc_ld32(uint8_t* m, uint32_t ea) {
     if (GC_UNLIKELY(gc_is_io(ea))) return gc_io_read32(ea);
     uint32_t v;
-    memcpy(&v, m + ea, 4);
+    memcpy(&v, gc_ptr(m, ea), 4);
     return __builtin_bswap32(v);
 }
 static inline uint32_t gc_ld16(uint8_t* m, uint32_t ea) {
     if (GC_UNLIKELY(gc_is_io(ea))) return gc_io_read16(ea);
     uint16_t v;
-    memcpy(&v, m + ea, 2);
+    memcpy(&v, gc_ptr(m, ea), 2);
     return __builtin_bswap16(v);
 }
 static inline uint32_t gc_ld8(uint8_t* m, uint32_t ea) {
     if (GC_UNLIKELY(gc_is_io(ea))) return gc_io_read8(ea);
-    return m[ea];
+    return *gc_ptr(m, ea);
 }
 static inline uint64_t gc_ld64(uint8_t* m, uint32_t ea) {
     if (GC_UNLIKELY(gc_is_io(ea))) return ((uint64_t)gc_io_read32(ea) << 32) | gc_io_read32(ea + 4);
     uint64_t v;
-    memcpy(&v, m + ea, 8);
+    memcpy(&v, gc_ptr(m, ea), 8);
     return __builtin_bswap64(v);
 }
 static inline void gc_st32(uint8_t* m, uint32_t ea, uint32_t v) {
     if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v, 4)) gc_io_write32(ea, v); return; }
     GC_WATCH_STORE(ea, 4, v);
     v = __builtin_bswap32(v);
-    memcpy(m + ea, &v, 4);
+    memcpy(gc_ptr(m, ea), &v, 4);
 }
 static inline void gc_st16(uint8_t* m, uint32_t ea, uint32_t v) {
     if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v & 0xFFFF, 2)) gc_io_write16(ea, (uint16_t)v); return; }
     GC_WATCH_STORE(ea, 2, v);
     uint16_t h = __builtin_bswap16((uint16_t)v);
-    memcpy(m + ea, &h, 2);
+    memcpy(gc_ptr(m, ea), &h, 2);
 }
 static inline void gc_st8(uint8_t* m, uint32_t ea, uint32_t v) {
     if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v & 0xFF, 1)) gc_io_write8(ea, (uint8_t)v); return; }
     GC_WATCH_STORE(ea, 1, v);
-    m[ea] = (uint8_t)v;
+    *gc_ptr(m, ea) = (uint8_t)v;
 }
 static inline void gc_st64(uint8_t* m, uint32_t ea, uint64_t v) {
     if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v, 8)) gc_io_write64(ea, v); return; }
     GC_WATCH_STORE(ea, 8, v);
     v = __builtin_bswap64(v);
-    memcpy(m + ea, &v, 8);
+    memcpy(gc_ptr(m, ea), &v, 8);
 }
 
 static inline uint32_t gc_f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
@@ -212,6 +228,16 @@ static inline uint64_t gc_d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return 
 static inline double gc_u2d(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 /* Round to single precision, as single-precision instructions do. */
 static inline double gc_rs(double x) { return (double)(float)x; }
+
+/* -(a * c + b). The result is negated: compilers otherwise choose AArch64's FNMADD, which negates
+   the operands and returns +0 where the PowerPC returns -0. */
+static inline double gc_fnma(double a, double c, double b) {
+    double r = __builtin_fma(a, c, b);
+#if defined(__aarch64__)
+    __asm__("" : "+w"(r));
+#endif
+    return -r;
+}
 
 #define LD32(ea) gc_ld32(M, (ea))
 #define LD16(ea) gc_ld16(M, (ea))
@@ -251,7 +277,7 @@ static inline void gc_dcbz(uint8_t* m, uint32_t ea) {
     ea &= ~31u;
     if (GC_UNLIKELY(gc_is_io(ea))) return;
     GC_WATCH_STORE(ea, 32, 0);
-    memset(m + ea, 0, 32);
+    memset(gc_ptr(m, ea), 0, 32);
 }
 static inline void gc_dcbz_l(uint8_t* m, uint32_t ea) { gc_dcbz(m, ea); }
 

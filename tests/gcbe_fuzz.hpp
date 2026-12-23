@@ -1,7 +1,7 @@
 // Differential test of the AArch64 backend against the C path: deterministic random Gekko
-// functions (straight-line code, forward branches, counted loops, conditional returns and
-// calls between functions) run with random register and memory states through both
-// translations; the resulting gc_ctx and memory must match bit for bit (outside exact mode,
+// functions (straight-line code, forward branches, counted loops, conditional returns, calls
+// between functions and stores to the write-gather pipe) run with random register and memory states through both
+// translations; the resulting gc_ctx, memory and pipe must match bit for bit (outside exact mode,
 // the context's r5-r10 and f3-f8 after the outermost return are not compared).
 //
 // Register discipline: r1 stack, r10 data base, r11 small index; r9 is set from r10 at
@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gcbef {
@@ -35,7 +36,7 @@ class Gen {
 public:
     explicit Gen(std::uint32_t seed) : rng_(seed) {}
 
-    std::vector<Function> program(unsigned leaves, unsigned others) {
+    std::vector<Function> program(unsigned leaves, unsigned others, unsigned pipes) {
         std::vector<Function> fns;
         W at = kText;
         for (unsigned n = 0; n < leaves + others; ++n) {
@@ -48,18 +49,71 @@ public:
             at += static_cast<W>(f.code.size() * 4);
             fns.push_back(f);
         }
+        // Calls and jumps through LR and CTR: one leaf is reached only that way, the other also by a
+        // direct call.
+        auto append = [&](std::vector<W> code, bool leaf) {
+            const W start = at;
+            at += static_cast<W>(code.size() * 4);
+            fns.push_back({start, leaf, std::move(code)});
+            return start;
+        };
+        const W indirect = append({d(36, 1, 10, 16), d(14, 3, 3, simm()), d(32, 4, 1, 0), 0x4E800020}, true);
+        const W mixed = append({d(36, 1, 10, 20), d(14, 3, 3, simm()), 0x4E800020}, true);
+        const W frame = 192;
+        for (unsigned n = 0; n < 12; ++n) {
+            std::vector<W> c{d(37, 1, 1, -static_cast<int>(frame)), spr(339, 0, 8), d(36, 0, 1, frame + 4)};
+            auto target = [&](W addr) {
+                c.push_back(d(15, 12, 0, static_cast<std::int16_t>(addr >> 16)));
+                c.push_back(d(24, 12, 12, static_cast<std::int16_t>(addr)));
+            };
+            c.push_back(d(14, 3, 3, simm()));
+            if (n == 0) {
+                c.push_back(0x48000001u | ((mixed - at - static_cast<W>(4 * c.size())) & 0x03FFFFFC));
+            } else {
+                for (unsigned j = 0; j < 3; ++j) {
+                    target(j == 1 && (n & 2) ? mixed : indirect);
+                    const bool lr = (n + j) & 1;
+                    c.push_back(spr(467, 12, lr ? 8 : 9));
+                    if (j == 1) c.push_back(d(11, 0, 3, 0));   // conditional call on one arm
+                    c.push_back((j == 1 ? 0x4D800001u : 0x4E800001u) | (lr ? 0x20u : 0x420u));
+                    c.push_back(d(36, 1, 10, 24 + 4 * j));
+                }
+            }
+            c.push_back(d(14, 3, 3, simm()));
+            c.push_back(d(32, 0, 1, frame + 4));
+            c.push_back(spr(467, 0, 8));
+            c.push_back(d(14, 1, 1, frame));
+            if (n >= 4) {
+                target(n & 1 ? mixed : indirect);
+                c.push_back(d(36, 12, 10, 40));
+                c.push_back(d(32, 12, 10, 40));
+                c.push_back(spr(467, 12, 9));
+                c.push_back(0x4E800420);   // lwz r12,... / mtctr r12 / bctr
+            } else c.push_back(0x4E800020);
+            append(std::move(c), false);
+        }
+        for (unsigned n = 0; n < pipes; ++n) {
+            Function f;
+            f.address = at;
+            f.code = pipe();
+            at += static_cast<W>(f.code.size() * 4);
+            fns.push_back(f);
+        }
         return fns;
     }
 
 private:
     std::mt19937 rng_;
     std::vector<W> leaf_addresses_;
+    W pipe_ = 0;   // the register that points at the write-gather pipe
 
     unsigned pick(unsigned n) { return static_cast<unsigned>(rng_() % n); }
     bool chance(unsigned percent) { return pick(100) < percent; }
     W dreg() {
         static const W regs[] = {0, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
-        return regs[pick(sizeof regs / sizeof regs[0])];
+        W r;
+        do r = regs[pick(sizeof regs / sizeof regs[0])]; while (pipe_ && r == pipe_);
+        return r;
     }
     W sreg() { return chance(10) ? 11 : dreg(); }
     W freg() { return pick(32); }
@@ -138,15 +192,17 @@ private:
             return x(store ? sreg() : rd, update ? 9 : 10, 11, op);
         }
         case 20: {                                                    // lmw/stmw
-            W r = 14 + pick(18);
             mem(base, disp, 4, leaf);
+            W r = base == 1 && !leaf ? 18 + pick(14) : 14 + pick(18);
             if (base == 1 && !leaf) disp = 8;
             if (base == 1 && leaf) disp = -0x100;
             return d(chance(50) ? 46 : 47, r, base, disp);
         }
         case 21: {                                                    // lswi/stswi
             W nb = 1 + pick(12);
-            return x(chance(50) ? 14 + pick(10) : 12, 10, nb, chance(50) ? 597 : 725);
+            bool load = chance(50);
+            W start = chance(50) ? 14 + pick(10) : 12;
+            return x(start, 10, nb, load ? 597 : 725);
         }
         case 22: return xl(pick(8) << 2, pick(8) << 2, 0, 0);         // mcrf
         case 23: {
@@ -228,6 +284,43 @@ private:
         }
     }
 
+    // One single-precision op consuming fa/fb/fc and writing fd.
+    W single_op(W fd, W fa, W fb, W fc) {
+        switch (pick(11)) {
+        case 10: return a(59, fd, fa, fb, fc, 28 + pick(4));             // fmsubs fmadds fnmsubs fnmadds
+        case 0: return a(59, fd, fa, fb, 0, 21);                         // fadds
+        case 1: return a(59, fd, fa, fb, 0, 20);                         // fsubs
+        case 2: return a(59, fd, fa, 0, fc, 25);                         // fmuls
+        case 3: return a(59, fd, fa, fb, 0, 18);                         // fdivs
+        case 4: return a(59, fd, 0, fb, 0, 24);                          // fres
+        case 5: return a(63, fd, fa, fb, fc, 23);                        // fsel
+        case 6: return (63u << 26) | (fd << 21) | (fb << 11) | (40u << 1);   // fneg
+        case 7: return (63u << 26) | (fd << 21) | (fb << 11) | (264u << 1);  // fabs
+        case 8: return (63u << 26) | (fd << 21) | (fb << 11) | (136u << 1);  // fnabs
+        default: return (63u << 26) | (fd << 21) | (fb << 11) | ((chance(50) ? 72u : 12u) << 1);   // fmr / frsp
+        }
+    }
+
+    void fp_consume(std::vector<W>& c, W f, W other, bool leaf) {
+        W base;
+        std::int32_t disp;
+        mem(base, disp, 8, leaf);
+        switch (pick(7)) {
+        case 0: c.push_back(d(52, f, base, disp)); break;                // stfs
+        case 1: c.push_back(d(54, f, base, disp)); break;                // stfd
+        case 2: c.push_back((63u << 26) | ((pick(8) << 2) << 21) | (f << 16) | (other << 11)); break;   // fcmpu
+        case 3: c.push_back((63u << 26) | (freg() << 21) | (f << 11) | (15u << 1)); break;              // fctiwz
+        case 4: c.push_back(a(63, freg(), f, other, 0, 21)); break;      // fadd (double consumer)
+        case 5: c.push_back(a(4, freg(), f, other, 0, 21)); break;       // ps_add (reads ps1)
+        default: {
+            unsigned q = pick(3);
+            if (q == 0) c.push_back((4u << 26) | (freg() << 21) | (f << 16) | (other << 11) | ((chance(50) ? 560u : 624u) << 1));   // ps_merge01/11
+            else c.push_back((60u << 26) | (f << 21) | (10u << 16) | ((q == 1 ? 0u : 1u) << 15) | (W(disp) & 0xFFF));               // psq_st w=0/1
+            break;
+        }
+        }
+    }
+
     // Straight-line block with optional structure (branches, loops, conditional returns, calls).
     void body(std::vector<W>& c, bool leaf, unsigned length) {
         for (unsigned n = 0; n < length; ++n) {
@@ -270,10 +363,74 @@ private:
                     c.push_back(one(leaf));
                     c.push_back(d(loads[pick(4)], dreg(), base, near));
                 } else {
-                    c.push_back(d(chance(50) ? 52 : 54, freg(), base, disp));          // stfs / stfd
+                    bool dbl = chance(50);
+                    c.push_back(d(dbl ? 54 : 52, freg(), base, disp));                          // stfs / stfd
                     c.push_back(one(leaf));
-                    c.push_back(d(chance(50) ? 48 : 50, freg(), base, near & ~3));     // lfs / lfd
+                    c.push_back(d(dbl ? 50 : 48, freg(), base, near & (dbl ? ~7 : ~3)));        // lfs / lfd
                 }
+            } else if (kind < 32) {            // single-precision chain (S registers, dead/live ps1)
+                W fa = freg(), fb = freg(), fc = freg();
+                W base;
+                std::int32_t disp;
+                mem(base, disp, 8, leaf);
+                c.push_back(chance(30) ? ((56u << 26) | (fa << 21) | (10u << 16) | ((chance(50) ? 1u : 0u) << 15) | (W(disp) & 0xFFF))   // psq_l w=0/1
+                                       : d(48, fa, base, disp));                                                                         // lfs
+                c.push_back(d(48, fb, base, disp + 4));
+                c.push_back(d(48, fc, base, disp));
+                unsigned steps = 2 + pick(4);
+                for (unsigned k = 0; k < steps; ++k) {
+                    W dst = k + 1 == steps && chance(30) ? (1 + pick(2)) : (chance(50) ? fa : fb);
+                    c.push_back(single_op(dst, fa, fb, fc));
+                    if (dst != fa && dst != fb) fa = dst;
+                }
+                fp_consume(c, fa, fb, leaf);
+            } else if (kind < 36) {            // S/D diamond or conditional merge
+                W fa = freg(), fb = freg();
+                W base;
+                std::int32_t disp;
+                mem(base, disp, 8, leaf);
+                bool diamond = chance(60);
+                if (diamond) {
+                    c.push_back(bc(chance(50) ? 12 : 4, crb(), 12));                    // -> else (2 insns)
+                    c.push_back(d(chance(70) ? 48 : 50, fa, base, disp));               // then: lfs or lfd
+                    c.push_back((18u << 26) | 8u);                                      // b join
+                    bool s2 = chance(50);
+                    c.push_back(d(s2 ? 48 : 50, fa, base, s2 ? disp + 4 : disp));       // else: lfs or lfd
+                } else {
+                    c.push_back(d(48, fa, base, disp));                                 // lfs (S)
+                    c.push_back(bc(chance(50) ? 12 : 4, crb(), 8));                     // -> join
+                    c.push_back(chance(50) ? d(50, fa, base, disp) : a(63, fa, fa, fb, 0, 21));   // widen to D on one arm
+                }
+                c.push_back(single_op(fa, fa, fb, fa));
+                fp_consume(c, fa, fb, leaf);
+            } else if (kind < 39) {            // counted loop carrying S across backedge (or widening inside)
+                W fa = freg(), fb = freg(), r = 12 + pick(3);
+                W base;
+                std::int32_t disp;
+                mem(base, disp, 8, leaf);
+                c.push_back(d(48, fa, base, disp));                                     // lfs fa (S)
+                c.push_back(d(48, fb, base, disp + 4));                                 // lfs fb (S)
+                c.push_back(d(14, r, 0, static_cast<std::int32_t>(1 + pick(4))));
+                c.push_back(spr(467, r, 9));
+                c.push_back(chance(40) ? a(63, fa, fa, fb, 0, 21) : single_op(fa, fa, fb, fa));   // fadd (D) or single (S)
+                c.push_back(bc(16, 0, -4));                                             // bdnz -4
+                fp_consume(c, fa, fb, leaf);
+            } else if (kind < 42 && !leaf && !leaf_addresses_.empty()) {   // S live across a call (d8-d15) + f1/f2 ABI
+                W cs = 14 + pick(13);                                                   // callee-saved f14-f26
+                W base;
+                std::int32_t disp;
+                mem(base, disp, 8, leaf);
+                c.push_back(d(48, cs, base, disp));                                     // lfs cs (S)
+                c.push_back(d(48, 1, base, disp + 4));                                  // lfs f1 (S -> arg)
+                c.push_back(d(48, 2, base, disp));                                      // lfs f2 (S -> arg)
+                W target = leaf_addresses_[pick(static_cast<unsigned>(leaf_addresses_.size()))];
+                W here = call_base_ + static_cast<W>(c.size() * 4);
+                c.push_back((18u << 26) | ((target - here) & 0x03FFFFFC) | 1);
+                c.push_back(d(14, 9, 10, 0x800));
+                for (W r = 5; r <= 8; ++r) c.push_back(d(14, r, 0, simm()));
+                for (W f = 3; f <= 8; ++f) c.push_back((4u << 26) | (f << 21) | ((14 + pick(18)) << 11) | (72u << 1));
+                c.push_back(single_op(cs, cs, 1, 2));
+                fp_consume(c, cs, 1, leaf);
             } else {
                 c.push_back(one(leaf));
             }
@@ -285,6 +442,46 @@ private:
         c.push_back(d(14, 9, 10, 0x800));      // r9 = r10 + 0x800
         body(c, true, 6 + pick(20));
         c.push_back(0x4E800020u);              // blr
+        return c;
+    }
+
+    // Stores to the write-gather pipe through one register, in and after loops and branches; now
+    // and then a path moves it, so that the address is known on one way into a block only.
+    void pipe_stores(std::vector<W>& c, unsigned length) {
+        for (unsigned n = 0; n < length; ++n) {
+            static const W stores[] = {36, 44, 38, 52, 54};   // stw sth stb stfs stfd
+            const W op = stores[pick(5)];
+            if (chance(70)) c.push_back(d(op, op >= 52 ? freg() : sreg(), pipe_, -0x8000));
+            else c.push_back(one(true));
+        }
+    }
+    std::vector<W> pipe() {
+        std::vector<W> c;
+        pipe_ = 3 + pick(6);
+        c.push_back(d(14, 9, 10, 0x800));
+        c.push_back(d(15, pipe_, 0, 0xCC01));
+        for (unsigned n = 2 + pick(5); n > 0; --n) {
+            const unsigned kind = pick(10);
+            if (kind < 4) {                    // counted loop
+                const W r = 12 + pick(3);
+                c.push_back(d(14, r, 0, static_cast<std::int32_t>(1 + pick(40))));
+                c.push_back(spr(467, r, 9));
+                const std::size_t start = c.size();
+                pipe_stores(c, 1 + pick(12));
+                c.push_back(bc(16, 0, -static_cast<std::int32_t>(4 * (c.size() - start))));
+            } else if (kind < 7) {             // branch over stores, or over moving the register
+                std::vector<W> skipped;
+                if (chance(60)) pipe_stores(skipped, 1 + pick(6));
+                else if (chance(50)) skipped.push_back(d(14, pipe_, 10, 0x7000));   // into the data buffer
+                else skipped.push_back(d(15, pipe_, 0, 0xCC01));
+                c.push_back(bc(chance(50) ? 12 : 4, crb(), static_cast<std::int32_t>(4 * (skipped.size() + 1))));
+                c.insert(c.end(), skipped.begin(), skipped.end());
+            } else {
+                pipe_stores(c, 1 + pick(30));
+            }
+        }
+        c.push_back(0x4E800020u);
+        pipe_ = 0;
         return c;
     }
 
@@ -306,6 +503,6 @@ private:
     }
 };
 
-inline std::vector<Function> program(std::uint32_t seed) { return Gen(seed).program(120, 280); }
+inline std::vector<Function> program(std::uint32_t seed) { return Gen(seed).program(120, 280, 120); }
 
 } // namespace gcbef

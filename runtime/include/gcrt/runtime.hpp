@@ -25,7 +25,12 @@ extern Console console;
 inline bool wii() { return console == Console::Wii; }
 
 // ---- Memory -------------------------------------------------------------------------
+// Reserves the guest address space once: guest address A at host address A where that range is
+// free, elsewhere otherwise or with GCRT_NO_ZERO_MEM=1. Translated code depends on which.
+bool memory_reserve();
+bool memory_zero_based();
 bool memory_init();
+bool memory_ready();
 // Write generations of MEM1 for the GX caches. A range query write-protects the pages it
 // covers (both mirrors) and returns their newest generation; the first write to such a page
 // faults, makes it writable and gives it a newer generation at the next query. Unchanged
@@ -36,11 +41,11 @@ std::uint64_t ram_range_generation(std::uint32_t physical, std::uint32_t size);
 void ram_will_write(std::uint32_t physical, std::uint32_t size);
 // Write faults taken on tracked pages since start.
 std::uint64_t ram_tracking_faults();
-inline std::uint8_t* host(std::uint32_t virtual_address) { return gc_mem + virtual_address; }
+inline std::uint8_t* host(std::uint32_t virtual_address) { return gc_ptr(gc_mem, virtual_address); }
 // Physical RAM address (MEM1 0x00000000-0x017FFFFF, Wii MEM2 0x10000000-0x13FFFFFF) to host pointer.
 inline std::uint8_t* phys(std::uint32_t physical) {
-    if (wii() && (physical & kMem2Physical)) return gc_mem + 0x90000000u + (physical & (kMem2Size - 1));
-    return gc_mem + 0x80000000u + (physical & 0x01FFFFFFu);
+    if (wii() && (physical & kMem2Physical)) return host(0x90000000u + (physical & (kMem2Size - 1)));
+    return host(0x80000000u + (physical & 0x01FFFFFFu));
 }
 inline bool phys_ok(std::uint32_t physical, std::uint32_t size) {
     physical &= 0x3FFFFFFFu;

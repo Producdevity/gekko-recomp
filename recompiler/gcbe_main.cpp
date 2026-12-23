@@ -1,7 +1,7 @@
 // gcbe: translates a GameCube DOL to an AArch64 code image for the runtime's loader.
 //
 //   gcbe (--dol main.dol | --disc game.iso/.rvz/.wia) [--symbols symbols.txt] [--config game.cfg] --out FILE
-//        [--virtual-time] [--exact] [--no-natives] [--progress]
+//        [--virtual-time] [--exact] [--no-natives] [--no-zero-mem] [--progress]
 #include "a64_translate.hpp"
 #include "module_entries.hpp"
 #include "starlet/disc/image.hpp"
@@ -33,6 +33,7 @@ int main(int argc, char** argv) {
         else if (a == "--virtual-time") r.options.virtual_time = true;
         else if (a == "--exact") r.exact = true;
         else if (a == "--no-natives") r.natives = false;
+        else if (a == "--no-zero-mem") r.options.zero_mem = false;
         else if (a == "--progress") show_progress = true;
         else {
             std::fprintf(stderr, "gcbe: unknown argument %s\n", a.c_str());

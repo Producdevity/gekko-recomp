@@ -21,6 +21,8 @@
 // Products and sums stay separate operations unless the guest fuses them (std::fma).
 #pragma clang fp contract(off)
 
+using gcrt::host;
+
 namespace {
 
 // One paired-single register: ps0 in lane 0, ps1 in lane 1.
@@ -28,7 +30,7 @@ using Pair = float64x2_t;
 
 std::uint8_t* matrix(std::uint32_t ea, std::uint32_t size) {
     if (gc_is_io(ea) || gc_is_io(ea + size - 1)) gcrt::fatal("matrix at hardware address %08x", ea);
-    return gc_mem + ea;
+    return host(ea);
 }
 // psq_l with a float GQR: two big-endian singles.
 Pair load(const std::uint8_t* p) { return vcvt_f64_f32(vreinterpret_f32_u8(vrev32_u8(vld1_u8(p)))); }
@@ -285,8 +287,7 @@ void hle_PSVECMag(gc_ctx* c) {
 // WriteMTXPS4x3(m = r3, dst = r4) and WriteMTXPS3x3from3x4: each row's pairs (and, for the
 // 3x3 form, its third element as a single) stored to dst in order, through the same store
 // path as the translated psq_st and stfs, so gather-pipe bursts split at the same bytes.
-// A load and store pair passes a single through double precision, which quiets a
-// signalling NaN; the words are copied with that change.
+// The translated psq_l and psq_st quiet a signalling NaN; lfs and stfs keep it.
 // A store of size bytes (8 or 4) of v to dst as the translated psq_st/stfs makes it: to the
 // write-gather buffer for the pipe address, otherwise through the ordinary store path.
 static inline void store_fifo(std::uint32_t dst, std::uint64_t v, unsigned size) {
@@ -332,7 +333,7 @@ void hle_WriteMTXPS3x3from3x4(gc_ctx* c) {
     for (unsigned k = 0; k < 12; ++k) w[k] = single_word(m + 4 * k);
     for (unsigned row = 0; row < 3; ++row) {
         store_fifo(dst, (std::uint64_t{w[4 * row]} << 32) | w[4 * row + 1], 8);
-        store_fifo(dst, w[4 * row + 2], 4);
+        store_fifo(dst, gc_ld32(gc_mem, c->r[3] + 16 * row + 8), 4);
     }
     const Pair xy = load(m + 16);
     c->f[1] = c->ps1[1] = lf(m + 8);
@@ -388,7 +389,7 @@ struct NameHash {
 static NameHash name_cache[256];
 static std::uint32_t cached_name_hash(std::uint32_t p) {
     if (gc_is_io(p) || gc_is_io(p + 31) || ((p ^ (p + 31)) >> 27)) return hash_name(p);
-    const std::uint8_t* name = gc_mem + p;
+    const std::uint8_t* name = host(p);
     NameHash& e = name_cache[(p >> 2) & 255];
     if (e.address == p && !std::memcmp(e.bytes, name, e.length + 1)) return e.hash;
     const void* end = std::memchr(name, 0, sizeof e.bytes);
@@ -411,7 +412,7 @@ static void name_hash_find(gc_ctx* c) {
     const std::uint32_t n = static_cast<std::uint32_t>(count), first = table + 16, last = first + 12 * (n - 1) + 3;
     std::uint32_t i = 0;
     if (n < (1u << 20) && !gc_is_io(first) && (first >> 27) == (last >> 27) && last > first) {
-        const std::uint8_t* e = gc_mem + first;
+        const std::uint8_t* e = host(first);
         auto word = [e](std::uint32_t k) {
             std::uint32_t w;
             std::memcpy(&w, e + 12 * k, 4);
@@ -515,7 +516,7 @@ bool plan(Plan& p, std::uint32_t rv, std::uint32_t r2, const std::uint32_t aux_a
     auto add = [&](std::uint32_t lo, std::uint32_t bytes, bool written) { p.spans[p.n++] = {lo, lo + bytes, written}; };
     add(rv, 328, true);
     if (!plain(p.spans[0])) return false;
-    std::uint8_t* const st = p.st = gc_mem + rv;
+    std::uint8_t* const st = p.st = host(rv);
     p.bus_in = word(st + 312);
     p.bus_out = word(st + 316);
     p.early_length = word(st + 24);
@@ -536,7 +537,7 @@ bool plan(Plan& p, std::uint32_t rv, std::uint32_t r2, const std::uint32_t aux_a
     auto line = [&](Line& l, std::uint32_t buffer, std::uint32_t at, std::uint32_t length) {
         if (!(at < length) || length > (1u << 20)) return false;
         add(buffer, 4 * length, true);
-        l = {gc_mem + buffer, at, length};
+        l = {host(buffer), at, length};
         return true;
     };
     for (unsigned ch = 0; ch < 3; ++ch) {
@@ -557,7 +558,7 @@ bool plan(Plan& p, std::uint32_t rv, std::uint32_t r2, const std::uint32_t aux_a
     p.c36 = rd(st + 36);
     p.c40 = rd(st + 40);
     for (unsigned k = 0; k < 3; ++k) p.gain[k] = rd(st + 140 + 4 * k);
-    p.f10_start = rd(gc_mem + r2 - 20804);
+    p.f10_start = rd(host(r2 - 20804));
     p.level = rd(st + 320);
     p.bus_level = rd(st + 324);
     p.f1 = f1;
@@ -592,8 +593,8 @@ void run(Plan& p) {
     float out[3][96];
     std::uint32_t taps_after[3];
     for (unsigned ch = 0; ch < 3; ++ch) {
-        const std::uint8_t* aux = gc_mem + p.aux_at[ch];
-        const std::uint8_t* in = gc_mem + p.in_at[ch];
+        const std::uint8_t* aux = host(p.aux_at[ch]);
+        const std::uint8_t* in = host(p.in_at[ch]);
         std::uint8_t* const e = p.early[ch].base;
         std::uint32_t t[3] = {p.taps[0], p.taps[1], p.taps[2]};
         float lp = rd(st + 4 * ch + 252);
@@ -665,13 +666,13 @@ void run(Plan& p) {
         const float l = out[0][sample], r = out[1][sample], s = out[2][sample];
         const float ol = l + (r + s) * f6, orr = r + (l + s) * f6, os = s + (l + r) * f6;
         const std::uint32_t at = 4 * sample;
-        wrw(gc_mem + p.aux_at[0] + at, fctiwz(ol * p.level));
-        wrw(gc_mem + p.aux_at[1] + at, fctiwz(orr * p.level));
-        wrw(gc_mem + p.aux_at[2] + at, fctiwz(os * p.level));
+        wrw(host(p.aux_at[0] + at), fctiwz(ol * p.level));
+        wrw(host(p.aux_at[1] + at), fctiwz(orr * p.level));
+        wrw(host(p.aux_at[2] + at), fctiwz(os * p.level));
         if (p.bus_out) {
-            wrw(gc_mem + p.out_at[0] + at, fctiwz(ol * p.bus_level));
-            wrw(gc_mem + p.out_at[1] + at, fctiwz(orr * p.bus_level));
-            wrw(gc_mem + p.out_at[2] + at, fctiwz(os * p.bus_level));
+            wrw(host(p.out_at[0] + at), fctiwz(ol * p.bus_level));
+            wrw(host(p.out_at[1] + at), fctiwz(orr * p.bus_level));
+            wrw(host(p.out_at[2] + at), fctiwz(os * p.bus_level));
         }
     }
     for (unsigned k = 0; k < 3; ++k) wrw(st + 12 + 4 * k, taps_after[k]);
@@ -681,8 +682,8 @@ void run(Plan& p) {
 }
 
 // ReverbHiExp calls whose loop runs on a worker thread while the guest goes on. Each is joined
-// before anything else may read or write its regions: the next DSP mail (the DSP reads the aux
-// buffers after it), the next reverb call that touches them, and the AXFX reverb settings,
+// before anything else may read or write its regions: the DSP microcode's next memory access (it
+// reads the aux buffers), the next reverb call that touches them, and the AXFX reverb settings,
 // shutdown and aux registration calls (recompiler/natives.hpp). defer runs them at the join
 // instead, on the guest thread: the latest each may run, for tests.
 enum class Mode { sync, defer, async };
@@ -770,10 +771,10 @@ std::atomic<std::uint32_t> fx_return{0};
 // registers are not in the context here.
 bool last_on_bus(const gc_ctx* c, std::uint32_t rv) {
     const std::uint32_t sp = c->r[1], at = fx_return.load(std::memory_order_relaxed);
-    if (!at || c->r[3] != sp + 8 || !plain({sp, sp + 40, false}) || word(gc_mem + sp + 36) != at) return false;
+    if (!at || c->r[3] != sp + 8 || !plain({sp, sp + 40, false}) || word(host(sp + 36)) != at) return false;
     const std::uint32_t link = rv - 64;
     if (!plain({link, link + 4, false})) return false;
-    const std::uint32_t next = word(gc_mem + link);
+    const std::uint32_t next = word(host(link));
     for (const auto& m : managers) {
         const std::uint32_t base = m.load(std::memory_order_relaxed);
         if (base && (next == base + 184 || next == base + 196 || next == base + 208)) return true;

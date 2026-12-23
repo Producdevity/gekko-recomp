@@ -18,12 +18,13 @@ enum RefKind : std::uint8_t {
     kUnknownRef = 2,   // unchecked, and might be a hardware register
 };
 std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end, const std::vector<bool>& leader,
-                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs);
+                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs,
+                                        bool zero_mem = false);
 
-// Computes the host address of a guest base (ADD Xt, X28, Wr, UXTW, and the far part of an offset)
-// once over straight-line code when a register is free to hold it, and removes the repeats from
-// code. Returns the new position of each instruction, and of the end.
-std::vector<std::uint32_t> share_bases(std::vector<std::uint32_t>& code, const std::vector<bool>& leader,
-                                       const std::vector<int>& target);
+// Folds local copies into their producers, and computes a repeated guest address (its host base,
+// or with zero_mem the far part of its offset) once over straight-line code when a register is
+// free to hold it. Returns the new position of each instruction, and of the end.
+std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const std::vector<bool>& leader,
+                                       const std::vector<int>& target, bool zero_mem = false);
 
 } // namespace a64

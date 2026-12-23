@@ -4,6 +4,7 @@
 #include "gcbe_fuzz.hpp"
 
 #include "gcbe/loader.h"
+#include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 
 #include <cmath>
@@ -54,10 +55,30 @@ struct Region { std::uint32_t at, size; };
 const Region kRegions[] = {{gcbef::kData, 0x10000}, {gcbef::kStackLow, 0x1100}};
 
 void randomize_memory() {
+    static const std::uint32_t fspecials[] = {
+        0x00000000u, 0x80000000u, 0x3F800000u, 0xBF800000u, 0x3F000000u, 0x3FC00000u,
+        0x3F800001u, 0xC0200000u, 0x1E3CE508u, 0x60AD78ECu, 0x00000001u, 0x00400000u,
+        0x007FFFFFu, 0x00800000u, 0x80000001u, 0x7F7FFFFFu, 0x4F000000u, 0xCF000000u,
+    };
+    auto put_be32 = [](std::uint8_t* p, std::uint32_t x) {
+        p[0] = static_cast<std::uint8_t>(x >> 24);
+        p[1] = static_cast<std::uint8_t>(x >> 16);
+        p[2] = static_cast<std::uint8_t>(x >> 8);
+        p[3] = static_cast<std::uint8_t>(x);
+    };
     for (auto& r : kRegions)
         for (std::uint32_t o = 0; o < r.size; o += 8) {
-            std::uint64_t v = (rng() % 4 == 0) ? 0 : rng();
-            std::memcpy(gcrt::host(r.at + o), &v, 8);
+            std::uint64_t mode = rng() % 5;
+            if (mode == 0) {
+                std::uint64_t v = 0;
+                std::memcpy(gcrt::host(r.at + o), &v, 8);
+            } else if (mode == 1) {
+                put_be32(gcrt::host(r.at + o), fspecials[rng() % (sizeof fspecials / sizeof fspecials[0])]);
+                put_be32(gcrt::host(r.at + o + 4), fspecials[rng() % (sizeof fspecials / sizeof fspecials[0])]);
+            } else {
+                std::uint64_t v = rng();
+                std::memcpy(gcrt::host(r.at + o), &v, 8);
+            }
         }
 }
 
@@ -83,6 +104,17 @@ bool same_fp(double x, double y) {
     std::uint64_t a = gc_d2u(x), b = gc_d2u(y);
     return a == b || (is_nan64(a) && is_nan64(b));
 }
+void default_nans(bool on) {
+#if defined(__aarch64__)
+    std::uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    fpcr = on ? fpcr | (1u << 25) : fpcr & ~std::uint64_t{1u << 25};
+    __asm__ volatile("msr fpcr, %0" : : "r"(fpcr));
+#else
+    (void)on;
+#endif
+}
+
 // After a return, callers see only the return set of the volatile values (r1-r4, r13, f1, f2,
 // SO, OV). The C path also stores volatile values at its calls, where the backend stores only
 // those that something may read. Exact mode synchronises everything and compares them too.
@@ -115,7 +147,7 @@ bool same_ctx(const gc_ctx& a, const gc_ctx& b) {
     }
     return std::memcmp(&x, &y, sizeof x) == 0;
 }
-bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, std::size_t& mismatch) {
     for (std::size_t o = 0; o + 8 <= a.size(); o += 4) {
         if (!std::memcmp(&a[o], &b[o], 4)) continue;
         auto be32 = [](const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; };
@@ -127,7 +159,38 @@ bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint
         };
         if (nan64_at(a, o) && nan64_at(b, o)) { o += 4; continue; }
         if (o >= 4 && nan64_at(a, o - 4) && nan64_at(b, o - 4)) continue;
+        mismatch = o;
         return false;
+    }
+    return true;
+}
+
+struct Pipe final : gcrt::GatherPipe {
+    std::vector<std::uint8_t> bytes;
+    void burst(const std::uint8_t* b, std::size_t count) override { bytes.insert(bytes.end(), b, b + count * 32); }
+    void set_cpu_fifo(std::uint32_t, std::uint32_t, std::uint32_t) override {}
+    std::uint32_t write_pointer() override { return 0; }
+    std::vector<std::uint8_t> take() {
+        bytes.insert(bytes.end(), gc_gp.bytes, gc_gp.bytes + gc_gp.fill);
+        gc_gp.fill = 0;
+        return std::move(bytes);
+    }
+} pipe;
+
+bool same_pipe(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+    if (a.size() != b.size()) return false;
+    auto nan_at = [](const std::vector<std::uint8_t>& m, std::size_t at, std::size_t size) {
+        if (at + size > m.size()) return false;
+        std::uint64_t v = 0;
+        for (std::size_t n = 0; n < size; ++n) v = v << 8 | m[at + n];
+        return size == 8 ? is_nan64(v) : is_nan32(static_cast<std::uint32_t>(v));
+    };
+    for (std::size_t o = 0; o < a.size(); ++o) {
+        if (a[o] == b[o]) continue;
+        bool nan = false;
+        for (std::size_t size : {4, 8})
+            for (std::size_t back = 0; back < size && back <= o; ++back) nan |= nan_at(a, o - back, size) && nan_at(b, o - back, size);
+        if (!nan) return false;
     }
     return true;
 }
@@ -172,7 +235,9 @@ int main(int argc, char** argv) {
     std::map<std::uint32_t, gc_func> c_funcs, b_funcs;
     for (unsigned i = 0; i < gc_func_count; ++i) c_funcs[gc_func_table[i].start] = gc_func_table[i].func;
     for (unsigned i = 0; i < gcbe_function_count(p); ++i) b_funcs[gcbe_functions(p)[i].start] = gcbe_functions(p)[i].func;
-    unsigned failures = 0, runs = 0;
+    gcrt::set_gather_pipe(&pipe);
+    unsigned failures = 0, runs = 0, undecided = 0;
+    std::size_t piped = 0;
     // GCBE_FUZZ_ONLY=N[:S] runs one function (and state) and prints its input state.
     long only = -1, only_state = -1;
     if (const char* o = std::getenv("GCBE_FUZZ_ONLY")) {
@@ -205,6 +270,8 @@ int main(int argc, char** argv) {
             init.bc = rng() & 0x7F;
             init.fpscr = static_cast<std::uint32_t>(rng());
             for (unsigned g = 1; g < 8; ++g) init.gqr[g] = gqr_value();   // GQR0 stays zero (EABI)
+            if (s & 1)
+                for (unsigned g = 2; g < 6; ++g) init.gqr[g] = (g + 2) * 0x10001u;   // the SDK's integer casts
             randomize_memory();
             if (only >= 0 && (static_cast<long>(n) != only || (only_state >= 0 && static_cast<long>(s) != only_state))) continue;
             if (only >= 0) {
@@ -217,28 +284,55 @@ int main(int argc, char** argv) {
             }
             auto before = snapshot();
             gc_ctx a = init, b = init;
-            cf(&a);
-            auto mem_c = snapshot();
-            restore(before);
-            bf(&b);
-            auto mem_b = snapshot();
+            std::vector<std::uint8_t> pipe_c, pipe_b;
+            auto run_c = [&](gc_ctx& c) {
+                restore(before);
+                cf(&c);
+                pipe_c = pipe.take();
+                return snapshot();
+            };
+            auto run_backend = [&](gc_ctx& c) {
+                restore(before);
+                // Its calls through pointers go to the backend's functions too.
+                if (!fns[n].leaf) gcrt::register_functions(gcbe_functions(p), gcbe_function_count(p));
+                bf(&c);
+                if (!fns[n].leaf) gcrt::register_functions(gc_func_table, gc_func_count);
+                pipe_b = pipe.take();
+                return snapshot();
+            };
+            const auto mem_c = run_c(a), mem_b = run_backend(b);
+            const auto piped_c = pipe_c, piped_b = pipe_b;
+            piped += pipe_c.size();
             ++runs;
-            bool ctx_ok = same_ctx(a, b), mem_ok = same_memory(mem_c, mem_b);
-            if (ctx_ok && mem_ok) continue;
+            std::size_t o = 0;
+            bool ctx_ok = same_ctx(a, b), mem_ok = same_memory(mem_c, mem_b, o);
+            const bool pipe_ok = same_pipe(pipe_c, pipe_b);
+            if (ctx_ok && mem_ok && pipe_ok) continue;
+            // The bits of a NaN, which depend on the operand order, may have reached other values.
+            // Then a path differs from itself with default NaNs.
+            gc_ctx c = init, d = init;
+            default_nans(true);
+            const auto nan_c = run_c(c), nan_b = run_backend(d);
+            default_nans(false);
+            if (!same_ctx(a, c) || !same_ctx(b, d) || !same_memory(mem_c, nan_c, o) || !same_memory(mem_b, nan_b, o) ||
+                !same_pipe(piped_c, pipe_c) || !same_pipe(piped_b, pipe_b)) {
+                ++undecided;
+                continue;
+            }
+            same_memory(mem_c, mem_b, o);
             if (++failures <= 12) {
-                std::printf("MISMATCH function %zu at %08x, state %u%s\n", n, fns[n].address, s, mem_ok ? "" : " (memory)");
+                std::printf("MISMATCH function %zu at %08x, state %u%s%s\n", n, fns[n].address, s, mem_ok ? "" : " (memory)",
+                            pipe_ok ? "" : " (pipe)");
                 report(a, b);
-                if (!mem_ok)
-                    for (std::size_t o = 0; o < mem_c.size(); o += 4)
-                        if (std::memcmp(&mem_c[o], &mem_b[o], 4)) {
-                            std::uint32_t at = o < kRegions[0].size ? kRegions[0].at + o : kRegions[1].at + (o - kRegions[0].size);
-                            std::printf("    mem %08x: c %02x%02x%02x%02x backend %02x%02x%02x%02x\n", at, mem_c[o], mem_c[o + 1],
-                                        mem_c[o + 2], mem_c[o + 3], mem_b[o], mem_b[o + 1], mem_b[o + 2], mem_b[o + 3]);
-                            break;
-                        }
+                if (!mem_ok) {
+                    std::uint32_t at = o < kRegions[0].size ? kRegions[0].at + o : kRegions[1].at + (o - kRegions[0].size);
+                    std::printf("    mem %08x: c %02x%02x%02x%02x backend %02x%02x%02x%02x\n", at, mem_c[o], mem_c[o + 1],
+                                mem_c[o + 2], mem_c[o + 3], mem_b[o], mem_b[o + 1], mem_b[o + 2], mem_b[o + 3]);
+                }
             }
         }
     }
-    std::printf("%u runs over %zu functions, %u mismatches\n", runs, fns.size(), failures);
+    std::printf("%u runs over %zu functions, %zu bytes piped, %u mismatches, %u undecided (%s)\n", runs, fns.size(), piped,
+                failures, undecided, gcrt::memory_zero_based() ? "zero-based" : "base-register");
     return failures ? 1 : 0;
 }

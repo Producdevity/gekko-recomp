@@ -9,6 +9,7 @@
 
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -26,20 +27,30 @@ struct Registers final : gcrt::Device {
 };
 } // namespace
 
-int main() {
+int run_suite(const char* blob, const char* wrong_blob) {
     if (!gcrt::memory_init()) {
         std::fprintf(stderr, "cannot map guest memory\n");
         return 1;
     }
+    unsigned failures = 0, checks = 0;
 #ifdef GCRT_TRANSLATED
     char error[256];
-    gcbe_program* translated = gcbe_load(GCBE_TEST_BLOB, error, sizeof error);
+    if (wrong_blob) {
+        ++checks;
+        if (gcbe_load(wrong_blob, error, sizeof error) != nullptr) {
+            ++failures;
+            std::printf("FAIL layout: loader accepted mismatched blob %s\n", wrong_blob);
+        }
+    }
+    gcbe_program* translated = gcbe_load(blob, error, sizeof error);
     if (!translated) {
         std::fprintf(stderr, "%s\n", error);
         return 1;
     }
     gcrt::cpu_init({gcbe_functions(translated), gcbe_function_count(translated), gcbe_dol_hash(translated)});
 #else
+    (void)blob;
+    (void)wrong_blob;
     gcrt::cpu_init(gcrt::linked_program());
 #endif
     Registers registers;
@@ -54,7 +65,6 @@ int main() {
         at += static_cast<std::uint32_t>(t.code.size() * 4);
     }
     auto data = ppct::data_image(switch_base + 16, switch_base + 24);
-    unsigned failures = 0, checks = 0;
     for (std::size_t n = 0; n < tests.size(); ++n) {
         const auto& t = tests[n];
         if (t.checks.empty()) continue;
@@ -92,7 +102,7 @@ int main() {
     // An access past either end of the address space stops the program.
     for (std::size_t n = 0; n < tests.size(); ++n) {
         if (tests[n].name != "outside") continue;
-        for (std::uint32_t base : {0xFFFFFFF0u, 0x10u, 0u}) {
+        for (std::uint32_t base : {0xFFFFFFF0u, 0x10u, 0u, 0x80000000u}) {
             std::fflush(nullptr);
             const pid_t child = fork();
             if (child == 0) {
@@ -115,6 +125,12 @@ int main() {
             }
         }
     }
-    std::printf("%u checks, %u failures\n", checks, failures);
+    std::printf("%u checks, %u failures (%s)\n", checks, failures,
+                gcrt::memory_zero_based() ? "zero-based" : "base-register");
     return failures ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+    // IMAGE and, optionally, one for the other memory layout, which the loader must refuse.
+    return run_suite(argc > 1 ? argv[1] : nullptr, argc > 2 ? argv[2] : nullptr);
 }

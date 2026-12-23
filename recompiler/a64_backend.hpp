@@ -20,6 +20,8 @@ struct Options {
     // replaces it with a call (gcbe_io_access). Off: a check before every access that could.
     bool io_faults = true;
     bool discovered = false;     // functions found in the DOL (GCBE_FLAG_DISCOVERED)
+    // Guest address equals host address (gcrt::memory_zero_based). Off: x28 holds the guest memory base.
+    bool zero_mem = true;
     // Sorted addresses of REL module sites (gcbe::RelocSite): their current word is executed
     // from guest memory, so the translation holds whatever a later link writes there.
     std::vector<std::uint32_t> sites;

@@ -4,6 +4,7 @@
 #include "gcbe/loader.h"
 
 #include "gcbe/blob.h"
+#include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
 #include <algorithm>
@@ -70,7 +71,7 @@ struct Symbol {
 };
 
 const Symbol kRuntime[] = {
-    {"gc_mem", &gc_mem}, {"gc_attn", (const void*)&gc_attn}, {"gc_steps", &gc_steps},
+    {"gc_hot", &gc_hot}, {"gc_mem", &gc_mem}, {"gc_attn", (const void*)&gc_attn}, {"gc_steps", &gc_steps},
     {"gc_step_deadline", &gc_step_deadline}, {"gc_msr", &gc_msr}, {"gc_sr", gc_sr},
     {"gc_safepoint", (const void*)&gc_safepoint}, {"gc_spin", (const void*)&gc_spin}, {"gc_call", (const void*)&gc_call},
     {"gc_jump", (const void*)&gc_jump}, {"gc_mtmsr", (const void*)&gc_mtmsr}, {"gc_mfspr", (const void*)&gc_mfspr},
@@ -83,7 +84,7 @@ const Symbol kRuntime[] = {
     {"gc_io_write8", (const void*)&gc_io_write8}, {"gc_io_write16", (const void*)&gc_io_write16},
     {"gc_io_write32", (const void*)&gc_io_write32}, {"gc_io_write64", (const void*)&gc_io_write64},
     {"gcbe_psq_l", (const void*)&gcbe_psq_l}, {"gcbe_psq_st", (const void*)&gcbe_psq_st},
-    {"gc_site", (const void*)&gc_site}, {"gc_call_site", (const void*)&gc_call_site},
+    {"gc_call_site", (const void*)&gc_call_site},
     {"gc_gp", (const void*)&gc_gp}, {"gc_gather_burst", (const void*)&gc_gather_burst},
     {"hle_Nop", (const void*)&hle_Nop}, {"hle_PSMTXConcat", (const void*)&hle_PSMTXConcat},
     {"hle_PSVECAdd", (const void*)&hle_PSVECAdd}, {"hle_PSVECSubtract", (const void*)&hle_PSVECSubtract}, {"hle_PSVECScale", (const void*)&hle_PSVECScale}, {"hle_PSVECNormalize", (const void*)&hle_PSVECNormalize}, {"hle_PSVECSquareMag", (const void*)&hle_PSVECSquareMag}, {"hle_PSVECCrossProduct", (const void*)&hle_PSVECCrossProduct},
@@ -102,7 +103,7 @@ struct Region { std::uint8_t* code; std::size_t size; std::uint8_t* stubs; std::
 std::atomic<Region*> regions{nullptr};   // images are never unmapped
 
 struct Access { bool load, vector; unsigned size, rt; std::uint8_t* at; std::uint32_t ea; };
-// Decodes a guest access: [x28, Wm, UXTW] or an offset from a host address.
+// Decodes a guest access: [Xn, Wm, UXTW] or an offset from a host address.
 bool decode_access(std::uint32_t w, const std::uint64_t* x, Access& a) {
     const unsigned rn = (w >> 5) & 31, opc = (w >> 22) & 3;
     const unsigned bytes = 1u << (w >> 30);
@@ -280,6 +281,10 @@ gcbe_program* gcbe_load(const char* path, char* error, size_t error_size) {
         fail(error, error_size, "translated code: bad header or version");
         return nullptr;
     }
+    if (!gcrt::memory_reserve() || gcrt::memory_zero_based() != ((h.flags & GCBE_FLAG_ZERO_MEM) != 0)) {
+        fail(error, error_size, "translated code: made for another guest memory layout");
+        return nullptr;
+    }
     std::vector<const void*> imports;
     const char* names = reinterpret_cast<const char*>(file.data() + h.imports_offset);
     for (std::uint32_t i = 0; i < h.import_count; ++i) {
@@ -357,6 +362,9 @@ uint32_t gcbe_flags(const gcbe_program* p) { return p->flags; }
 void gcbe_dol_sha1(const gcbe_program* p, uint8_t out[20]) { std::memcpy(out, p->dol_sha1, 20); }
 
 int gcbe_cache_valid(const char* path, const uint8_t dol_sha1[20], uint32_t flags) {
+    if (!gcrt::memory_reserve()) return 0;
+    if (gcrt::memory_zero_based()) flags |= GCBE_FLAG_ZERO_MEM;
+    else flags &= ~GCBE_FLAG_ZERO_MEM;
     std::FILE* f = std::fopen(path, "rb");
     if (!f) return 0;
     gcbe_header h;

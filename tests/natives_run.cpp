@@ -331,12 +331,13 @@ unsigned reverb_order() {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
     // Only reverb_order's calls qualify; the others run as the guest orders them.
     setenv("GCRT_REVERB", "defer", 1);
     if (!gcrt::memory_init()) return 1;
     char error[256];
-    gcbe_program* p = gcbe_load(GCBE_NATIVES_BLOB, error, sizeof error);
+    gcbe_program* p = gcbe_load(argv[1], error, sizeof error);
     if (!p) {
         std::fprintf(stderr, "%s\n", error);
         return 1;

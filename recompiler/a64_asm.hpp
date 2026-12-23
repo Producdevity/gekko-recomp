@@ -259,6 +259,10 @@ public:
     void fdiv(unsigned d, unsigned n, unsigned m) { fp2(1, d, n, m); }
     void fadd(unsigned d, unsigned n, unsigned m) { fp2(2, d, n, m); }
     void fsub(unsigned d, unsigned n, unsigned m) { fp2(3, d, n, m); }
+    void fmul_s(unsigned d, unsigned n, unsigned m) { fp2(0, d, n, m, true); }
+    void fdiv_s(unsigned d, unsigned n, unsigned m) { fp2(1, d, n, m, true); }
+    void fadd_s(unsigned d, unsigned n, unsigned m) { fp2(2, d, n, m, true); }
+    void fsub_s(unsigned d, unsigned n, unsigned m) { fp2(3, d, n, m, true); }
     void fp1(unsigned opc, unsigned dd, unsigned dn, bool single = false) {
         emit((single ? 0x1E204000u : 0x1E604000u) | (opc << 15) | (dn << 5) | dd);
     }
@@ -266,6 +270,9 @@ public:
     void fabs(unsigned d, unsigned n) { fp1(1, d, n); }
     void fneg(unsigned d, unsigned n, bool single = false) { fp1(2, d, n, single); }
     void fsqrt(unsigned d, unsigned n) { fp1(3, d, n); }
+    void fmov_s(unsigned d, unsigned n) { if (d != n) fp1(0, d, n, true); }
+    void fabs_s(unsigned d, unsigned n) { fp1(1, d, n, true); }
+    void fneg_s(unsigned d, unsigned n) { fp1(2, d, n, true); }
     void fcvt_sd(unsigned s, unsigned d) { emit(0x1E624000u | (d << 5) | s); }   // Sd <- Dn
     void fcvt_ds(unsigned d, unsigned s) { emit(0x1E22C000u | (s << 5) | d); }   // Dd <- Sn
     // FMADD a+n*m, FMSUB a-n*m, FNMADD -a-n*m, FNMSUB -a+n*m
@@ -279,19 +286,33 @@ public:
     void fcmp(unsigned n, unsigned m) { emit(0x1E602000u | (m << 16) | (n << 5)); }
     void fcmp_zero(unsigned n) { emit(0x1E602008u | (n << 5)); }
     void fcsel(unsigned d, unsigned n, unsigned m, Cond c) { emit(0x1E600C00u | (m << 16) | (c << 12) | (n << 5) | d); }
+    void fcmp_s(unsigned n, unsigned m) { emit(0x1E202000u | (m << 16) | (n << 5)); }
+    void fcmp_zero_s(unsigned n) { emit(0x1E202008u | (n << 5)); }
+    void fcsel_s(unsigned d, unsigned n, unsigned m, Cond c) { emit(0x1E200C00u | (m << 16) | (c << 12) | (n << 5) | d); }
     void fmov_to_d(unsigned d, unsigned xn) { emit(0x9E670000u | (xn << 5) | d); }
     void fmov_from_d(unsigned xd, unsigned n) { emit(0x9E660000u | (n << 5) | xd); }
     void fmov_to_s(unsigned s, unsigned wn) { emit(0x1E270000u | (wn << 5) | s); }
     void fmov_from_s(unsigned wd, unsigned s) { emit(0x1E260000u | (s << 5) | wd); }
     void fmov_imm(unsigned d, unsigned imm8) { emit(0x1E601000u | (imm8 << 13) | d); }
-    // AdvSIMD, 64-bit vectors: REV32 Vd.8B; FCVTL Vd.2D <- Vn.2S; FCVTN Vd.2S <- Vn.2D;
+    void fmov_imm_s(unsigned d, unsigned imm8) { emit(0x1E201000u | (imm8 << 13) | d); }
+    // AdvSIMD, 64-bit vectors: REV32/REV64 Vd.8B; FCVTL Vd.2D <- Vn.2S; FCVTN Vd.2S <- Vn.2D;
     // DUP Dd, Vn.D[1]; INS Vd.D[1], Vn.D[0].
     void rev32_8b(unsigned d, unsigned n) { emit(0x2E200800u | (n << 5) | d); }
+    void rev64_8b(unsigned d, unsigned n) { emit(0x0E200800u | (n << 5) | d); }
     void fcvtl_2d(unsigned d, unsigned n) { emit(0x0E617800u | (n << 5) | d); }
     void fcvtn_2s(unsigned d, unsigned n) { emit(0x0E616800u | (n << 5) | d); }
     void dup_d1(unsigned d, unsigned n) { emit(0x5E180400u | (n << 5) | d); }
+    void zip1_2d(unsigned d, unsigned n, unsigned m) { emit(0x4EC03800u | (m << 16) | (n << 5) | d); }
     void ins_d1(unsigned d, unsigned n) { emit(0x6E180400u | (n << 5) | d); }
+    void rev16_8b(unsigned d, unsigned n) { emit(0x0E201800u | (n << 5) | d); }
+    // FCVTZS/FCVTZU Vd.2S; SQXTN/UQXTN to 8 (size 0) or 16 (size 1) bits.
+    void fcvtz_2s(unsigned d, unsigned n, bool is_signed) { emit(0x0EA1B800u | (is_signed ? 0 : 1u << 29) | (n << 5) | d); }
+    void qxtn(unsigned d, unsigned n, unsigned size, bool is_signed) {
+        emit(0x0E214800u | (is_signed ? 0 : 1u << 29) | (size << 22) | (n << 5) | d);
+    }
+    void scvtf_sw(unsigned d, unsigned wn) { emit(0x1E220000u | (wn << 5) | d); }
     void fcvtzs_wd(unsigned wd, unsigned dn) { emit(0x1E780000u | (dn << 5) | wd); }
+    void fcvtzs_ws(unsigned wd, unsigned sn) { emit(0x1E380000u | (sn << 5) | wd); }
 };
 
 } // namespace a64

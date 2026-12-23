@@ -506,8 +506,8 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     case Op::fres: single("1.0 / " + B); break;
     case Op::fmadds: single("fma(" + A + ", " + C + ", " + B + ")"); break;
     case Op::fmsubs: single("fma(" + A + ", " + C + ", -" + B + ")"); break;
-    case Op::fnmadds: single("-fma(" + A + ", " + C + ", " + B + ")"); break;
-    case Op::fnmsubs: single("-fma(" + A + ", " + C + ", -" + B + ")"); break;
+    case Op::fnmadds: single("gc_fnma(" + A + ", " + C + ", " + B + ")"); break;
+    case Op::fnmsubs: single("gc_fnma(" + A + ", " + C + ", -" + B + ")"); break;
     case Op::fdiv: dbl(A + " / " + B); break;
     case Op::fsub: dbl(A + " - " + B); break;
     case Op::fadd: dbl(A + " + " + B); break;
@@ -516,8 +516,8 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     case Op::frsqrte: dbl("1.0 / sqrt(" + B + ")"); break;
     case Op::fmadd: dbl("fma(" + A + ", " + C + ", " + B + ")"); break;
     case Op::fmsub: dbl("fma(" + A + ", " + C + ", -" + B + ")"); break;
-    case Op::fnmadd: dbl("-fma(" + A + ", " + C + ", " + B + ")"); break;
-    case Op::fnmsub: dbl("-fma(" + A + ", " + C + ", -" + B + ")"); break;
+    case Op::fnmadd: dbl("gc_fnma(" + A + ", " + C + ", " + B + ")"); break;
+    case Op::fnmsub: dbl("gc_fnma(" + A + ", " + C + ", -" + B + ")"); break;
     case Op::fneg: dbl("-" + B); break;
     case Op::fabs: dbl("fabs(" + B + ")"); break;
     case Op::fnabs: dbl("-fabs(" + B + ")"); break;
@@ -575,8 +575,8 @@ void Emitter::emit_ps(Insn i, Op op) {
     case Op::ps_div: lanes("a0 / b0", "a1 / b1"); break;
     case Op::ps_madd: lanes("fma(a0, c0, b0)", "fma(a1, c1, b1)"); break;
     case Op::ps_msub: lanes("fma(a0, c0, -b0)", "fma(a1, c1, -b1)"); break;
-    case Op::ps_nmadd: lanes("-fma(a0, c0, b0)", "-fma(a1, c1, b1)"); break;
-    case Op::ps_nmsub: lanes("-fma(a0, c0, -b0)", "-fma(a1, c1, -b1)"); break;
+    case Op::ps_nmadd: lanes("gc_fnma(a0, c0, b0)", "gc_fnma(a1, c1, b1)"); break;
+    case Op::ps_nmsub: lanes("gc_fnma(a0, c0, -b0)", "gc_fnma(a1, c1, -b1)"); break;
     case Op::ps_madds0: lanes("fma(a0, c0, b0)", "fma(a1, c0, b1)"); break;
     case Op::ps_madds1: lanes("fma(a0, c1, b0)", "fma(a1, c1, b1)"); break;
     case Op::ps_muls0: lanes("a0 * c0", "a1 * c0"); break;

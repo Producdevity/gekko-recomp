@@ -1,4 +1,5 @@
-// Guest address space: a 4 GiB reservation where guest address A is host gc_mem + A.
+// Guest address space: a 4 GiB reservation where guest address A is host gc_mem + A. gc_mem is null
+// when the low 4 GiB of the process are free, which saves translated code an addition per access.
 // MEM1 appears at 0x80000000 (cached) and 0xC0000000 (uncached) through two mappings of
 // one shared object, as does a Wii's MEM2 at 0x90000000 and 0xD0000000; the locked cache
 // sits at 0xE0000000. Everything else stays
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -24,10 +26,11 @@ namespace gcrt {
 Console console = Console::GameCube;
 namespace {
 constexpr std::uint64_t kSpace = 0x100000000ull;
-constexpr std::size_t kGuard = 0x10000;
+constexpr std::size_t kGuard = 0x10000;   // on both sides: translated code adds an access's offset to a host address
 constexpr std::size_t kRamMap = 32u * 1024 * 1024;
 constexpr std::size_t kLockedCache = 64u * 1024;
 std::uint8_t* aram_ = nullptr;
+bool reserved = false, zero_based = false, ready = false;
 
 // Write tracking (ram_range_generation). States: 0 writable and untracked, 1 protected,
 // 2 written since its last query, 3 writable and left untracked: a page found written
@@ -78,7 +81,7 @@ bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, 
 void protect(std::size_t page, bool read_only, std::size_t pages = 1) {
     const Region& region = page < mem1_pages ? regions[0] : regions[1];
     for (std::uint32_t mirror : region.mirrors)
-        mprotect(gc_mem + mirror + (page - region.first) * page_size, pages * page_size, read_only ? PROT_READ : PROT_READ | PROT_WRITE);
+        mprotect(host(mirror) + (page - region.first) * page_size, pages * page_size, read_only ? PROT_READ : PROT_READ | PROT_WRITE);
 }
 void on_fault(int signal, siginfo_t* info, void* context) {
     const auto at = reinterpret_cast<std::uintptr_t>(info->si_addr), base = reinterpret_cast<std::uintptr_t>(gc_mem);
@@ -127,15 +130,32 @@ int shared_memory(std::size_t size) {
 }
 } // namespace
 
-bool memory_init() {
-    // Room on both sides: translated code adds an access's offset to a host address.
+bool memory_reserve() {
+    if (reserved) return true;
+    // From kGuard, the lowest address a process may map. A plain hint, as MAP_FIXED_NOREPLACE needs
+    // Linux 4.17: whatever is already there moves the mapping.
+    const char* off = std::getenv("GCRT_NO_ZERO_MEM");
+    if (!off || !std::strcmp(off, "0")) {
+        void* const wanted = reinterpret_cast<void*>(kGuard);
+        void* p = mmap(wanted, kSpace, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+        if (p == wanted) return reserved = zero_based = true;
+        if (p != MAP_FAILED) munmap(p, kSpace);
+    }
     void* base = mmap(nullptr, kSpace + 2 * kGuard, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (base == MAP_FAILED) return false;
     gc_mem = static_cast<std::uint8_t*>(base) + kGuard;
+    return reserved = true;
+}
+
+bool memory_zero_based() { return memory_reserve() && zero_based; }
+bool memory_ready() { return ready; }
+
+bool memory_init() {
+    if (!memory_reserve()) return false;
     int fd = shared_memory(kRamMap);
     if (fd < 0) return false;
     for (std::uint32_t at : {0x80000000u, 0xC0000000u}) {
-        void* p = mmap(gc_mem + at, kRamMap, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+        void* p = mmap(host(at), kRamMap, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
         if (p == MAP_FAILED) return false;
     }
     close(fd);
@@ -143,21 +163,21 @@ bool memory_init() {
         fd = shared_memory(kMem2Size);
         if (fd < 0) return false;
         for (std::uint32_t at : {0x90000000u, 0xD0000000u}) {
-            void* p = mmap(gc_mem + at, kMem2Size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+            void* p = mmap(host(at), kMem2Size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
             if (p == MAP_FAILED) return false;
         }
         close(fd);
     }
-    void* lc = mmap(gc_mem + 0xE0000000u, kLockedCache, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+    void* lc = mmap(host(0xE0000000u), kLockedCache, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     if (lc == MAP_FAILED) return false;
     aram_ = static_cast<std::uint8_t*>(std::calloc(kAramSize, 1));
-    return aram_ != nullptr;
+    return ready = aram_ != nullptr;
 }
 
 std::uint8_t* aram() { return aram_; }
 
 void ram_tracking_enable() {
-    if (tracking || !gc_mem) return;
+    if (tracking || !ready) return;
     page_size = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
     mem1_pages = kRamSize / page_size;
     regions[0] = {{0x80000000u, 0xC0000000u}, 0, mem1_pages};
