@@ -6,13 +6,20 @@
 #include "program.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string>
 #include <unistd.h>
 
 namespace gcbe {
 
-void source_sha1(const std::vector<std::uint8_t>& dol, const std::vector<std::uint8_t>& module_key, std::uint8_t out[20]) {
+void source_sha1(const std::vector<std::uint8_t>& dol, const Request& request, std::uint8_t out[20]) {
     std::vector<std::uint8_t> keyed = dol;
-    keyed.insert(keyed.end(), module_key.begin(), module_key.end());
+    keyed.insert(keyed.end(), request.module_key.begin(), request.module_key.end());
+    for (const std::string& path : {request.symbols, request.config}) {
+        std::ifstream file(path, std::ios::binary);
+        keyed.insert(keyed.end(), std::istreambuf_iterator<char>(file), {});
+    }
     sha1(keyed.data(), keyed.size(), out);
 }
 
@@ -36,8 +43,7 @@ bool translate_files(const Request& request, Stats& stats, const Progress& progr
     if (!gcr::build_program(image, symbols, config, po, program, error)) return false;
     std::vector<std::uint8_t> blob;
     if (!translate(program, options, blob, stats, progress, error)) return false;
-    if (options.discovered && !request.module_key.empty())
-        source_sha1(image.bytes(), request.module_key, reinterpret_cast<gcbe_header*>(blob.data())->dol_sha1);
+    source_sha1(image.bytes(), request, reinterpret_cast<gcbe_header*>(blob.data())->dol_sha1);
     std::string temp = request.out + ".tmp";
     std::FILE* f = std::fopen(temp.c_str(), "wb");
     if (!f) {

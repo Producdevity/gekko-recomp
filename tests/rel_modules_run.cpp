@@ -299,6 +299,15 @@ int main(int argc, char** argv) {
         std::uint8_t sha[20];
         gcbe_dol_sha1(program, sha);
         check(gcbe_cache_valid(request.out.c_str(), sha, gcbe_flags(program)), "the image is a valid cache");
+        // A port update that changes the config translates again.
+        request.config = std::string(argv[1]) + "/module.cfg";
+        std::uint8_t before[20], after[20];
+        std::ofstream(request.config) << "# one\n";
+        gcbe::source_sha1(dol, request, before);
+        std::ofstream(request.config) << "# two\n";
+        gcbe::source_sha1(dol, request, after);
+        check(std::memcmp(before, after, 20) != 0, "a changed config changes the source key");
+        check(!gcbe_cache_valid(request.out.c_str(), after, gcbe_flags(program)), "an image made without the config is stale");
         // A build with other natives: the image names a symbol this executable lacks.
         std::ifstream in(request.out, std::ios::binary);
         std::vector<char> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

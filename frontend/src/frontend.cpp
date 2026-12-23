@@ -595,13 +595,15 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
         return false;
     }
     std::uint8_t sha1[20];
-    std::vector<std::uint8_t> module_key = gcr::module_key(module_files);
-    gcbe::source_sha1(dol, module_key, sha1);
+    gcbe::Request request;
+    request.module_key = gcr::module_key(module_files);
+    if (game.symbols) request.symbols = game.symbols;
+    if (game.config) request.config = game.config;
+    gcbe::source_sha1(dol, request, sha1);
     const std::string path = cache + "/" + std::string(reinterpret_cast<const char*>(header.data()), 6) + ".gcbe";
     const bool cached = gcbe_cache_valid(path.c_str(), sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED);
     log("%s: translation cache %s in %.0f ms\n", game.title, cached ? "valid" : "stale", (now_ns() - opened) / 1e6);
     if (!cached) {
-        gcbe::Request request;
         if (!module_files.empty()) {
             try {
                 auto image = starlet::disc::open_disc_image(disc_path);
@@ -613,9 +615,6 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
             }
         }
         request.dol_bytes = std::move(dol);
-        request.module_key = std::move(module_key);
-        if (game.symbols) request.symbols = game.symbols;
-        if (game.config) request.config = game.config;
         request.out = path;
         request.options.zero_mem = memory_zero_based();
         std::atomic<std::size_t> done{0}, total{1};
