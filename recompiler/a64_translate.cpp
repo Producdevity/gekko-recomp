@@ -6,6 +6,7 @@
 #include "program.hpp"
 
 #include <cstdio>
+#include <unistd.h>
 
 namespace gcbe {
 
@@ -44,6 +45,8 @@ bool translate_files(const Request& request, Stats& stats, const Progress& progr
         return false;
     }
     bool ok = std::fwrite(blob.data(), 1, blob.size(), f) == blob.size();
+    // On the card before the rename: power lost afterwards must not leave a valid header over missing code.
+    ok = ok && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = std::fclose(f) == 0 && ok;
     if (!ok || std::rename(temp.c_str(), request.out.c_str()) != 0) {
         std::remove(temp.c_str());
