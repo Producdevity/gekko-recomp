@@ -136,7 +136,8 @@ void gc_io_write64(uint32_t, uint64_t);
 #else
 #define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn)) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
 #endif
-#define GC_ROTL(x, n) __builtin_rotateleft32((uint32_t)(x), (uint32_t)(n))
+static inline uint32_t gc_rotl(uint32_t x, uint32_t n) { return x << (n & 31) | x >> (-n & 31); }
+#define GC_ROTL(x, n) gc_rotl((uint32_t)(x), (uint32_t)(n))
 
 #ifdef GC_CHECK_RETURNS
 #define GC_CHECK_RETURN(pc, lr, expected) do { if ((lr) != (expected)) gc_bad_return((pc), (lr), (expected)); } while (0)
