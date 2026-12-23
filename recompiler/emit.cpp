@@ -1,11 +1,15 @@
 #include "emit.hpp"
 
+#include "abi.hpp"
+
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 
 namespace gcr {
 namespace {
+
+using namespace abi;
 
 std::string fmt(const char* format, ...) {
     char buffer[1024];
@@ -20,17 +24,6 @@ struct Regs {
     std::uint32_t gpr = 0, fpr = 0, ps1 = 0, cr = 0;
     bool lr = false, ctr = false, ca = false, so = false, ov = false;
 };
-
-// EABI volatile registers.
-constexpr std::uint32_t kVolatileGpr = 0x00001FF9u;   // r0, r3..r12
-constexpr std::uint32_t kSharedGpr = 0x00002006u;     // r1, r2, r13
-constexpr std::uint32_t kVolatileFpr = 0x00003FFFu;   // f0..f13
-constexpr std::uint32_t kVolatileCr = 0xFFF000FFu;    // cr0, cr1, cr5..cr7; bit i = CR bit i
-// Calls write back CR1, which flags floating-point arguments to varargs calls, but no other CR field
-// nor XER[CA]: they carry no argument or result.
-constexpr std::uint32_t kAbiCr = 0x000000F0u;
-// What a caller reads after a return: r3, r4, f1, f2 and the shared r1, r2, r13.
-constexpr std::uint32_t kRetGpr = 0x0000201Eu, kRetFpr = 0x00000006u;
 
 class Emitter {
 public:
@@ -87,7 +80,6 @@ private:
     }
     void reload(bool all = false, bool abi = false) { auto s = reload_code(all || f_.exact, abi); if (!s.empty()) line(s); }
     void safepoint(std::uint32_t pc, std::uint32_t target);
-    bool is_spin_loop(std::uint32_t target, std::uint32_t branch);
 
     std::string label(std::uint32_t a) const { return fmt("L_%08X", a); }
     bool inside(std::uint32_t a) const { return a >= f_.start && a < f_.end; }
@@ -174,42 +166,8 @@ std::string Emitter::reload_code(bool all, bool abi) {
     return s;
 }
 
-// A loop that only rereads memory through unchanged address registers waits for an interrupt or a
-// device; the runtime sleeps until the next event.
-bool Emitter::is_spin_loop(std::uint32_t target, std::uint32_t branch) {
-    if (branch - target > 12 * 4) return false;
-    std::uint32_t loaded = 0, addressing = 0;
-    for (std::uint32_t a = target; a <= branch; a += 4) {
-        Insn i{p_.image->read32(a)};
-        Op op = decode(i);
-        switch (op) {
-        case Op::lwz: case Op::lhz: case Op::lha: case Op::lbz:
-            if (i.ra()) addressing |= 1u << i.ra();
-            loaded |= 1u << i.rd();
-            break;
-        case Op::cmpi: case Op::cmpli: case Op::cmp: case Op::cmpl:
-            break;
-        case Op::andi_rc: case Op::andis_rc:
-            loaded |= 1u << i.ra();
-            break;
-        case Op::rlwinm:
-            loaded |= 1u << i.ra();
-            break;
-        case Op::bc:
-            if (!(i.bo() & 4)) return false;
-            break;
-        case Op::b:
-            if (i.lk()) return false;
-            break;
-        default:
-            return false;
-        }
-    }
-    return (loaded & addressing) == 0;
-}
-
 void Emitter::safepoint(std::uint32_t pc, std::uint32_t target) {
-    if (is_spin_loop(target, pc)) {
+    if (is_spin_loop(*p_.image, target, pc)) {
         ++stats_.spin_loops;
         line(fmt("c->r[1] = %s; gc_spin(c);", g(1).c_str()));
     } else {
@@ -1035,24 +993,22 @@ std::string emit_function(const Program& program, const Function& function, Emit
     used.lr = used.lr || written.lr;
     Emitter second(program, function, stats, &used, &written);
     std::string body = second.body();
-    std::string s = fmt("void f_%08X(gc_ctx* c) {\n", function.start);
+    std::string s = function.name.empty() ? std::string() : "/* " + function.name + " */\n";
+    s += fmt("void f_%08X(gc_ctx* c) {\n", function.start);
     if (!function.entry.empty()) s += fmt("    hle_%s(c, 0x%08Xu);\n", function.entry.c_str(), function.start);
-    if (!function.name.empty()) s = "/* " + function.name + " */\n" + s;
-    s += declarations(used);
+    std::string locals = declarations(used);
     // Locals must be in memory to survive the longjmp back to an OSSaveContext call site.
-    bool resumes = body.find("gcrt_setjmp") != std::string::npos;
-    if (resumes) {
-        std::string d = declarations(used), v;
-        std::size_t at = 0;
-        while (at < d.size()) {
-            auto e = d.find('\n', at);
-            std::string l = d.substr(at, e - at);
+    if (body.find("gcrt_setjmp") != std::string::npos) {
+        std::string v;
+        for (std::size_t at = 0, end; at < locals.size(); at = end + 1) {
+            end = locals.find('\n', at);
+            std::string l = locals.substr(at, end - at);
             if (l.find("uint8_t* const M") == std::string::npos) l.insert(4, "volatile ");
             v += l + "\n";
-            at = e + 1;
         }
-        s = fmt("void f_%08X(gc_ctx* c) {\n", function.start) + v;
+        locals = v;
     }
+    s += locals;
     if (program.check_returns) s += "    const uint32_t entry_lr = c->lr; (void)entry_lr;\n";
     return s + body + "}\n";
 }

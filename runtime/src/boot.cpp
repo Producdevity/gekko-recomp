@@ -1,5 +1,6 @@
 // What the IPL and the disc's apploader leave in memory, after YAGCD's low-memory map and the SDK's OSBootInfo
 // and BI2. wii/boot.cpp adds what a Wii's system menu and IOS leave.
+#include "gcrt/bytes.hpp"
 #include "gcrt/gcrt.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
@@ -19,10 +20,6 @@ constexpr std::uint32_t kDiscHeader = 0x80000000, kBootMagic = 0x80000020, kBoot
                         kTvMode = 0x800000CC, kAramSizeWord = 0x800000D0, kSimulatedMemorySize = 0x800000F0,
                         kBi2Address = 0x800000F4, kBusClock = 0x800000F8, kCoreClock = 0x800000FC;
 constexpr std::uint32_t kNormalBoot = 0x0D15EA5E, kRetailGameCube = 1, kRetailWii = 0x23, kNtsc = 0;
-
-std::uint32_t be32(const std::uint8_t* p) {
-    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
-}
 
 std::uint64_t fnv1a(const std::uint8_t* p, std::size_t n) {
     std::uint64_t h = 0xcbf29ce484222325ull;

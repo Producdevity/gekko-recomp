@@ -2,6 +2,7 @@
 // IOS is starlet::ios, reached through Hollywood's IPC registers.
 #include "wii/wii.hpp"
 
+#include "gcrt/bytes.hpp"
 #include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 #include "gcrt/runtime.hpp"
@@ -24,10 +25,6 @@ constexpr std::uint32_t kDiscMagic = 0x80000018, kMem1Size = 0x80003100, kMem1Si
                         kHollywoodRevision = 0x80003138, kIosVersion = 0x80003140, kIosBuildDate = 0x80003144,
                         kGddrVendor = 0x80003158, kLegacyDi = 0x8000315C, kGameId = 0x80003180, kLaunchedFrom = 0x80003184,
                         kExpectedIosVersion = 0x80003188, kDiscLayers = 0x8000319C;
-}
-
-std::uint32_t be32(const std::uint8_t* p) {
-    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
 }
 
 class IosHost final : public starlet::ios::Host {

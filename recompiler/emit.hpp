@@ -38,6 +38,10 @@ struct EmitStats {
     std::size_t instructions = 0, invalid = 0, indirect_jumps = 0, unresolved = 0, spin_loops = 0;
 };
 
+// A loop that only rereads memory through unchanged address registers waits for an interrupt or a
+// device; the runtime sleeps until the next event.
+bool is_spin_loop(const Image& image, std::uint32_t target, std::uint32_t branch);
+
 std::string emit_function(const Program&, const Function&, EmitStats&);
 
 } // namespace gcr

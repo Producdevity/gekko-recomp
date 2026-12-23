@@ -322,8 +322,6 @@ bool fiber_stack_range(std::uintptr_t& low, std::uintptr_t& high) {
     return true;
 }
 
-void os_init(gc_ctx*) {}
-
 std::atomic<std::uint64_t> idle_total_ns{0}, idle_gx_ns{0};
 IdleTime idle_time() { return {idle_total_ns.load(), idle_gx_ns.load()}; }
 

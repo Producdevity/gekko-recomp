@@ -1,6 +1,7 @@
 // Function discovery on a small DOL, and the readers of REL modules and their LZ compression. A label's comment says what
 // its code stands for.
 #include "discover.hpp"
+#include "dol_writer.hpp"
 #include "module_entries.hpp"
 #include "ppc_tests.hpp"
 
@@ -10,6 +11,7 @@
 #include <vector>
 
 using namespace ppct;
+using dolw::put32;
 
 namespace {
 
@@ -37,10 +39,6 @@ struct Asm {
         }
     }
 };
-
-void put32(std::vector<std::uint8_t>& v, std::size_t at, W x) {
-    v[at] = x >> 24; v[at + 1] = x >> 16; v[at + 2] = x >> 8; v[at + 3] = x;
-}
 
 bool check_found(const Asm& a, const std::vector<gcr::Discovered>& found,
                  const std::vector<std::pair<std::string, std::string>>& expected, const char* what) {
@@ -220,17 +218,10 @@ int main() {
     a.code[6] = addis(3, 0, c >> 16);
     a.code[7] = addi(3, 3, c & 0xFFFF);
 
-    const std::vector<W> data = {a.at("A_0"), a.at("A_1"), a.at("A_2"), a.at("S"), a.at("F_dead")};
-    std::vector<std::uint8_t> dol(0x100 + a.code.size() * 4 + data.size() * 4, 0);
-    put32(dol, 0x00, 0x100);
-    put32(dol, 0x48, kText);
-    put32(dol, 0x90, static_cast<W>(a.code.size() * 4));
-    put32(dol, 0x1C, static_cast<W>(0x100 + a.code.size() * 4));
-    put32(dol, 0x64, kData);
-    put32(dol, 0xAC, static_cast<W>(data.size() * 4));
-    put32(dol, 0xE0, kText);
-    for (std::size_t i = 0; i < a.code.size(); ++i) put32(dol, 0x100 + i * 4, a.code[i]);
-    for (std::size_t i = 0; i < data.size(); ++i) put32(dol, 0x100 + a.code.size() * 4 + i * 4, data[i]);
+    dolw::Bytes data(5 * 4);
+    std::size_t at = 0;
+    for (const char* label : {"A_0", "A_1", "A_2", "S", "F_dead"}) put32(data, at++ * 4, a.at(label));
+    const dolw::Bytes dol = dolw::image(kText, a.code, kData, data);
 
     gcr::Image image;
     std::string error;

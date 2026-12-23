@@ -7,6 +7,7 @@
 #include "a64_backend.hpp"
 
 #include "a64_asm.hpp"
+#include "abi.hpp"
 #include "a64_sched.hpp"
 #include "gcbe/blob.h"
 #include "gcrt/recomp.h"
@@ -54,11 +55,7 @@ struct VSet {
     static VSet all() { VSet s; s.a = ~0ull; s.b = 0x1F; s.f = ~0ull; return s; }
 };
 
-// The same masks as emit.cpp, which gives the reasons.
-constexpr std::uint32_t kVolatileGpr = 0x00001FF9u, kSharedGpr = 0x00002006u, kVolatileFpr = 0x00003FFFu;
-constexpr std::uint32_t kVolatileCr = 0xFFF000FFu;
-constexpr std::uint32_t kAbiCr = 0x000000F0u;
-constexpr std::uint32_t kRetGpr = 0x0000201Eu, kRetFpr = 0x00000006u;
+using namespace gcr::abi;
 enum class Sync { full, call, ret };
 // What direct calls may pass in host registers: r1, r3-r10 and f1-f8 to the callee, r1, r3, r4, f1
 // and f2 back, FPRs with both halves. Everything else goes through the context.
@@ -3561,38 +3558,10 @@ void Compiler::branch_if(bool when_taken, unsigned bo, unsigned bi, bool test_ct
     }
 }
 
-// The same rule as in emit.cpp.
 bool Compiler::is_spin_loop(std::uint32_t target, std::uint32_t branch) const {
-    if (branch - target > 12 * 4) return false;
-    std::uint32_t loaded = 0, addressing = 0;
-    for (std::uint32_t a = target; a <= branch; a += 4) {
+    for (std::uint32_t a = target; a <= branch; a += 4)
         if (site(a)) return false;
-        Insn i{p_.image->read32(a)};
-        Op op = gcr::decode(i);
-        switch (op) {
-        case Op::lwz: case Op::lhz: case Op::lha: case Op::lbz:
-            if (i.ra()) addressing |= 1u << i.ra();
-            loaded |= 1u << i.rd();
-            break;
-        case Op::cmpi: case Op::cmpli: case Op::cmp: case Op::cmpl:
-            break;
-        case Op::andi_rc: case Op::andis_rc:
-            loaded |= 1u << i.ra();
-            break;
-        case Op::rlwinm:
-            loaded |= 1u << i.ra();
-            break;
-        case Op::bc:
-            if (!(i.bo() & 4)) return false;
-            break;
-        case Op::b:
-            if (i.lk()) return false;
-            break;
-        default:
-            return false;
-        }
-    }
-    return (loaded & addressing) == 0;
+    return gcr::is_spin_loop(*p_.image, target, branch);
 }
 
 void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {

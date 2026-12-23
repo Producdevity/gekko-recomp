@@ -118,7 +118,6 @@ std::uint32_t pi_cause();
 std::uint32_t pi_mask();
 
 gc_ctx* current_context();
-void os_init(gc_ctx* boot);
 std::uint64_t fiber_count();
 // False on the thread's own stack.
 bool fiber_stack_range(std::uintptr_t& low, std::uintptr_t& high);

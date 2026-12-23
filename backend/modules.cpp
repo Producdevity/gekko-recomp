@@ -1,6 +1,7 @@
 #include "gcbe/modules.hpp"
 
 #include "a64_translate.hpp"
+#include "bytes.hpp"
 #include "gcbe/blob.h"
 #include "gcbe/loader.h"
 #include "gcrt/runtime.hpp"
@@ -17,9 +18,9 @@
 
 namespace gcbe {
 
-namespace {
+using gcr::be32;
 
-std::uint32_t be32(const std::uint8_t* p) { return std::uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+namespace {
 
 void put32(std::uint8_t* p, std::uint32_t v) {
     p[0] = std::uint8_t(v >> 24);

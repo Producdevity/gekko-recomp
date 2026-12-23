@@ -89,16 +89,9 @@ struct DiscInterface final : Device {
     void dma_disc(std::uint64_t offset) {
         gx_flush();   // the GP has consumed earlier commands before memory changes under them
         if (!phys_ok(mar, length)) fatal("DI DMA outside RAM: %08x+%x", mar, length);
-        if (mar < 0x3100) log("DI DMA into low memory: %08x+%x from disc %llx\n", mar, length, (unsigned long long)offset);
         if (mar < 0x3100) {
+            log("DI DMA into low memory: %08x+%x from disc %llx\n", mar, length, (unsigned long long)offset);
             log_guest_stack("DI DMA into low memory");
-            if (const char* d = std::getenv("GCRT_HEAP_DUMP")) {   // SDA offset of the current-heap pointer
-                std::uint32_t heap = read32(current_context()->r[13] + static_cast<std::uint32_t>(std::atoi(d)));
-                log("current heap %08x:\n", heap);
-                for (int i = 0; i < 0x80; i += 16)
-                    log("  +%02x: %08x %08x %08x %08x\n", i, read32(heap + i), read32(heap + i + 4), read32(heap + i + 8),
-                        read32(heap + i + 12));
-            }
         }
         watch_dma("DI read", mar, length);
         gx_before_dma(mar, length, true);

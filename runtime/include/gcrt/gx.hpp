@@ -14,7 +14,6 @@ public:
     // The first call on the GX thread, when there is one.
     virtual void attach() {}
     // Called before the CPU observes GP results (EFB reads, retraces).
-    virtual void sync() {}
     // x and y are EFB pixels.
     virtual std::uint32_t peek(bool depth, int x, int y) { (void)depth; (void)x; (void)y; return 0; }
     virtual void poke(bool depth, int x, int y, std::uint32_t value) { (void)depth; (void)x; (void)y; (void)value; }

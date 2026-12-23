@@ -1,15 +1,10 @@
 // Writes the differential test's program as a DOL and a dtk-style symbols file.
 // Usage: gc-gcbe-fuzz-gen OUT.dol OUT.symbols SEED
+#include "dol_writer.hpp"
 #include "gcbe_fuzz.hpp"
 
 #include <cstdio>
 #include <cstdlib>
-
-namespace {
-void put32(std::vector<std::uint8_t>& v, std::size_t at, gcbef::W x) {
-    v[at] = x >> 24; v[at + 1] = x >> 16; v[at + 2] = x >> 8; v[at + 3] = x;
-}
-} // namespace
 
 int main(int argc, char** argv) {
     if (argc != 4) return 2;
@@ -23,18 +18,5 @@ int main(int argc, char** argv) {
         code.insert(code.end(), fns[n].code.begin(), fns[n].code.end());
     }
     std::fclose(symbols);
-    std::vector<std::uint8_t> dol(0x100 + code.size() * 4 + 0x20, 0);
-    put32(dol, 0x00, 0x100);
-    put32(dol, 0x48, gcbef::kText);
-    put32(dol, 0x90, static_cast<gcbef::W>(code.size() * 4));
-    put32(dol, 0x1C, static_cast<gcbef::W>(0x100 + code.size() * 4));
-    put32(dol, 0x64, gcbef::kData);
-    put32(dol, 0xAC, 0x20);
-    put32(dol, 0xE0, gcbef::kText);
-    for (std::size_t i = 0; i < code.size(); ++i) put32(dol, 0x100 + i * 4, code[i]);
-    std::FILE* f = std::fopen(argv[1], "wb");
-    if (!f) return 1;
-    std::fwrite(dol.data(), 1, dol.size(), f);
-    std::fclose(f);
-    return 0;
+    return dolw::save(argv[1], dolw::image(gcbef::kText, code, gcbef::kData, dolw::Bytes(0x20))) ? 0 : 1;
 }

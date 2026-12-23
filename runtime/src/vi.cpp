@@ -109,13 +109,16 @@ struct VideoInterface final : Device {
         return found;
     }
 
+    // Whether the beam went from last_line past an interrupt's line; the frame may have wrapped since.
+    bool passed(std::uint32_t vct, std::uint32_t line) const {
+        return vct == line || (last_line <= line ? vct > last_line && vct < line : vct > last_line || vct < line);
+    }
+
     bool due(std::uint32_t line) const {
         for (int n = 0; n < 4; ++n) {
             std::uint16_t hi = regs[0x18 + n * 2];
             if (!(hi & 0x1000)) continue;
-            std::uint32_t vct = hi & 0x3FF;
-            if (last_line <= line ? (vct > last_line && vct <= line) : (vct > last_line || vct <= line)) return true;
-            if (vct == line) return true;
+            if (passed(hi & 0x3FF, line)) return true;
         }
         return false;
     }
@@ -160,10 +163,7 @@ struct VideoInterface final : Device {
         for (int n = 0; n < 4; ++n) {
             std::uint16_t& hi = regs[0x18 + n * 2];
             if (!(hi & 0x1000)) continue;
-            std::uint32_t vct = hi & 0x3FF;
-            // The frame may have wrapped since the last check.
-            bool passed = last_line <= line ? (vct > last_line && vct <= line) : (vct > last_line || vct <= line);
-            if (passed || vct == line) {
+            if (passed(hi & 0x3FF, line)) {
                 hi |= 0x8000;
                 any = true;
             }
@@ -210,9 +210,5 @@ void vi_guest_idle() {
     cancel(vi.next);
     vi.fire();
 }
-
-std::uint32_t vi_framebuffer() { return vi.framebuffer(); }
-std::uint32_t vi_framebuffer_width() { return (vi.regs[0x48 / 2] & 0x3FF) * 16; }
-bool vi_enabled() { return vi.regs[1] & 1; }
 
 } // namespace gcrt

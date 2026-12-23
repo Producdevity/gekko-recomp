@@ -465,12 +465,10 @@ struct AudioInterface final : Device {
         switch (o) {
         case 0x00: {
             std::uint32_t current = counter();
-            bool was_playing = dsp.ai_cr & AI_PSTAT;
             std::uint32_t status = (dsp.ai_cr & AI_AIINT) & ~(v & AI_AIINT);   // cleared by writing one
             dsp.ai_cr = status | (v & ~(AI_AIINT | AI_SCRESET));
             scnt_base = (v & AI_SCRESET) ? 0 : current;
-            if ((v & AI_PSTAT) && (!was_playing || (v & AI_SCRESET))) scnt_since = now_ns();
-            else if (v & AI_PSTAT) scnt_since = now_ns();
+            if (v & AI_PSTAT) scnt_since = now_ns();
             interrupts_changed();
             break;
         }

@@ -2,20 +2,14 @@
 // translate it with --no-natives and compare. Natives of a game whose DOL is not given are left out.
 // Usage: gc-natives-gen GLME01-MAIN.dol OUT.dol OUT.symbols [--sunshine GMSE01-MAIN.dol] [--wii SMNE01-MAIN.dol]
 #include "../recompiler/natives.hpp"
+#include "dol_writer.hpp"
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
-namespace {
 constexpr std::uint32_t kUnit01 = 0x804D7EC0u;   // PSMTXConcat's {0, 1} constant
-
-void put32(std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t x) {
-    v[at] = x >> 24; v[at + 1] = x >> 16; v[at + 2] = x >> 8; v[at + 3] = x;
-}
-} // namespace
 
 int main(int argc, char** argv) {
     if (argc < 4 || argc % 2) return 2;
@@ -70,21 +64,5 @@ int main(int argc, char** argv) {
         std::fprintf(symbols, "%s = .text:0x%08X; // type:function size:0x%X scope:global\n", n.name, n.address, n.length * 4);
     }
     std::fclose(symbols);
-    const std::uint8_t unit[8] = {0, 0, 0, 0, 0x3F, 0x80, 0, 0};
-    const std::size_t text0 = 0x100, data0 = text0 + placed.size() * 4;
-    std::vector<std::uint8_t> dol(data0 + sizeof unit, 0);
-    put32(dol, 0x00, static_cast<std::uint32_t>(text0));
-    put32(dol, 0x48, lo);
-    put32(dol, 0x90, static_cast<std::uint32_t>(placed.size() * 4));
-    put32(dol, 0x1C, static_cast<std::uint32_t>(data0));
-    put32(dol, 0x64, kUnit01);
-    put32(dol, 0xAC, sizeof unit);
-    put32(dol, 0xE0, lo);
-    for (std::size_t i = 0; i < placed.size(); ++i) put32(dol, text0 + i * 4, placed[i]);
-    std::memcpy(&dol[data0], unit, sizeof unit);
-    std::FILE* f = std::fopen(argv[2], "wb");
-    if (!f) return 1;
-    std::fwrite(dol.data(), 1, dol.size(), f);
-    std::fclose(f);
-    return 0;
+    return dolw::save(argv[2], dolw::image(lo, placed, kUnit01, {0, 0, 0, 0, 0x3F, 0x80, 0, 0})) ? 0 : 1;
 }

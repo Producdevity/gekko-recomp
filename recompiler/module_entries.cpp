@@ -1,5 +1,6 @@
 #include "module_entries.hpp"
 
+#include "bytes.hpp"
 #include "starlet/disc/fst.hpp"
 #include "starlet/disc/image.hpp"
 
@@ -12,8 +13,6 @@
 namespace gcr {
 
 namespace {
-
-std::uint32_t be32(const std::uint8_t* p) { return std::uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
 bool ends_with(const std::string& name, const char* suffix) {
     const std::string s(suffix);

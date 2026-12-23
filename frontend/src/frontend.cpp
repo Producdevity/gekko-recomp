@@ -1,5 +1,6 @@
 #include "gcrt/frontend.hpp"
 
+#include "gcrt/bytes.hpp"
 #include "gcrt/devices.hpp"
 #include "gcrt/gcrt.hpp"
 #include "gcrt/gx_starlet.hpp"
@@ -514,10 +515,6 @@ void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, i
 }
 
 #ifdef GCRT_WITH_GCBE
-std::uint32_t be32(const std::uint8_t* p) {
-    return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
-}
-
 void draw_progress(SDL_Window* window, double fraction) {
     int w = 0, h = 0;
     SDL_GL_GetDrawableSize(window, &w, &h);
@@ -539,11 +536,7 @@ void draw_progress(SDL_Window* window, double fraction) {
 
 // Empty when the port ships none.
 std::string shipped_program_list() {
-    char path[4096];
-    const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (size <= 0) return {};
-    const std::string exe(path, static_cast<std::size_t>(size));
-    const std::string list = exe.substr(0, exe.rfind('/') + 1) + "programs.list";
+    const std::string list = exe_dir() + "programs.list";
     return access(list.c_str(), R_OK) == 0 ? list : std::string();
 }
 
