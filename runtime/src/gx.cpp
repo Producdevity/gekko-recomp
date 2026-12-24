@@ -61,8 +61,6 @@ std::uint32_t pending_end = 0;
 
 // The GX thread.
 struct Worker {
-    // How far the guest may run ahead: about a frame of commands.
-    static constexpr std::size_t kQueueLimit = 512 * 1024;
     struct Item {
         std::vector<std::uint8_t> bytes;
         std::function<void()> task;
@@ -104,9 +102,9 @@ struct Worker {
         });
         thread.detach();
     }
-    void post(Item item) {
+    void post(Item item, std::size_t limit) {
         std::unique_lock<std::mutex> lock(mutex);
-        progress.wait(lock, [this] { return queued < kQueueLimit; });
+        progress.wait(lock, [&] { return !queued || queued + item.bytes.size() <= limit; });
         queued += item.bytes.size();
         items.push_back(std::move(item));
         work.notify_one();
@@ -128,13 +126,21 @@ struct CommandProcessor final : Device {
         regs[lo / 2 + 1] = static_cast<std::uint16_t>(v >> 16);
     }
     bool linked() const { return (regs[CP_CONTROL / 2] & (kReadEnable | kGpLink)) == (kReadEnable | kGpLink); }
+    // The end register ignores the low five bits; the SDK sets some.
+    std::uint32_t fifo_size() const { return (pair(CP_FIFO_END) & ~31u) + 32 - pair(CP_FIFO_BASE); }
+    // How far the guest may run ahead: about a frame of commands, and never past the FIFO's size, where a console's
+    // CPU waits for the GP.
+    std::size_t queue_limit() const {
+        const std::size_t size = fifo_size();
+        return std::min<std::size_t>(512 * 1024, size - std::min(size, kFeedThreshold));
+    }
     // For the linked FIFO, as far as the GX thread got, without waiting for it.
     std::uint32_t progress(unsigned lo) {
         gx_flush();
         const std::uint32_t read = gp_read.load(std::memory_order_acquire);
         if (lo == CP_FIFO_READ) return read;
-        const std::uint32_t write = pair(CP_FIFO_WRITE), size = pair(CP_FIFO_END) + 32 - pair(CP_FIFO_BASE);
-        return write >= read ? write - read : write + size - read;
+        const std::uint32_t write = pair(CP_FIFO_WRITE);
+        return write >= read ? write - read : write + fifo_size() - read;
     }
     // A high half read latches the value for the low half read after it (GXGetFifoPtrs).
     std::uint32_t latch = 0;
@@ -367,7 +373,7 @@ void gx_flush() {
         item.fifo_end = pending_end;
         item.epoch = gp_epoch.load(std::memory_order_relaxed);
         pending.reserve(kFeedThreshold + GC_GATHER_BATCH);
-        worker->post(std::move(item));
+        worker->post(std::move(item), cp.queue_limit());
     } else if (backend) {
         std::vector<std::uint8_t> bytes;
         bytes.swap(pending);
@@ -400,7 +406,7 @@ void gx_post(std::function<void()> task) {
     gx_flush();
     Worker::Item item;
     item.task = std::move(task);
-    worker->post(std::move(item));
+    worker->post(std::move(item), cp.queue_limit());
 }
 
 void gx_call(const std::function<void()>& task) {

@@ -163,7 +163,7 @@ int main() {
         gcrt::write16(0xCC000002u + lo, value >> 16);
     };
     cp_pair(0x20, base);
-    cp_pair(0x24, end);
+    cp_pair(0x24, end | 28);   // as GXInitFifoBase leaves it
     cp_pair(0x34, base);
     cp_pair(0x38, base);
     gcrt::write16(0xCC000002u, 0x11);   // GP read and link enabled
@@ -177,6 +177,31 @@ int main() {
     gcrt::gx_drain();
     check(fake.fed == 64, "queued bursts reach the backend");
     check(read_ptr() == base + 64 && distance() == 0, "read pointer catches up with the write pointer");
+    const auto burst = [] { for (int i = 0; i < 8; ++i) gcrt::write32(0xCC008000u, 0x00000000u); };
+    while (read_ptr() != end) {
+        burst();
+        gcrt::gx_drain();
+    }
+    fake.hold = true;
+    burst();
+    burst();
+    check(distance() == 64, "distance counts across the end of the FIFO");
+    std::atomic<std::uint32_t> written{64};
+    std::uint32_t stopped = 0;
+    std::thread gp([&] {
+        for (std::uint32_t seen = 0; seen != written;) {
+            seen = written;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        stopped = written;
+        fake.hold = false;
+    });
+    while (written < 0x20000) {
+        burst();
+        written += 32;
+    }
+    gp.join();
+    check(stopped > 0x8000 && stopped <= 0x10000, "the guest waits when its FIFO is full");
     if (failures) return 1;
     std::printf("gx sync: ok\n");
     return 0;
