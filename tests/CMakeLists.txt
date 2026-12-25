@@ -10,6 +10,10 @@ add_executable(gc-gx-sync-test gx_sync_run.cpp)
 target_link_libraries(gc-gx-sync-test PRIVATE gcrt)
 add_test(NAME gx_sync COMMAND gc-gx-sync-test)
 
+add_executable(gc-gx-lifetime-test gx_lifetime_run.cpp)
+target_link_libraries(gc-gx-lifetime-test PRIVATE gcrt)
+add_test(NAME gx_lifetime COMMAND gc-gx-lifetime-test)
+
 add_executable(gc-draw-rate-test draw_rate_run.cpp)
 target_link_libraries(gc-draw-rate-test PRIVATE gcrt)
 add_test(NAME draw_rate COMMAND gc-draw-rate-test)

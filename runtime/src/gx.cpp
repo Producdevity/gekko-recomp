@@ -15,6 +15,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace gcrt {
@@ -59,6 +60,25 @@ std::atomic<std::uint32_t> gp_read{0};
 std::atomic<unsigned> gp_epoch{0};
 std::uint32_t pending_end = 0;
 
+// GXDrawDone's wait ends at any finish interrupt. A console's GP raises the one before long before the game asks for the
+// next; the GX thread may not, so a finish waits while a later draw done is queued.
+std::uint64_t draw_dones = 0;     // handed over (guest thread)
+unsigned held_finishes = 0;       // guest thread
+unsigned finishes_read = 0;       // GX thread, in the current item
+void finish_read(unsigned count, std::uint64_t draw_done);
+void on_guest(std::function<void()> change);
+
+bool has_draw_done(const std::uint8_t* bytes, std::size_t size) {
+    constexpr std::uint8_t command[] = {0x61, 0x45, 0x00, 0x00, 0x02};
+    const std::uint8_t* const end = bytes + size;
+    for (const std::uint8_t* at = bytes + 1; end - at >= 4; ++at) {
+        at = static_cast<const std::uint8_t*>(std::memchr(at, command[1], end - at - 3));
+        if (!at) return false;
+        if (!std::memcmp(at - 1, command, sizeof command)) return true;
+    }
+    return false;
+}
+
 // The GX thread.
 struct Worker {
     struct Item {
@@ -66,6 +86,7 @@ struct Worker {
         std::function<void()> task;
         std::uint32_t fifo_end = 0;
         unsigned epoch = 0;
+        std::uint64_t draw_dones = 0;
     };
     std::mutex mutex;
     std::condition_variable work, progress;
@@ -79,6 +100,7 @@ struct Worker {
         thread = std::thread([this] {
             id = std::this_thread::get_id();
             backend->attach();
+            std::uint64_t draw_dones_read = 0;
             for (;;) {
                 Item item;
                 {
@@ -92,6 +114,10 @@ struct Worker {
                 else backend->feed(item.bytes.data(), item.bytes.size());
                 if (item.fifo_end && item.epoch == gp_epoch.load(std::memory_order_relaxed))
                     gp_read.store(item.fifo_end, std::memory_order_release);
+                if (finishes_read || item.draw_dones != draw_dones_read) {
+                    draw_dones_read = item.draw_dones;
+                    on_guest([count = std::exchange(finishes_read, 0), draw_dones_read] { finish_read(count, draw_dones_read); });
+                }
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     queued -= item.bytes.size();
@@ -253,6 +279,8 @@ void trace(char kind, std::uint32_t a, std::uint32_t b, std::uint32_t c, const s
 
 struct Pipe final : GatherPipe {
     std::uint32_t base = 0, end = 0, wptr = 0, wrap = 0;
+    // The last four bytes, then the next four: a command can cross bursts.
+    std::uint8_t seam[8] = {};
 
     void set_cpu_fifo(std::uint32_t b, std::uint32_t e, std::uint32_t w) override {
         if (verbosity > 3 && b != base) log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
@@ -291,7 +319,11 @@ struct Pipe final : GatherPipe {
             std::memcpy(pending.data() + n, bytes, 32 * count);
             pending_end = wptr;
             static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
-            if (pending.size() >= threshold) gx_flush();
+            std::memcpy(seam + 4, bytes, 4);
+            const bool draw_done = has_draw_done(seam, sizeof seam) || has_draw_done(bytes, 32 * count);
+            std::memcpy(seam, bytes + 32 * count - 4, 4);
+            if (draw_done) ++draw_dones;
+            if (draw_done || pending.size() >= threshold) gx_flush();
         }
     }
 };
@@ -372,6 +404,7 @@ void gx_flush() {
         item.bytes.swap(pending);
         item.fifo_end = pending_end;
         item.epoch = gp_epoch.load(std::memory_order_relaxed);
+        item.draw_dones = draw_dones;
         pending.reserve(kFeedThreshold + GC_GATHER_BATCH);
         worker->post(std::move(item), cp.queue_limit());
     } else if (backend) {
@@ -406,6 +439,7 @@ void gx_post(std::function<void()> task) {
     gx_flush();
     Worker::Item item;
     item.task = std::move(task);
+    item.draw_dones = draw_dones;
     worker->post(std::move(item), cp.queue_limit());
 }
 
@@ -485,15 +519,21 @@ void deliver(int snapshot, std::function<void()> event) {
     ordered.push_back({snapshot, now_ns() + kSnapshotWait, std::move(event)});
     pump();
 }
-} // namespace
 
-void gx_draw_done() {
-    on_guest([] {
+void finish_read(unsigned count, std::uint64_t draw_done) {
+    held_finishes += count;
+    if (draw_done != draw_dones) return;
+    for (; held_finishes; --held_finishes)
         deliver(-1, [] {
             pe.regs[5] |= PE_FINISH;
             interrupts_changed();
         });
-    });
+}
+} // namespace
+
+void gx_draw_done() {
+    if (worker && worker->on_worker()) ++finishes_read;
+    else finish_read(1, draw_dones);
 }
 
 // A token whose handler reads the EFB gets a snapshot, and its interrupt runs once the GPU has reached the token, as on
