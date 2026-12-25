@@ -90,10 +90,11 @@ int main(int argc, char** argv) {
         if (wav) std::fwrite(header, 1, 44, wav);
     }
     options.audio = [](const std::int16_t* samples, std::size_t frames, unsigned rate) {
-        if (!wav) return;
+        if (!wav) return -1;
         wav_rate = rate;
         wav_frames += frames;
         std::fwrite(samples, 4, frames, wav);
+        return -1;
     };
     static gcrt::InputScript script;
     if (const char* text = std::getenv("GCRT_INPUT")) {

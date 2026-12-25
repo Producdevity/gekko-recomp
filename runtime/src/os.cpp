@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 #include <sys/mman.h>
 #include <unordered_map>
@@ -326,6 +327,24 @@ std::atomic<std::uint64_t> idle_total_ns{0}, idle_gx_ns{0};
 IdleTime idle_time() { return {idle_total_ns.load(), idle_gx_ns.load()}; }
 
 namespace {
+thread_local Stall longest_stall;
+}
+
+void note_stall(const char* what, std::uint64_t ns) {
+    if (ns > longest_stall.ns) longest_stall = {what, ns};
+}
+
+Stall take_longest_stall() { return std::exchange(longest_stall, {}); }
+
+namespace {
+// Out of line: timing inside run_due_events or its callers would invalidate their PGO profiles.
+__attribute__((noinline)) void run_events() {
+    const std::uint64_t since = now_ns();
+    if (run_due_events()) note_stall("device events", now_ns() - since);
+}
+}
+
+namespace {
 // GCRT_IDLE_WHY=1 logs every 10 s what the guest's threads waited in, keyed by priority, wait queue and the return
 // addresses on their saved stacks.
 std::string waiting_threads() {
@@ -465,7 +484,7 @@ void hle_Nop(gc_ctx*) {}
 __attribute__((noinline)) void gc_safepoint(gc_ctx* c) {
     gc_attn = 0;
     c->attn = 0;
-    run_due_events();
+    run_events();
     deliver_pending(c);
 }
 
@@ -474,7 +493,7 @@ __attribute__((noinline)) void gc_spin(gc_ctx* c) {
     c->attn = 0;
     // Lets the GP catch up with everything submitted so far.
     gx_flush();
-    run_due_events();
+    run_events();
     vi_guest_idle();
     if (deliver_pending(c)) return;
     const std::uint64_t since = virtual_time ? 0 : now_ns();
@@ -488,7 +507,7 @@ __attribute__((noinline)) void gc_spin(gc_ctx* c) {
         if (gx) idle_gx_ns += waited;
         if (why) account_idle(waiting, waited);
     }
-    run_due_events();
+    run_events();
     deliver_pending(c);
 }
 
@@ -497,7 +516,7 @@ void gc_mtmsr(gc_ctx* c, uint32_t value) {
     gc_msr = value;
     if (!(old & MSR_EE) && (value & MSR_EE)) {
         // In host time the timer thread raises gc_attn when an event falls due.
-        if (virtual_time || gc_attn) run_due_events();
+        if (virtual_time || gc_attn) run_events();
         deliver_pending(c);
     }
 }

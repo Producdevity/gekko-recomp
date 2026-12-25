@@ -49,7 +49,10 @@ void exi_init(const std::string& saves, char game_region);
 // Stores unsaved card changes now instead of shortly after the last one.
 void memory_cards_flush();
 
-using AudioSink = std::function<void(const std::int16_t* stereo, std::size_t frames, unsigned rate)>;
+// Returns the frames queued before these, or -1 when nothing plays them.
+using AudioSink = std::function<int(const std::int16_t* stereo, std::size_t frames, unsigned rate)>;
 void dsp_init(AudioSink);
+struct AudioClock { std::uint64_t block_late_ns; int correction_ppm; };
+AudioClock audio_clock();
 
 } // namespace gcrt

@@ -45,6 +45,49 @@ void play() {
     played_to = now;
 }
 
+constexpr double kRequest = 512;
+struct DriftingDevice {
+    double ppm = 0, queued = 0, lowest = 0, missing = 0;
+    std::uint64_t next = 0;
+    void run() {
+        for (; next <= gcrt::now_ns(); next += static_cast<std::uint64_t>(kRequest / 32000 * 1e9 / (1 + ppm / 1e6))) {
+            missing += std::max(0.0, kRequest - queued);
+            queued = std::max(0.0, queued - kRequest);
+            lowest = std::min(lowest, queued);
+        }
+    }
+} device;
+bool device_on = false;
+
+void run_device(double ms) {
+    device.lowest = 1e9;
+    const std::uint64_t end = gcrt::now_ns() + static_cast<std::uint64_t>(ms * 1e6);
+    while (gcrt::now_ns() < end) {
+        run(0.25);
+        device.run();
+    }
+}
+
+void steering() {
+    device_on = true;
+    for (const double ppm : {-1000.0, 0.0, 1000.0}) {
+        device = {ppm, 1152, 0, 0, gcrt::now_ns()};
+        run_device(60000);
+        run_device(60000);
+        const double low = device.lowest / 32;
+        check(device.missing == 0, "frames missing with the device's clock off", device.missing);
+        check(low > 8 && low < 32, "lowest queue, in ms, with the device's clock off", low);
+        pass(200);
+        device.run();
+        run_device(40000);
+        device.missing = 0;
+        run_device(5000);
+        check(device.missing == 0, "frames missing after a long stall", device.missing);
+        check(device.lowest / 32 > 8 && device.lowest / 32 < 34, "lowest queue, in ms, after a long stall", device.lowest / 32);
+    }
+    device_on = false;
+}
+
 // Milliseconds of sound missing after the guest was deaf that long, every 50 ms or once.
 double missing(double deaf_ms, int times) {
     const std::uint64_t start = gcrt::now_ns(), before = frames;
@@ -67,6 +110,10 @@ int main() {
         play();
         queued += static_cast<double>(count) / 32.0;
         queued_most = std::max(queued_most, queued);
+        if (!device_on) return -1;
+        const int before = static_cast<int>(device.queued);
+        device.queued += static_cast<double>(count);
+        return before;
     });
     gcrt::write32(kAiControl, kAi32kHz);
     gcrt::write16(kAiDmaStart, 0x0010);
@@ -93,6 +140,7 @@ int main() {
         check(queued_most <= kStartMs + kMaxLagMs, "sound queued after two long stalls", queued_most);
         check(queued >= kStartMs, "sound left in the queue after two long stalls", queued);
     }
+    steering();
     check(blocks - interrupts <= 1, "blocks without an interrupt of their own", static_cast<double>(blocks - interrupts));
     if (!failures) std::printf("ai dma: ok\n");
     return failures ? 1 : 0;

@@ -83,6 +83,10 @@ bool run_due_events();
 void wait_for_event(std::uint64_t max_ns);
 // Any thread.
 void wake_guest();
+// The calling thread's longest wait on host work since the last take_longest_stall.
+struct Stall { const char* what = nullptr; std::uint64_t ns = 0; };
+void note_stall(const char* what, std::uint64_t ns);
+Stall take_longest_stall();
 // A register that changes with time was read: the spin loop has to keep polling instead of sleeping.
 void note_time_poll();
 void events_start();

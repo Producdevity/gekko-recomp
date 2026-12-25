@@ -128,16 +128,22 @@ struct Worker {
         });
         thread.detach();
     }
+    template <class Ready> void wait(std::unique_lock<std::mutex>& lock, const char* what, Ready ready) {
+        if (ready()) return;
+        const std::uint64_t since = now_ns();
+        progress.wait(lock, ready);
+        note_stall(what, now_ns() - since);
+    }
     void post(Item item, std::size_t limit) {
         std::unique_lock<std::mutex> lock(mutex);
-        progress.wait(lock, [&] { return !queued || queued + item.bytes.size() <= limit; });
+        wait(lock, "full graphics queue", [&] { return !queued || queued + item.bytes.size() <= limit; });
         queued += item.bytes.size();
         items.push_back(std::move(item));
         work.notify_one();
     }
     void drain() {
         std::unique_lock<std::mutex> lock(mutex);
-        progress.wait(lock, [this] { return items.empty() && !busy; });
+        wait(lock, "graphics", [this] { return items.empty() && !busy; });
     }
     bool on_worker() const { return std::this_thread::get_id() == id; }
 };

@@ -207,7 +207,12 @@ void unregister_functions(std::uint32_t start, std::uint32_t end) {
 void set_module_sync(std::function<void()> sync) { module_sync = std::move(sync); }
 
 static void modules_changed() {
-    if (module_sync) return module_sync();
+    if (module_sync) {
+        const std::uint64_t since = now_ns();
+        module_sync();
+        note_stall("module load", now_ns() - since);
+        return;
+    }
     static bool reported = false;
     if (!reported) log("gcrt: the game linked a REL module; this build cannot translate it\n");
     reported = true;

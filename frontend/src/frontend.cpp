@@ -32,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <condition_variable>
 #include <csignal>
 #include <cmath>
@@ -395,7 +396,21 @@ struct Display {
 struct Audio {
     starlet::host::AudioOutput output;
     bool reported = false;
-    void push(const std::int16_t* samples, std::size_t frames, unsigned rate) {
+    std::uint64_t opened = 0, last_push = 0, last_cpu = 0, short_frames = 0;
+    struct Silence {
+        std::uint64_t first = 0, last = 0, frames = 0, late_ns = 0, away_ns = 0, cpu_ns = 0;
+        Stall stall;
+    } silence;
+    static constexpr unsigned kSilenceLines = 10;
+    static constexpr std::uint64_t kSilenceOver = 250000000, kWindow = 30000000000;
+    struct Window {
+        std::uint64_t start = 0, level_sum = 0, pushes = 0;
+        std::uint64_t late_requests_before = 0, late_us_before = 0;
+        unsigned silences = 0;
+        int level_low = INT_MAX;
+    } window;
+
+    int push(const std::int16_t* samples, std::size_t frames, unsigned rate) {
         if (!output.is_open() || output.sample_rate() != rate) {
             output.close();
             output.open_push(rate);
@@ -403,8 +418,61 @@ struct Audio {
                 log("Audio: %s\n", error.c_str());
                 reported = true;
             }
+            opened = last_push = now_ns();
+            last_cpu = thread_cpu_ns();
+            short_frames = 0;
+            window = {};
+            window.start = opened;
+            silence = {};
+            take_longest_stall();
         }
+        const int queued = static_cast<int>(output.queued());
         output.write(samples, frames);
+        account(queued, frames, rate);
+        return queued;
+    }
+    void account(int queued, std::size_t frames, unsigned rate) {
+        const std::uint64_t now = now_ns(), cpu = thread_cpu_ns();
+        const AudioClock clock = audio_clock();
+        const Stall stall = take_longest_stall();
+        const auto stats = output.stats();
+        const auto ms = [rate](double count) { return count * 1000 / rate; };
+        if (stats.underrun_frames != short_frames) {
+            if (!silence.frames) silence.first = now;
+            silence.last = now;
+            silence.frames += stats.underrun_frames - short_frames;
+            short_frames = stats.underrun_frames;
+        }
+        if (silence.frames) {
+            if (clock.block_late_ns > silence.late_ns) {
+                silence.late_ns = clock.block_late_ns;
+                silence.away_ns = now - last_push;
+                silence.cpu_ns = cpu - last_cpu;
+            }
+            if (stall.ns > silence.stall.ns) silence.stall = stall;
+            if (now - silence.last > kSilenceOver) {
+                if (++window.silences <= kSilenceLines) {
+                    log("audio: %.1f ms of silence at %.1f s: block %.1f ms late (%.1f ms after the last, %.1f ms of them running), longest wait %.1f ms (%s)\n",
+                        ms(silence.frames), (silence.first - opened) / 1e9, silence.late_ns / 1e6, silence.away_ns / 1e6, silence.cpu_ns / 1e6,
+                        silence.stall.ns / 1e6, silence.stall.what ? silence.stall.what : "none");
+                }
+                silence = {};
+            }
+        }
+        last_push = now;
+        last_cpu = cpu;
+        window.level_low = std::min(window.level_low, queued);
+        window.level_sum += static_cast<std::uint64_t>(queued) + frames;
+        ++window.pushes;
+        if (now - window.start < kWindow) return;
+        log("audio: queue %.1f ms, lowest %.1f ms, clock %+d ppm, %u silences, device late %llu times (%.1f ms), %llu blocks refused in all\n",
+            ms(double(window.level_sum) / window.pushes), ms(window.level_low), clock.correction_ppm, window.silences,
+            static_cast<unsigned long long>(stats.late_requests - window.late_requests_before), (stats.late_request_us - window.late_us_before) / 1e3,
+            static_cast<unsigned long long>(stats.dropped_writes));
+        window = {};
+        window.start = now;
+        window.late_requests_before = stats.late_requests;
+        window.late_us_before = stats.late_request_us;
     }
 };
 
@@ -828,7 +896,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     options.retrace_wait = game.retrace_wait;
     options.gx = &backend;
     options.gx_thread = gx_thread;
-    options.audio = [](const std::int16_t* s, std::size_t frames, unsigned rate) { audio.push(s, frames, rate); };
+    options.audio = [](const std::int16_t* s, std::size_t frames, unsigned rate) { return audio.push(s, frames, rate); };
     options.pads = [&pads](int port) { return pads.read(port); };
 
     struct Stats {

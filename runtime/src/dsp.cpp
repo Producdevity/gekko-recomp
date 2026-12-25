@@ -54,6 +54,9 @@ enum : std::uint32_t {
 constexpr std::uint32_t kAramMode = 0x16;
 // The most a late guest catches up. After a longer stall this much sound stays queued, as extra delay.
 constexpr std::uint64_t kAiMaxLag = 60000000;
+// The H700's sound chip runs 31 to 46 ppm faster than the host's clock and would in time empty the queue.
+constexpr std::int64_t kAiQueueLow = 20000000, kAiSteerWindow = 1000000000, kAiSteerTime = 8 * kAiSteerWindow;
+constexpr std::int64_t kAiSteerMostPpm = 5000;
 
 enum BootMail : std::uint32_t {
     kIramMainAddress = 0x80F3A001, kIramLength = 0x80F3A002, kIramAddress = 0x80F3C002, kDramLength = 0x80F3B002,
@@ -343,9 +346,20 @@ struct DspInterface final : Device {
         std::uint64_t left = elapsed >= ai_period ? 0 : (ai_period - elapsed) * ai_blocks() / ai_period;
         return static_cast<std::uint32_t>(left);
     }
+    std::uint64_t ai_late = 0, ai_window = 0;
+    std::int64_t ai_low = INT64_MAX, ai_correction_ppm = 0;
+    void steer(std::uint64_t now, int queued) {
+        if (queued < 0) return;
+        ai_low = std::min(ai_low, std::int64_t(queued) * 1000000000 / rate());
+        if (now - ai_window < std::uint64_t(kAiSteerWindow)) return;
+        ai_correction_ppm = std::clamp((ai_low - kAiQueueLow) * 1000000 / kAiSteerTime, -kAiSteerMostPpm, kAiSteerMostPpm);
+        ai_window = now;
+        ai_low = INT64_MAX;
+    }
     void start_ai() {
         stop_ai();
-        ai_due = now_ns();
+        ai_due = ai_window = now_ns();
+        ai_low = INT64_MAX;
         play_block();
     }
     void stop_ai() {
@@ -359,17 +373,19 @@ struct DspInterface final : Device {
         if (verbosity > 2) log("AI DMA %08x+%x at %u Hz t=%.3f\n", address, bytes, rate(), now_ns() / 1e9);
         std::uint32_t frames = bytes / 4;
         if (!frames) return;
+        const std::uint64_t now = now_ns(), planned = ai_started + ai_period;
+        ai_late = ai_period && now > planned ? now - planned : 0;
         if (sink && phys_ok(address, bytes)) {
             gx_before_dma(address, bytes, false);
             std::vector<std::int16_t> samples(frames * 2);
             const std::uint8_t* p = phys(address);
             for (std::uint32_t i = 0; i < frames * 2; ++i)
                 samples[i] = static_cast<std::int16_t>((p[i * 2] << 8) | p[i * 2 + 1]);
-            sink(samples.data(), frames, rate());
+            steer(now, sink(samples.data(), frames, rate()));
         }
         // The DMA runs on while the guest is late. The blocks it owes follow at up to twice the rate, which leaves the
         // game time to render each one.
-        const std::uint64_t now = now_ns(), length = std::uint64_t(frames) * 1000000000ull / rate();
+        const std::uint64_t length = std::uint64_t(frames) * std::uint64_t(1000000 + ai_correction_ppm) * 1000 / rate();
         if (ai_due + kAiMaxLag < now) ai_due = now - kAiMaxLag;
         ai_due += length;
         ai_started = now;
@@ -485,6 +501,8 @@ struct AudioInterface final : Device {
 AudioInterface ai;
 
 } // namespace
+
+AudioClock audio_clock() { return {dsp.ai_late, static_cast<int>(dsp.ai_correction_ppm)}; }
 
 bool dsp_renders_inline() { return model_options().render_inline; }
 
