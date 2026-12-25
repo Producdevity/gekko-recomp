@@ -1,14 +1,14 @@
 # gekko-recomp
 
 gekko-recomp runs GameCube and Wii games natively on 64-bit Linux ARM handhelds. It translates the
-game's PowerPC code to ARM code and provides the console hardware the code expects. Graphics,
-discs and audio microcode go through [Starlet](https://github.com/Producdevity/starlet).
+game's PowerPC code to ARM code and provides the console hardware that code expects.
+[Starlet](https://github.com/Producdevity/starlet) handles graphics, discs and audio microcode.
 
-A port contains no code from the game. On first launch it translates the executable from the
-player's own disc and saves the result, so later launches start right away.
+A port contains no code from the game. The first launch translates the executable from the player's
+own disc and saves the result for later launches.
 
-[Luigi's Mansion](https://github.com/Producdevity/lm-linux-arm-port) uses it. To see how the
-translation and the runtime work, read [docs/Design.md](docs/Design.md).
+[Luigi's Mansion](https://github.com/Producdevity/lm-linux-arm-port) is built on it.
+[docs/Design.md](docs/Design.md) describes the translation and the runtime.
 
 ## Layout
 
@@ -20,7 +20,7 @@ translation and the runtime work, read [docs/Design.md](docs/Design.md).
 | `frontend/` | SDL2 and OpenGL ES 3.1 frontend shared by the ports |
 | `tests/`, `tools/` | Tests, a headless runner, disc helpers |
 
-## Building
+## Build
 
 This builds the recompiler, runtime, tests and headless runner on 64-bit ARM macOS or Linux:
 
@@ -40,7 +40,7 @@ cmake --build build/host && ctest --test-dir build/host
 
 `GCRT_SAMPLE=1` makes the headless runner sample the game's thread and name the functions it is in.
 
-## Using it in a port
+## Use in a port
 
 Add this directory with `add_subdirectory`, set `GC_FRONTEND=ON` and `STARLET_GLES=ON`, and call:
 
@@ -48,22 +48,23 @@ Add this directory with `add_subdirectory`, set `GC_FRONTEND=ON` and `STARLET_GL
 gekko_recompile(target DISC game.iso SYMBOLS symbols.txt CONFIG game.cfg)
 ```
 
-`SYMBOLS` is optional. Cross builds pass a `gekko-recomp` built for the host as `RECOMPILER`. The
-configuration directives (`hle`, `wrap`, `save_context`, `function`, `exact`, `skip`) are described
-in `recompiler/image.hpp`.
+`SYMBOLS` is optional. Cross builds pass a `gekko-recomp` built for the host as `RECOMPILER`.
+`recompiler/image.hpp` describes the configuration directives (`hle`, `wrap`, `save_context`,
+`function`, `exact`, `skip`).
 
-## Trying a new game
+## Try a new game
 
-`tools/triage.py` runs discs without any setup and reports how far each one gets: functions
-translated, frames reached, the DSP microcode and where it stopped. It uses the host build:
+`tools/triage.py` runs discs without a configuration and reports the functions translated, the
+frames reached, the DSP microcode and where each game stopped. It uses the host build:
 
 ```sh
 python3 -I tools/triage.py --bin build/host --work /tmp/triage --seconds 120 game1.iso game2.rvz
 ```
 
-The work folder gets each disc's image, log and saves, and the results in `triage.md`.
+The work folder gets each disc's translated code, log and saves, and the results in `triage.md`.
+Wii discs must be RVZ or WIA images.
 
-## Profile-guided builds
+## Profile-guided optimization
 
 1. Build an instrumented frontend with
    `-DGC_PROFILE_GENERATE=ON -DGC_PROFILE_RUNTIME=.../libclang_rt.profile-aarch64.a`.
@@ -71,7 +72,7 @@ The work folder gets each disc's image, log and saves, and the results in `triag
 3. Merge with `llvm-profdata merge -o FILE.profdata *.profraw`.
 4. Build with `-DGC_PROFILE_USE=FILE.profdata`.
 
-Game code translated on the device is not part of the profile.
+The profile doesn't cover game code translated on the device.
 
 ## Sources
 
@@ -93,6 +94,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-gekko-recomp is licensed under the GNU General Public License v3.0; see [LICENSE](LICENSE).
-It links Starlet (GPL-3.0) and, through Starlet, the Zstandard decoder (BSD). Code that
-gekko-recomp translates from a game disc remains the game's and is not covered by this license.
+GPL-3.0, see [LICENSE](LICENSE). gekko-recomp links Starlet (GPL-3.0) and, through Starlet, the
+Zstandard decoder (BSD). Code translated from a game disc stays the game's and isn't covered by this
+license.
