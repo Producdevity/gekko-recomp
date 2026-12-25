@@ -1,9 +1,8 @@
-// gcdiscover: finds the functions of a GameCube DOL without a symbol list.
+// Finds the functions of a GameCube DOL without a symbol list.
 //
 //   gcdiscover (--dol main.dol | --disc game.iso/.rvz/.wia) [--out symbols.txt] [--compare symbols.txt]
 //
-// --out writes the list in dtk symbols.txt form; --compare checks it against a reference
-// list and prints every start missing from either side.
+// --out writes dtk symbols.txt form. --compare prints every start missing from either list.
 #include "discover.hpp"
 #include "image.hpp"
 #include "module_entries.hpp"

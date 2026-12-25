@@ -39,13 +39,12 @@ void gcbe_psq_st(gc_ctx* c, uint32_t ea, uint32_t w, uint32_t i, double ps0, dou
     gc_psq_st(c, gc_mem, ea, w, i, ps0, ps1);
 }
 
-// Translated code's registers at a patched access, as gcbe_io_stub saves them.
+// Laid out as gcbe_io_stub saves them.
 struct gcbe_registers {
     std::uint64_t x[32];            // x[31]: the condition flags
     std::uint64_t v[32][2];
 };
 void gcbe_io_stub();
-// Performs the access *word, which reached a hardware register.
 void gcbe_io_access(gcbe_registers* r, const std::uint32_t* word);
 
 } // extern "C"
@@ -92,15 +91,14 @@ const Symbol kRuntime[] = {
     {"hle_DrawPass", (const void*)&hle_DrawPass}, {"hle_MapCapture", (const void*)&hle_MapCapture},
 };
 
-// An unchecked access that reaches a hardware register (Options::io_faults) faults; on_fault
-// replaces it with a branch to a stub:
-//   str x30, [sp, #-16]!; ldr x30, 1f; blr x30; ldr x30, [sp], #16; b next; .word access; 1: .quad gcbe_io_stub
+// on_fault replaces a faulting access with a branch to a stub:
+// str x30, [sp, #-16]!; ldr x30, 1f; blr x30; ldr x30, [sp], #16; b next; .word access; 1: .quad gcbe_io_stub
 constexpr std::size_t kStub = 32, kStubs = 8192;
 struct Region { std::uint8_t* code; std::size_t size; std::uint8_t* stubs; std::size_t room, used; Region* next; };
 std::atomic<Region*> regions{nullptr};   // images are never unmapped
 
 struct Access { bool load, vector; unsigned size, rt; std::uint8_t* at; std::uint32_t ea; };
-// Takes [Xn, Wm, UXTW] or an offset from a host address; false when it does not reach a hardware register.
+// Takes [Xn, Wm, UXTW] or an offset from a host address.
 bool decode_access(std::uint32_t w, const std::uint64_t* x, Access& a) {
     const unsigned rn = (w >> 5) & 31, opc = (w >> 22) & 3;
     const unsigned bytes = 1u << (w >> 30);
@@ -187,7 +185,6 @@ void watch_accesses(std::uint8_t* code, std::size_t size, std::uint8_t* stubs) {
 const void* resolve(const std::string& name) {
     for (const auto& s : kRuntime)
         if (name == s.name) return s.address;
-    // hle_ and wrap_ replacements may be in the port's own sources.
     return dlsym(RTLD_DEFAULT, name.c_str());
 }
 
@@ -232,7 +229,6 @@ asm(".text\n.p2align 2\n.globl " GCBE_NAME(gcbe_io_stub) "\n" GCBE_NAME(gcbe_io_
 extern "C" void gcbe_io_access(gcbe_registers* r, const std::uint32_t* word) {
     Access a;
     if (!decode_access(*word, r->x, a)) {
-        // The pointer varies: this time it is in memory.
         std::uint64_t* value = a.vector ? r->v[a.rt] : &r->x[a.rt];
         std::uint64_t zero = 0;
         if (!a.vector && a.rt == 31) value = &zero;

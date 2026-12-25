@@ -29,7 +29,7 @@ struct Xfb {
 std::map<std::uint32_t, Xfb> xfbs;
 std::uint32_t last_drawn_xfb = 0;
 
-// GX addresses are physical, and main memory already holds big-endian bytes.
+// GX addresses are physical.
 struct RamReader final : sg::MemoryReader {
     bool copy(std::uint32_t address, std::uint8_t* destination, std::size_t size) override {
         if (!phys_ok(address, static_cast<std::uint32_t>(size))) return false;
@@ -61,7 +61,7 @@ struct RamReader final : sg::MemoryReader {
 };
 
 // Never draws two frames in a row, which would keep a game that fell below 40 slow. A frame draws once 3/4 of the gap
-// has passed since the last drawn one began, so a game at 60 draws every second frame at a rate of 30.
+// has passed, so a game at 60 draws every second frame at a rate of 30.
 std::uint64_t draw_gap_ns = 0;
 struct DrawRate {
     bool drawing = true;
@@ -127,8 +127,8 @@ struct Sink final : sg::CommandSink {
         return true;
     }
     bool invalidate_vertices() override { return true; }
-    // TX_SETMODE0: Luigi's Mansion's 2001 SDK leaves 0xF80000 in unused maps. The hardware ignores bits 17-18 and 22-23,
-    // and samples the unused anisotropy value 3 as 4x.
+    // TX_SETMODE0: Luigi's Mansion's 2001 SDK leaves 0xF80000 in unused maps. The hardware ignores bits 17-18 and
+    // 22-23, and samples the unused anisotropy value 3 as 4x.
     bool filter_bp(const sg::State&, std::uint8_t address, std::uint32_t& value) override {
         if (address == kDrawPassBp) {
             if ((value & ~1u) != kDrawPass) return true;
@@ -202,7 +202,7 @@ struct Backend final : GxBackend {
         sink.skip_draws = options.skip_draws;
         draw_gap_ns = options.draw_rate ? 1000000000ull / options.draw_rate : 0;
     }
-    // At the first bytes: the backend exists before boot() knows which console the disc is for.
+    // The backend exists before boot() knows which console the disc is for.
     void make_decoder() {
         sg::Limits limits;
         limits.merge_primitives = options.merge_primitives;

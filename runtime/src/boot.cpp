@@ -1,5 +1,4 @@
-// What the IPL and the disc's apploader leave in memory, after YAGCD's low-memory map and the SDK's OSBootInfo
-// and BI2. wii/boot.cpp adds what a Wii's system menu and IOS leave.
+// Low memory as the IPL and the apploader leave it, after YAGCD and the SDK's OSBootInfo and BI2.
 #include "gcrt/bytes.hpp"
 #include "gcrt/gcrt.hpp"
 #include "gcrt/io.hpp"
@@ -89,7 +88,7 @@ bool boot(const BootOptions& options, std::string& error) {
     io_init();
     di_init();
 
-    // The files are in a Wii disc's DATA partition, which stores offsets and sizes divided by 4.
+    // A Wii disc's DATA partition stores offsets and sizes divided by 4.
     const Reader read = wii() ? partition_read : disc_read;
     const unsigned shift = wii() ? 2 : 0;
     std::uint8_t disc[0x440];

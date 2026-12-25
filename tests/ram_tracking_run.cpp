@@ -64,8 +64,7 @@ int main() {
     check(gcrt::ram_tracking_faults() == faults + 4, "one fault per protected page");
     for (std::uint32_t k = 0; k < 4; ++k) check(gcrt::ram_range_generation(c + k * page, 4) > g5, "every page of a mixed range advances");
 
-    // Written between three queries in a row, a page is left unprotected until 65536 queries have passed: no generation, so
-    // callers compare bytes, and no faults.
+    // Written between three queries in a row, a page stays unprotected for 65536 queries: no generation and no faults.
     const std::uint32_t d = 0x00400000u;
     for (int k = 0; k < 3; ++k) {
         check(gcrt::ram_range_generation(d, 16) != 0, "a written page keeps a generation at first");

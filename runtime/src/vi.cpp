@@ -1,7 +1,7 @@
-// The beam runs on the host clock and each enabled display interrupt fires when it reaches its line.
-// With a retrace wait site (BootOptions::retrace_wait, or GCRT_VI_WAIT=hex) the retrace slips: one that falls due
-// while no guest thread sleeps there is held until one does, at most kHoldFields longer, and shorter frames
-// after it make up the delay. A frame that overruns then costs its overrun instead of a whole field.
+// The beam runs on the host clock and each enabled display interrupt fires when it reaches its line. With a retrace
+// wait site (BootOptions::retrace_wait, or GCRT_VI_WAIT=hex) a retrace that falls due while no guest thread sleeps
+// there is held until one does, at most kHoldFields longer, and the next frames make up the delay. A late frame then
+// costs its overrun instead of a whole field.
 // GCRT_VI=lock and virtual time turn this off.
 #include "gcrt/devices.hpp"
 #include "gcrt/os_thread.hpp"
@@ -26,8 +26,8 @@ struct VideoInterface final : Device {
     RetraceHook hook;
     std::uint32_t wait_site = 0;   // nonzero: slip
     bool held = false;
-    // When a due retrace last found the guest at wait_site. Retraces are held only within two frames of it,
-    // so a screen that waits elsewhere stays on the clock.
+    // When a due retrace last found the guest at wait_site. Retraces are held only within two frames of it, so a screen
+    // that waits elsewhere stays on the clock.
     std::uint64_t seen_waiting = 0;
     // For guest threads that stay busy; otherwise vi_guest_idle ends the hold.
     static constexpr std::uint64_t kPollNs = 1000000;
@@ -109,7 +109,7 @@ struct VideoInterface final : Device {
         return found;
     }
 
-    // Whether the beam went from last_line past an interrupt's line; the frame may have wrapped since.
+    // The frame may have wrapped since last_line.
     bool passed(std::uint32_t vct, std::uint32_t line) const {
         return vct == line || (last_line <= line ? vct > last_line && vct < line : vct > last_line || vct < line);
     }

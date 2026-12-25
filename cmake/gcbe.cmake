@@ -63,7 +63,7 @@ if(GC_TESTS AND TARGET gc-ppc-gen)
     target_link_libraries(gc-ppc-tests-gcbe PRIVATE gcbe_loader)
     target_compile_definitions(gc-ppc-tests-gcbe PRIVATE GCRT_TRANSLATED)
     add_dependencies(gc-ppc-tests-gcbe gcbe_ppc_image)
-    # The loader has to refuse the second image, made for the other layout.
+    # The loader must refuse the second image, made for the other layout.
     gcbe_add_layout_tests(ppc_instructions_gcbe
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests.gcbe;${gcbe_ppc}/tests-base.gcbe"
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests-base.gcbe;${gcbe_ppc}/tests.gcbe")

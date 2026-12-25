@@ -12,15 +12,15 @@
 namespace gcbe {
 
 struct Options {
-    bool virtual_time = false;   // count loop back-edges as guest time (GC_VIRTUAL_TIME)
-    // An access that reaches a hardware register faults and the loader patches it into a call
-    // (gcbe_io_access). Off: every access that could reach one is checked first.
+    bool virtual_time = false;   // count loop back-edges as guest time
+    // An access that reaches a hardware register faults and is patched (gcbe_io_access). Off: each access that could is
+    // checked.
     bool io_faults = true;
-    bool discovered = false;     // functions found in the DOL (GCBE_FLAG_DISCOVERED)
-    // Guest addresses are host addresses (gcrt::memory_zero_based). Off: x28 holds the guest memory base.
+    bool discovered = false;     // functions found in the DOL
+    // Guest addresses are host addresses. Off: x28 holds the guest memory base.
     bool zero_mem = true;
-    // Sorted addresses a REL module's link rewrites (gcbe::RelocSite): the code reads the word from
-    // guest memory when it runs, so the translation survives a new link.
+    // Sorted addresses a REL module's link rewrites. Their words are read from guest memory at run time, so the
+    // translation survives a new link.
     std::vector<std::uint32_t> sites;
 };
 

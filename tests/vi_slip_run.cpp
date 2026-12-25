@@ -1,4 +1,4 @@
-// A frame that overruns costs only the overrun, and shorter frames after it catch up without passing the display's rate.
+// A frame that overruns costs only the overrun; shorter frames after it catch up without passing the display's rate.
 #include "gcrt/devices.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/os_thread.hpp"
@@ -65,7 +65,7 @@ int main() {
     gcrt::write32(kFrames + 0x20, kFrames + 0x40);
     gcrt::write32(kFrames + 0x44, kWaitSite);
 
-    // The retrace does not slip on the virtual clock, so that starts after vi_init: pass() is the time.
+    // The retrace does not slip on the virtual clock, so that starts after vi_init.
     gcrt::vi_init([](std::uint32_t, std::uint64_t) {
         ++retraces;
         pass(hook_ms);

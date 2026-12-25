@@ -1,5 +1,5 @@
-// Callbacks run on the guest thread from safepoints. A timer thread raises gc_attn when the earliest event
-// falls due, so running guest code stops at its next loop back-edge.
+// Callbacks run on the guest thread from safepoints. A timer thread raises gc_attn when the earliest event is due, so
+// running guest code stops at its next loop back-edge.
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
@@ -19,9 +19,9 @@ struct Pending {
 };
 std::mutex mu;
 std::condition_variable guest_cv, timer_cv;
-// Latest first, so the next event is at the back; equal times run in scheduling order.
+// Latest first; equal times run in scheduling order.
 std::vector<Pending> queue;
-// queue.back().when, or ~0 when empty: lets run_due_events check without the lock.
+// queue.back().when, or ~0 when empty: run_due_events checks it without the lock.
 std::atomic<std::uint64_t> next_due{~0ull};
 EventId next_id = 1;
 // When the timer thread wakes by itself; only an earlier event has to notify it.
@@ -44,7 +44,6 @@ void timer_main() {
         if (now >= when) {
             raise_attention();
             guest_cv.notify_all();
-            // The guest takes due events at its next safepoint.
             timer_target = now + 500000;
             timer_cv.wait_for(lock, std::chrono::microseconds(500));
         } else {
@@ -122,7 +121,6 @@ void wait_for_event(std::uint64_t max_ns) {
         return;
     }
     if (virtual_time) {
-        // Every guest thread waits.
         std::uint64_t to = now_ns() + max_ns;
         {
             std::lock_guard<std::mutex> lock(mu);

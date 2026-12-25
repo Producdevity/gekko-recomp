@@ -1,5 +1,4 @@
-// Function discovery on a small DOL, and the readers of REL modules and their LZ compression. A label's comment says what
-// its code stands for.
+// Function discovery on a small DOL, and the readers of REL modules and their LZ compression.
 #include "discover.hpp"
 #include "dol_writer.hpp"
 #include "module_entries.hpp"
@@ -137,7 +136,7 @@ bool check_rel() {
         std::printf("FAIL rel version 0 accepted\n");
         return false;
     }
-    // 100000 imports sharing one list, the last two starting inside it: each relocation read once.
+    // 100000 imports sharing one list, the last two starting inside it: each relocation must be read once.
     constexpr std::size_t kImports = 100000, kList = 0x40 + 8 * kImports;
     std::vector<std::uint8_t> shared(kList + 0x20, 0);
     put32(shared, 0x0C, 1);

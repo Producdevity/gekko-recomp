@@ -1,5 +1,5 @@
-// What the system menu, the apploader and IOS leave before the DOL's entry point, after WiiBrew's Memory Map page.
-// IOS is starlet::ios, reached through Hollywood's IPC registers.
+// Memory as the system menu, the apploader and IOS leave it, after WiiBrew's Memory Map page. IOS is starlet::ios,
+// reached through Hollywood's IPC registers.
 #include "wii/wii.hpp"
 
 #include "gcrt/bytes.hpp"

@@ -1,6 +1,6 @@
-// Layout and IPC handshake after WiiBrew's Hardware/IPC and Hardware/Hollywood Registers pages.
-// The PPC writes a request's physical address to PPCMSG and sets X1. IOS acknowledges with Y2, and passes the finished
-// request's address in ARMMSG with Y1. The PPC clears Y1 or Y2 by writing 1 to them, and sets X2 after reading a reply.
+// After WiiBrew's Hardware/IPC and Hardware/Hollywood Registers pages. The PPC writes a request's physical address to
+// PPCMSG and sets X1. IOS acknowledges with Y2, and passes the finished request's address in ARMMSG with Y1. The PPC
+// clears Y1 or Y2 by writing 1 to them, and sets X2 after reading a reply.
 #include "wii/hollywood.hpp"
 
 #include "gcrt/runtime.hpp"

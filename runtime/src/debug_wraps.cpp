@@ -1,4 +1,4 @@
-// Development: the configuration's `wrap` directives observe guest calls through these without changing them.
+// Development: the configuration's `wrap` directives observe guest calls through these.
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
@@ -26,8 +26,8 @@ std::uint32_t call_guest(gc_ctx* c, std::uint32_t function, std::uint32_t r3) {
 
 extern "C" {
 
-// JSystem's alloc(size, alignment): logs failures with the current JKRHeap (GCRT_HEAP_SDA: SDA offset of its
-// pointer) and its free sizes (vtable +36, +40).
+// JSystem's alloc(size, alignment): logs failures with the current JKRHeap (GCRT_HEAP_SDA: its pointer's SDA offset)
+// and its free sizes (vtable +36, +40).
 void wrap_TraceAlloc(gc_ctx* c, gc_func original) {
     std::uint32_t size = c->r[3], align = c->r[4];
     original(c);
@@ -69,7 +69,7 @@ void wrap_TraceAlloc(gc_ctx* c, gc_func original) {
     c->r[3] = result;
 }
 
-} // extern "C"
+}
 
 namespace {
 // The bytes in a JKRExpHeap's free (+0x74) and used (+0x7C) lists, headers included.
@@ -104,7 +104,7 @@ void wrap_HeapCheck(gc_ctx* c, gc_func original) {
         log_guest_stack("  heap call");
     }
 }
-} // extern "C"
+}
 
 namespace gcrt {
 // Every retrace with GCRT_HEAP_MONITOR=HEAP: logs the first frame in which the heap's lists stop covering it.
@@ -133,8 +133,8 @@ void heap_monitor() {
 } // namespace gcrt
 
 namespace {
-// Mask words from 0x10, back-references (u16: count:4 distance:12) from the link table, literal bytes and
-// long counts from the chunk table.
+// Mask words from 0x10, back-references (u16: count:4 distance:12) from the link table, literals and long counts from
+// the chunk table.
 std::vector<std::uint8_t> yay0(std::uint32_t src, std::uint32_t& consumed_links) {
     std::uint32_t size = read32(src + 4), links = src + read32(src + 8), chunks = src + read32(src + 12);
     std::vector<std::uint8_t> out;
@@ -233,8 +233,8 @@ std::uint32_t watched_heap() {
 } // namespace
 
 extern "C" {
-// JKRExpHeap::alloc(heap, size, align) and free(heap, ptr) with GCRT_HEAP_LOG=HEAP: logs blocks of 64 KiB or
-// more, and the live set when an allocation fails.
+// JKRExpHeap::alloc(heap, size, align) and free(heap, ptr) with GCRT_HEAP_LOG=HEAP: logs blocks of 64 KiB or more, and
+// the live set when an allocation fails.
 void wrap_HeapAlloc(gc_ctx* c, gc_func original) {
     std::uint32_t heap = c->r[3], size = c->r[4], lr = c->lr;
     original(c);
@@ -261,4 +261,4 @@ void wrap_HeapFree(gc_ctx* c, gc_func original) {
     if (it->second.size >= 0x10000) log("heap -%08x %7x from %08x at %.2fs\n", ptr, it->second.size, lr, (now_ns() - boot) / 1e9);
     live.erase(it);
 }
-} // extern "C"
+}

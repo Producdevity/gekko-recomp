@@ -40,7 +40,7 @@ public:
     void log(const char* line) override { std::printf("%s\n", line); }
 } host;
 
-// Events that run schedule more, so this takes several passes.
+// Events schedule more events, so this takes several passes.
 void run_for(std::uint64_t ns) {
     for (int pass = 0; pass < 8; ++pass) {
         gcrt::advance_virtual_time(gcrt::now_ns() + ns);

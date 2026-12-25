@@ -29,7 +29,7 @@ void add_call_targets(const Image& image, std::vector<Function>& functions) {
                 bool external = target < f.start || target >= f.end;
                 if (!(i.lk() || external) || (i.lk() && target == pc + 4)) continue;
                 if (starts.count(target) || !image.in_text(target)) continue;
-                // Inside another function: a second entry running to that function's end.
+                // A second entry running to the enclosing function's end.
                 auto next = starts.upper_bound(target);
                 std::uint32_t end = next == starts.end() ? target + 4 : next->first;
                 if (next != starts.begin()) {

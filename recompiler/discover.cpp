@@ -68,10 +68,9 @@ std::uint32_t branch_target(Insn i, Op op, std::uint32_t pc) {
     return i.aa() ? static_cast<std::uint32_t>(i.bd()) : pc + i.bd();
 }
 
-// What a GPR holds, as far as jump tables and code addresses need it.
 struct Value {
     enum Kind : std::uint8_t { unknown, constant, indexed, loaded } kind = unknown;
-    std::uint32_t v = 0;   // constant; base of an indexed address; table of a loaded entry
+    std::uint32_t v = 0;   // constant, base of an indexed address, or table of a loaded entry
 };
 
 class Discovery {
@@ -81,14 +80,14 @@ public:
     void add_module_entries(const std::vector<ModuleEntry>& entries) {
         for (const auto& e : entries) {
             if (e.call) module_calls_.push_back(e.address);
-            else if (!(e.address & 3) && image_.in_text(e.address)) pointers_.push_back({0, e.address});   // held in a module, no data word
+            else if (!(e.address & 3) && image_.in_text(e.address)) pointers_.push_back({0, e.address});   // a module holds the address, so no data word does
         }
     }
 
 private:
     struct Extent {
         std::uint32_t end = 0;
-        bool valid = true;      // no invalid instruction reached
+        bool valid = true;
         bool complete = true;   // every indirect jump inside a stack frame resolved
         bool cond_return = false;
         std::size_t found_from = 0, found_to = 0;   // range in found_
@@ -128,13 +127,11 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pointers_;   // data word, text address it holds
     std::vector<std::uint32_t> module_calls_;
 
-    // Per round.
     std::set<std::uint32_t> table_words_;
     std::vector<std::pair<std::uint32_t, Found>> found_;
     std::vector<std::uint32_t> new_labels_, new_table_words_, crossed_;
     DiscoveryStats round_;
 
-    // Per analysis.
     std::uint32_t start_ = 0, limit_ = 0, epoch_ = 0;
     Extent cur_;
     std::vector<std::uint32_t> stamp_;
@@ -258,8 +255,8 @@ void Discovery::track(Insn i, Op op, Regs& r) {
     }
 }
 
-// Register values follow the first path that reaches a block: MWCC loads a jump table's
-// base into a saved register once, often blocks away from the bctr.
+// Register values follow the first path that reaches a block: MWCC loads a jump table's base into a saved register
+// once, often blocks away from the bctr.
 void Discovery::walk(std::uint32_t pc, Regs r) {
     for (;; pc += 4) {
         if (pc >= limit_ || seen(pc)) return;
@@ -306,7 +303,7 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
                 continue;
             }
             if (r.frame) {
-                // A tail call would have released the stack frame, so this is a jump table not found.
+                // A tail call would have released the stack frame.
                 ++round_.unresolved_jumps;
                 cur_.complete = false;
                 continue;
@@ -332,7 +329,7 @@ void Discovery::branch(std::uint32_t t, const Regs& r) {
     else later_.push_back(t);
 }
 
-// No tail call jumps past weak starts to no start, or from inside a stack frame: those are labels.
+// Such targets are labels, not tail calls.
 void Discovery::leave(std::uint32_t t, bool frame) {
     if (!image_.in_text(t)) return;
     if (t >= limit_ && (frame || !starts_.count(t))) {
@@ -345,7 +342,7 @@ void Discovery::leave(std::uint32_t t, bool frame) {
     found_.push_back({t, Found::tail});
 }
 
-// A frameless branch past the end is a tail call across zero padding or to a frame setup.
+// A tail call may cross zero padding or go to a frame setup.
 bool Discovery::beyond_end_is_tail(std::uint32_t t) const {
     if (is_prologue(word(t))) return true;
     for (std::uint32_t a = cur_.end; a < t; a += 4) {
@@ -414,8 +411,8 @@ Discovery::Extent Discovery::analyze(std::uint32_t start) {
         if (t >= cur_.end && beyond_end_is_tail(t)) found_.push_back({t, Found::tail});
         else work_.push_back({t, Regs{}});
     }
-    // MWCC can leave unreachable words at a function's end: a nop after rfi, a branch back
-    // into the function, and a blr after a conditional return or such a branch.
+    // MWCC can leave unreachable words at a function's end: a nop after rfi, a branch back into the function, and a blr
+    // after a conditional return or such a branch.
     auto back = [&](std::uint32_t a) {
         Insn i{word(a)};
         if (decode(i) != Op::b || i.lk() || i.aa()) return false;
@@ -501,8 +498,7 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         if (with_pointers && removed.empty())
             for (const auto& [w, t] : pointers_)
                 if (!table_words_.count(w)) changed |= add(t, Found::pointer);
-        // Unreached code after a function, else the next frame setup after a flow end. Analysed
-        // at once: the loop then sees the gap after it.
+        // Unreached code after a function, else the next frame setup after a flow end.
         for (auto it = extents.begin(); it != extents.end(); ++it) {
             const Extent& e = it->second;
             if (!e.complete || !e.valid || suspect.count(it->first)) continue;

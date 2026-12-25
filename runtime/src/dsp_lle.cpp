@@ -34,8 +34,8 @@ namespace {
 constexpr std::uint64_t kDspHz = 81000000;   // CPU clock / 6
 constexpr std::uint64_t kSliceNs = 250000;
 
-// Pairs mails in order, interrupts per render command, and each word DMAed to main memory by address, in order.
-// The CPU's mails are split into commands as Luigi's Mansion's microcode reads them.
+// Pairs mails in order, interrupts per render command, and DMAed words by address, in order. The CPU's mails are split
+// into commands as Luigi's Mansion's microcode reads them.
 class Comparison {
 public:
     explicit Comparison(std::FILE* out) : out_(out) {}
@@ -263,7 +263,6 @@ private:
         }
     }
 
-    // Drops what is still unpaired from frames up to `last`, then reports them.
     void flush(u64 last) {
         for (int side = 0; side < 2; ++side) {
             for (auto it = pending_[side].begin(); it != pending_[side].end();) {
@@ -384,7 +383,7 @@ public:
         u64 owed = target - cycles_;
         cycles_ = target;
         DSPReplay::time_base = target;
-        // The interpreter returns early from idle loops, as in Dolphin: the rest is idle.
+        // The interpreter returns early from idle loops: the rest is idle.
         if (!watch_.empty()) {
             cycles_ -= owed;
             while (owed--) step();
@@ -441,7 +440,7 @@ public:
     }
     void model_interrupt() override { compare_->model_interrupt(); }
     void model_dma(u32 address, const u16* words, u32 count) override { compare_->model_dma(address, words, count); }
-    // Steps the LLE to the model's probe point, past guest time if needed; the model then continues from its data memory.
+    // Steps the LLE to the model's probe point, past guest time if needed; the model continues from its data memory.
     void model_checkpoint(u16* dram) override {
         if (!probing_) return;
         ++model_points_;

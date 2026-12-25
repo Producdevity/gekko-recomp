@@ -19,16 +19,14 @@ inline void press_triggers(PadState& pad) {
     if (pad.buttons & PAD_R) pad.trigger_r = 255;
 }
 
-// "SECONDS:buttons[,SECONDS:buttons...]", each entry held until the next: names joined by '+' from
-// a b x y start z l r up down left right, sleft sright sup sdown (main stick), cleft cright cup cdown
-// (C stick), or '-' for none.
+// "SECONDS:buttons[,SECONDS:buttons...]", each entry held until the next: names joined by '+' from a b x y start z l r
+// up down left right, sleft sright sup sdown (main stick), cleft cright cup cdown (C stick), or '-' for none.
 class InputScript {
 public:
     bool parse(const std::string& text, std::string& error);
     bool active() const { return !steps_.empty(); }
-    // Times are seconds since boot.
+    // Seconds since boot.
     std::uint16_t buttons(double seconds) const;
-    // Adds the scripted buttons and, while the script pushes them, the sticks.
     void apply(double seconds, PadState& pad) const;
 
 private:

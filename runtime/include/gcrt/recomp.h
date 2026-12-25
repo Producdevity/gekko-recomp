@@ -12,8 +12,7 @@
 extern "C" {
 #endif
 
-/* One guest thread's registers. Recompiled functions keep them in locals and synchronise at calls
-   and returns. */
+/* One guest thread's registers. Recompiled functions keep them in locals and synchronise at calls and returns. */
 typedef struct gc_ctx {
     uint32_t r[32];
     double f[32];      /* ps0 */
@@ -23,8 +22,7 @@ typedef struct gc_ctx {
     uint8_t ca, so, ov, bc;
     uint32_t fpscr;
     uint32_t gqr[8];
-    /* For translated code, which holds the context in a register: gc_mem and, for the running context, a
-       copy of gc_attn. */
+    /* For translated code: gc_mem and, for the running context, a copy of gc_attn. */
     uint8_t* mem;
     volatile uint32_t attn;
 } gc_ctx;
@@ -45,8 +43,8 @@ extern uint8_t* gc_mem;
 extern volatile uint32_t gc_attn;
 extern uint32_t gc_sr[16];
 
-/* The write-gather pipe: stores to 0xCC008000 append big-endian bytes. The runtime takes the complete
-   32-byte bursts at GC_GATHER_BATCH bytes and before any other hardware access. */
+/* The write-gather pipe: stores to 0xCC008000 append big-endian bytes. The runtime takes complete 32-byte bursts at
+   GC_GATHER_BATCH bytes and before any other hardware access. */
 #define GC_GATHER_BATCH 256u
 /* The most bytes translated code stores before it updates fill. */
 #define GC_GATHER_RUN 72u
@@ -54,7 +52,7 @@ typedef struct gc_gather {
     uint8_t bytes[GC_GATHER_BATCH + GC_GATHER_RUN];
     uint32_t fill;                        /* below GC_GATHER_BATCH between stores */
 } gc_gather;
-/* Reached through one register by translated code; the gather bytes come first. */
+/* Translated code reaches it through one register; the gather bytes must come first. */
 typedef struct gc_hot_state {
     gc_gather gp;
     uint32_t msr;
@@ -78,9 +76,9 @@ void gc_sc(gc_ctx*);
 void gc_rfi(gc_ctx*, uint32_t pc);
 void gc_trap(gc_ctx*, uint32_t pc);
 void gc_illegal(gc_ctx*, uint32_t pc, uint32_t word);
-/* A REL module's branch to another module, as its word reads now; the translated code has set LR for bl. */
+/* A REL module's branch to another module, read from its word at run time; translated code has set LR for bl. */
 void gc_call_site(gc_ctx*, uint32_t pc);
-/* Runtime replacements of recognised SDK functions (recompiler/natives.hpp). */
+/* Replacements of SDK functions (recompiler/natives.hpp). */
 void hle_Nop(gc_ctx*);
 void hle_PSMTXConcat(gc_ctx*);
 void hle_PSVECAdd(gc_ctx*);
@@ -108,8 +106,8 @@ void hle_AuxFxEnter(gc_ctx*, uint32_t);
 void hle_DrawPass(gc_ctx*);
 void hle_MapCapture(gc_ctx*);
 void gc_bad_return(uint32_t pc, uint32_t lr, uint32_t expected);
-/* Resume points for OSSaveContext and gcsetjmp call sites: gcrt_setjmp returns 0, then the nonzero
-   value given to gcrt_longjmp, which the call site takes as r3. */
+/* For OSSaveContext and gcsetjmp call sites: gcrt_setjmp returns 0, then the nonzero value given to gcrt_longjmp,
+   which the call site takes as r3. */
 typedef struct gc_jmp { uint64_t words[22]; } gc_jmp;
 int gcrt_setjmp(gc_jmp*) __attribute__((returns_twice));
 void gcrt_longjmp(gc_jmp*, int value) __attribute__((noreturn));
@@ -126,8 +124,7 @@ void gc_io_write64(uint32_t, uint64_t);
 
 #define GC_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
-/* Loop back-edges. With GC_VIRTUAL_TIME each is a step of guest time, and the runtime stops at the
-   step its next event is due. */
+/* Loop back-edges. With GC_VIRTUAL_TIME each is a step of guest time. */
 #ifdef GC_VIRTUAL_TIME
 #define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn | (++gc_steps >= gc_step_deadline))) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
 #else
@@ -142,7 +139,7 @@ static inline uint32_t gc_rotl(uint32_t x, uint32_t n) { return x << (n & 31) | 
 #define GC_CHECK_RETURN(pc, lr, expected) ((void)0)
 #endif
 
-/* With GC_WATCH, guest stores into [gc_watch_lo, gc_watch_hi) (physical) are reported. */
+/* With GC_WATCH, guest stores into physical [gc_watch_lo, gc_watch_hi) are reported. */
 extern uint32_t gc_watch_lo, gc_watch_hi;
 void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
 #ifdef GC_WATCH
@@ -151,8 +148,8 @@ void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
 #define GC_WATCH_STORE(ea, size, v) ((void)0)
 #endif
 
-/* Hardware registers (0xCC000000, a Wii's 0xCD000000) and the EFB (0xC8000000) are the only mapped
-   addresses with bit 27 set. */
+/* Hardware registers (0xCC000000, a Wii's 0xCD000000) and the EFB (0xC8000000) are the only mapped addresses with
+   bit 27 set. */
 static inline int gc_is_io(uint32_t ea) { return (ea & 0x08000000u) != 0; }
 
 void gc_gather_burst(void);
@@ -224,8 +221,7 @@ static inline uint64_t gc_d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return 
 static inline double gc_u2d(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 static inline double gc_rs(double x) { return (double)(float)x; }
 
-/* -(a * c + b), negated last: AArch64's FNMADD, which compilers choose otherwise, negates the
-   operands and returns +0 where the PowerPC returns -0. */
+/* -(a * c + b), negated last: AArch64's FNMADD negates the operands and returns +0 where the PowerPC returns -0. */
 static inline double gc_fnma(double a, double c, double b) {
     double r = __builtin_fma(a, c, b);
 #if defined(__aarch64__)
@@ -276,9 +272,8 @@ static inline void gc_dcbz(uint8_t* m, uint32_t ea) {
 }
 static inline void gc_dcbz_l(uint8_t* m, uint32_t ea) { gc_dcbz(m, ea); }
 
-/* Paired-single quantized loads and stores (GQR types 0 float, 4 u8, 5 u16, 6 s8, 7 s16).
- * Values convert through Starlet's gqr.h; memory goes through the accessors above, so the
- * write-gather pipe and MMIO still see quantized stores. Reserved types 1-3 move float bits. */
+/* Paired-single quantized loads and stores (GQR types 0 float, 4 u8, 5 u16, 6 s8, 7 s16). Reserved types 1-3 move
+   float bits. */
 static inline double gc_dequantize(uint32_t gqr, uint32_t type, uint32_t raw) {
     if (type < 4) return (double)gc_u2f(raw);
     const uint8_t b[2] = {(uint8_t)(raw >> 8), (uint8_t)raw};

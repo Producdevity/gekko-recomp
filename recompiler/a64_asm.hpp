@@ -13,7 +13,7 @@ inline Cond invert(Cond c) { return static_cast<Cond>(c ^ 1); }
 constexpr unsigned ZR = 31, SP = 31;
 constexpr unsigned FP = 29, LR = 30;
 
-// The bitmask immediate of logical instructions; false when value has no encoding.
+// False when value has no encoding.
 inline bool bitmask_imm(std::uint64_t value, unsigned width, unsigned& n, unsigned& immr, unsigned& imms) {
     if (width == 32) value = (value & 0xFFFFFFFFull) | (value << 32);
     if (value == 0 || value == ~0ull) return false;
@@ -65,7 +65,6 @@ public:
     void emit(std::uint32_t w) { code.push_back(w); }
     void patch(std::size_t at, std::uint32_t w) { code[at] = w; }
 
-    // shift: imm12 is shifted left by 12.
     void addsub_imm(bool x, bool sub, bool flags, unsigned rd, unsigned rn, unsigned imm12, bool shift = false) {
         emit((x ? 1u << 31 : 0) | (sub ? 1u << 30 : 0) | (flags ? 1u << 29 : 0) | 0x11000000u | (shift ? 1u << 22 : 0) |
              (imm12 << 10) | (rn << 5) | rd);
@@ -74,7 +73,7 @@ public:
     void sub_imm(unsigned rd, unsigned rn, unsigned imm, bool x = false) { addsub_imm(x, true, false, rd, rn, imm); }
     void cmp_imm(unsigned rn, unsigned imm, bool x = false) { addsub_imm(x, true, true, ZR, rn, imm); }
     void cmn_imm(unsigned rn, unsigned imm, bool x = false) { addsub_imm(x, false, true, ZR, rn, imm); }
-    // shift: 0 LSL, 1 LSR, 2 ASR.
+    // shift: 0 LSL, 1 LSR, 2 ASR
     void addsub_reg(bool x, bool sub, bool flags, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0, unsigned amount = 0) {
         emit((x ? 1u << 31 : 0) | (sub ? 1u << 30 : 0) | (flags ? 1u << 29 : 0) | 0x0B000000u | (shift << 22) | (rm << 16) |
              (amount << 10) | (rn << 5) | rd);
@@ -91,7 +90,7 @@ public:
     void adc(unsigned rd, unsigned rn, unsigned rm, bool flags) { emit((flags ? 0x3A000000u : 0x1A000000u) | (rm << 16) | (rn << 5) | rd); }
     void sbc(unsigned rd, unsigned rn, unsigned rm, bool flags) { emit((flags ? 0x7A000000u : 0x5A000000u) | (rm << 16) | (rn << 5) | rd); }
 
-    // opc: 0 AND, 1 ORR, 2 EOR, 3 ANDS; inv: BIC, ORN, EON, BICS.
+    // opc: 0 AND, 1 ORR, 2 EOR, 3 ANDS; inv: BIC, ORN, EON, BICS
     void logic_reg(bool x, unsigned opc, bool inv, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0, unsigned amount = 0) {
         emit((x ? 1u << 31 : 0) | (opc << 29) | 0x0A000000u | (shift << 22) | (inv ? 1u << 21 : 0) | (rm << 16) |
              (amount << 10) | (rn << 5) | rd);
@@ -111,7 +110,6 @@ public:
         if (rd == SP || rm == SP) add_imm(rd, rm, 0, true);
         else logic_reg(true, 1, false, rd, ZR, rm);
     }
-    // False when imm has no encoding.
     bool logic_imm(bool x, unsigned opc, unsigned rd, unsigned rn, std::uint64_t imm) {
         unsigned n, immr, imms;
         if (!bitmask_imm(imm, x ? 64 : 32, n, immr, imms)) return false;
@@ -189,7 +187,7 @@ public:
         if (!logic_imm(false, 3, ZR, rn, imm)) std::abort();
     }
 
-    // offset in bytes, a multiple of the access size. size: 0 byte, 1 half, 2 word, 3 dword.
+    // offset in bytes; size: 0 byte, 1 half, 2 word, 3 dword
     void ldst_uimm(unsigned size, bool load, bool fp, unsigned rt, unsigned rn, unsigned offset) {
         unsigned imm = offset >> size;
         emit((size << 30) | 0x39000000u | (fp ? 1u << 26 : 0) | (load ? 1u << 22 : 0) | (imm << 10) | (rn << 5) | rt);
@@ -202,7 +200,7 @@ public:
     void strb(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(0, false, false, rt, rn, off); }
     void ldrd(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(3, true, true, rt, rn, off); }
     void strd(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(3, false, true, rt, rn, off); }
-    // LDUR/STUR: offset -256..255.
+    // offset -256..255
     void ldst_simm9(unsigned size, bool load, bool fp, unsigned rt, unsigned rn, int offset) {
         emit((size << 30) | 0x38000000u | (fp ? 1u << 26 : 0) | (load ? 1u << 22 : 0) |
              ((static_cast<unsigned>(offset) & 0x1FF) << 12) | (rn << 5) | rt);
@@ -210,7 +208,7 @@ public:
     void ldst_uxtw(unsigned size, bool load, bool fp, unsigned rt, unsigned rn, unsigned rm) {
         emit((size << 30) | 0x38204800u | (fp ? 1u << 26 : 0) | (load ? 1u << 22 : 0) | (rm << 16) | (rn << 5) | rt);
     }
-    // mode: 1 post-index, 2 signed offset, 3 pre-index. size: 2 word, 3 dword.
+    // mode: 1 post-index, 2 signed offset, 3 pre-index; size: 2 word, 3 dword
     void ldstp(unsigned size, bool load, bool fp, unsigned mode, unsigned rt, unsigned rt2, unsigned rn, int offset) {
         unsigned opc = fp ? (size == 3 ? 1u : 0u) : (size == 3 ? 2u : 0u);
         unsigned imm7 = static_cast<unsigned>(offset >> size) & 0x7F;
@@ -230,7 +228,7 @@ public:
     void cbz(unsigned rt, std::int32_t byte_offset, bool nz = false, bool x = false) {
         emit((x ? 0xB4000000u : 0x34000000u) | (nz ? 1u << 24 : 0) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | rt);
     }
-    // bit < 32.
+    // bit < 32
     void tbz(unsigned rt, unsigned bit, std::int32_t byte_offset, bool nz = false) {
         emit(0x36000000u | (nz ? 1u << 24 : 0) | ((bit & 31) << 19) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x3FFF) << 5) | rt);
     }
@@ -290,7 +288,7 @@ public:
     void ins_d1(unsigned d, unsigned n) { emit(0x6E180400u | (n << 5) | d); }   // Vd.D[1] <- Vn.D[0]
     void rev16_8b(unsigned d, unsigned n) { emit(0x0E201800u | (n << 5) | d); }
     void fcvtz_2s(unsigned d, unsigned n, bool is_signed) { emit(0x0EA1B800u | (is_signed ? 0 : 1u << 29) | (n << 5) | d); }
-    // Narrows to 8 (size 0) or 16 (size 1) bits.
+    // size: 0 to 8 bits, 1 to 16 bits
     void qxtn(unsigned d, unsigned n, unsigned size, bool is_signed) {
         emit(0x0E214800u | (is_signed ? 0 : 1u << 29) | (size << 22) | (n << 5) | d);
     }

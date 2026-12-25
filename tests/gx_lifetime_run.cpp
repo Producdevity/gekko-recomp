@@ -24,7 +24,6 @@ void check(bool ok, const char* what) {
 // Starlet's decoder, stopped before a feed while closed.
 struct GatedBackend final : gcrt::GxBackend {
     std::unique_ptr<gcrt::GxBackend> decoder{gcrt::starlet_backend(nullptr, {})};
-    // Feeds that may still pass.
     std::atomic<int> allowed{1 << 30};
     void feed(const std::uint8_t* bytes, std::size_t size) override {
         while (allowed <= 0) std::this_thread::yield();
@@ -52,7 +51,7 @@ void call_list(std::uint32_t address) {
     gcrt::write32(kPipe, address & 0x3FFFFFFFu);
     gcrt::write32(kPipe, 32);
 }
-// A list that sets the PE token, which shows the bytes the GP read.
+// Sets the PE token, which shows the bytes the GP read.
 void write_token_list(std::uint32_t address, std::uint16_t token) {
     for (int i = 0; i < 32; i += 4) gcrt::write32(address + i, 0);
     gcrt::write8(address, 0x61);
@@ -102,7 +101,7 @@ int main() {
     gcrt::write16(kPeStatus, kFinishEnable);
     link_fifo();
 
-    // Around the FIFO's end twice, so the calls and their operands cross bursts, feeds and the wrap.
+    // Twice around the FIFO's end, so the calls and their operands cross bursts, feeds and the wrap.
     bool intact = true;
     for (unsigned i = 1; i <= 1500; ++i) {
         write_token_list(kInner, static_cast<std::uint16_t>(i));
@@ -131,7 +130,7 @@ int main() {
     check(run_until(finish_interrupt, 1000), "a draw done is read before more commands follow");
     acknowledge();
 
-    // The first one is read late, as when the GX thread did not get to run.
+    // Read late, as when the GX thread did not get to run.
     write_token_list(kList, 17);
     gx.allowed = 0;
     set_draw_done();

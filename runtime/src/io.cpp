@@ -1,4 +1,3 @@
-// Hardware register dispatch, the processor interface and the memory interface.
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 
@@ -64,8 +63,8 @@ MemoryInterface mi_device;
 
 Device* hollywood = nullptr;
 
-// GameCube registers are at 0xCC000000. A Wii also has Hollywood's at 0xCD000000 and 0xCD800000, where
-// 0x6000-0x6FFF repeats DI, SI, EXI and AI.
+// GameCube registers are at 0xCC000000. A Wii also has Hollywood's at 0xCD000000 and 0xCD800000, where 0x6000-0x6FFF
+// repeats DI, SI, EXI and AI.
 Device* find(std::uint32_t ea, std::uint32_t& offset) {
     std::uint32_t pa = ea & 0x0000FFFFu;
     if ((ea & 0xFFFF0000u) != 0xCC000000u) {
@@ -220,4 +219,4 @@ void gc_io_write64(uint32_t ea, uint64_t v) {
     gc_io_write32(ea + ((ea & 0xFFFFF000u) == 0xCC008000u ? 0 : 4), static_cast<uint32_t>(v));
 }
 
-} // extern "C"
+}

@@ -87,7 +87,7 @@ struct DiscInterface final : Device {
     }
 
     void dma_disc(std::uint64_t offset) {
-        gx_flush();   // the GP has consumed earlier commands before memory changes under them
+        gx_flush();   // before memory changes under earlier GP commands
         if (!phys_ok(mar, length)) fatal("DI DMA outside RAM: %08x+%x", mar, length);
         if (mar < 0x3100) {
             log("DI DMA into low memory: %08x+%x from disc %llx\n", mar, length, (unsigned long long)offset);
@@ -96,16 +96,16 @@ struct DiscInterface final : Device {
         watch_dma("DI read", mar, length);
         gx_before_dma(mar, length, true);
         ram_will_write(mar, length);
-        // pread into a page that another thread write-protects meanwhile fails with EFAULT, so the read lands in
-        // host memory and is copied.
+        // pread fails with EFAULT when another thread write-protects the page meanwhile, so the read goes through host
+        // memory.
         bounce.resize(length);
         if (!disc_read(offset, bounce.data(), length)) fatal("disc read %llx+%x failed", (unsigned long long)offset, length);
         std::memcpy(phys(mar), bounce.data(), length);
     }
     std::vector<std::uint8_t> bounce;
 
-    // Games pace loading by the drive's timing and some reuse buffers on that assumption: a seek unless the read
-    // continues the previous one, then about 3 MB/s.
+    // Some games reuse buffers on the assumption of the drive's timing: a seek unless the read continues the previous
+    // one, then about 3 MB/s.
     std::uint64_t head = 0;
     std::uint64_t read_time(std::uint64_t offset, std::uint32_t size) {
         std::uint64_t ns = 0;
@@ -137,7 +137,7 @@ struct DiscInterface final : Device {
             if (phys_ok(mar, 32)) std::memcpy(phys(mar), info, std::min<std::uint32_t>(length, 32));
             break;
         }
-        case kRequestError: imm = 0; break;   // none
+        case kRequestError: imm = 0; break;
         case kAudioStream:
             streaming = !(cmd[0] & 0x00010000);
             stream_offset = cmd[1] << 2;

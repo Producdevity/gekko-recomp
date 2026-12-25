@@ -1,5 +1,5 @@
-// Small Gekko routines for the image generator and the runner. The expected results are worked out from the PowerPC 750CL
-// user's manual, independent of the recompiler's code.
+// Small Gekko routines. The expected results are worked out from the PowerPC 750CL user's manual, not from the
+// recompiler's output.
 #pragma once
 
 #include <cstdint>
@@ -54,8 +54,8 @@ inline W psx(W frd, W fra, W frb, W xo10) { return (4u << 26) | (frd << 21) | (f
 inline W psq_l(W frd, W ra, W w, W i, std::int32_t o) { return (56u << 26) | (frd << 21) | (ra << 16) | (w << 15) | (i << 12) | (W(o) & 0xFFF); }
 inline W psq_st(W frs, W ra, W w, W i, std::int32_t o) { return (60u << 26) | (frs << 21) | (ra << 16) | (w << 15) | (i << 12) | (W(o) & 0xFFF); }
 
-// A CR field's value is LT GT EQ SO as 4 bits. The tests are translated in exact mode: returns write back every register,
-// so results in EABI scratch registers stay visible.
+// A CR field's value is LT GT EQ SO as 4 bits. The tests are translated in exact mode, where returns write back every
+// register.
 struct Check {
     enum Kind { gpr, cr, ca, fpr, ps1, mem32 } kind;
     unsigned index;
@@ -70,7 +70,6 @@ struct Test {
     std::vector<Check> checks;
 };
 
-// The tests address it through r10.
 constexpr W kData = 0x80100000u;
 // The runner maps a register file here.
 constexpr W kDevice = 0xCC002000u;
@@ -168,8 +167,8 @@ inline std::vector<Test> tests() {
     t.push_back({"quantized", {psq_l(1, 10, 0, 2, 0x10), psq_st(1, 10, 0, 3, 0x20), lwz(5, 10, 0x20), blr},
                  {{10, kData + 0x40}}, {}, {{2, 0x04040000}, {3, 0x00000207}},
                  {{Check::fpr, 1, bits(2.0)}, {Check::ps1, 1, bits(15.0)}, {Check::gpr, 5, 0x0008003C}}});
-    // CodeWarrior's int-to-float conversion. A store into the slot, or a change to a stored register after its store, must
-    // still be seen; the fmr keeps the last lfd from moving above the change.
+    // CodeWarrior's int-to-float conversion. A store into the slot, or a change to a stored register after its store,
+    // must be seen; the fmr keeps the last lfd from moving above the change.
     t.push_back({"int_to_float",
                  {addis(0, 0, 0x4330), stw(0, 1, 8), d(27, 3, 4, 0x8000), stw(4, 1, 12), lfd(1, 1, 8),
                   addis(5, 0, -0x8000), stw(0, 1, 16), stw(5, 1, 20), lfd(2, 1, 16), fa(63, 3, 1, 2, 0, 20),
@@ -221,8 +220,8 @@ inline std::vector<Test> tests() {
                  {{Check::fpr, 4, bits(-0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 7, bits(-0.0)},
                   {Check::ps1, 7, bits(-0.0)}, {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)},
                   {Check::fpr, 10, bits(-0.0)}}});
-    // Far positive and negative aligned, unaligned negative and far, negative index wrapping around 32 bits, reversed index and
-    // pointer operands, and ra == 0 indexed.
+    // Far positive and negative aligned, unaligned negative and far, negative index wrapping around 32 bits, reversed
+    // index and pointer operands, and ra == 0 indexed.
     t.push_back({"addressing",
                  {stw(3, 10, 0x5010), stw(4, 10, -0x40), stw(5, 10, -0x5000), stw(3, 10, -0x4FFC),
                   stw(4, 10, -0x101), stw(5, 10, -0x4E21), stw(3, 10, 0x4001), stw(4, 10, 0x4FFF),

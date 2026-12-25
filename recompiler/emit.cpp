@@ -34,7 +34,7 @@ public:
     Regs used, written;
 
 private:
-    // Names of a guest register's local, for reading and (w...) for writing. Both record the use.
+    // Reading and writing a register both record its use.
     std::string g(unsigned n) { used.gpr |= 1u << n; return fmt("r%u", n); }
     std::string wg(unsigned n) { used.gpr |= 1u << n; written.gpr |= 1u << n; return fmt("r%u", n); }
     std::string g0(unsigned n) { return n ? g(n) : std::string("0u"); }
@@ -145,7 +145,7 @@ std::string Emitter::reload_code(bool all, bool abi) {
     if (!final_used_) return "/* reload */";
     const Regs& u = *final_used_;
     std::string s;
-    // r1, r2 and r13 come back too: startup code (__init_registers) sets them for its caller.
+    // Startup code (__init_registers) sets r1, r2 and r13 for its caller.
     std::uint32_t gmask = all ? u.gpr : (u.gpr & (kVolatileGpr | kSharedGpr));
     std::uint32_t fmask = all ? u.fpr : (u.fpr & kVolatileFpr);
     std::uint32_t pmask = all ? u.ps1 : (u.ps1 & kVolatileFpr);
@@ -453,7 +453,7 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     };
     auto dbl = [&](const std::string& expr) { line(fmt("%s = %s;", wfr(d).c_str(), expr.c_str())); };
     std::string A = fr(a), B = fr(b), C = fr(cc);
-    // Marks operands the instruction does not read as used too, which is harmless.
+    // This may mark operands the instruction doesn't read, which is harmless.
     switch (op) {
     case Op::fdivs: single(A + " / " + B); break;
     case Op::fsubs: single(A + " - " + B); break;

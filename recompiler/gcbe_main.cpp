@@ -1,4 +1,4 @@
-// gcbe: translates a GameCube DOL to an AArch64 code image for the runtime's loader.
+// Translates a GameCube DOL to an AArch64 code image for the runtime's loader.
 //
 //   gcbe (--dol main.dol | --disc game.iso/.rvz/.wia) [--symbols symbols.txt] [--config game.cfg] --out FILE
 //        [--virtual-time] [--exact] [--no-natives] [--no-zero-mem] [--progress]

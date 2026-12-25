@@ -1,4 +1,4 @@
-// The test RVZ writer against Starlet's reader.
+// Checks the test RVZ writer with Starlet's reader.
 #include "rvz_writer.hpp"
 #include "starlet/disc/image.hpp"
 

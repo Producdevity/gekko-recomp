@@ -1,4 +1,3 @@
-// Gekko (PowerPC 750CL) instruction decoding.
 #pragma once
 
 #include <cstdint>

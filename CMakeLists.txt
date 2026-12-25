@@ -37,7 +37,7 @@ if(GC_FRONTEND)
     target_include_directories(gcrt_frontend PUBLIC frontend/include PRIVATE "${SDL2_INCLUDE_DIR}")
     target_link_libraries(gcrt_frontend PUBLIC gcrt starlet_gx_gles starlet::host "${SDL2_LIBRARY}")
     if(GC_PROFILE_GENERATE)
-        # The instrumented objects don't reference the runtime's start-up registration themselves.
+        # The instrumented objects don't pull in the runtime's start-up registration themselves.
         target_link_options(gcrt_frontend PUBLIC -Wl,-u,__llvm_profile_runtime "${GC_PROFILE_RUNTIME}")
     endif()
 
@@ -47,7 +47,7 @@ if(GC_FRONTEND)
         set(SPO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(SPO_BUILD_SDL2 OFF CACHE BOOL "" FORCE)
         add_subdirectory("${SPO_DIR}" sbc-port-overlay EXCLUDE_FROM_ALL)
-        # One C file; compiling it here avoids the library's pkg-config lookup.
+        # Compiling the file here avoids the library's pkg-config lookup.
         target_sources(gcrt_frontend PRIVATE "${SPO_DIR}/src/sdl2.c")
         target_link_libraries(gcrt_frontend PUBLIC spo::static)
         target_compile_definitions(gcrt_frontend PRIVATE PORT_HAS_OVERLAY)
@@ -60,7 +60,6 @@ if(GC_TESTS)
     add_subdirectory(tests)
 endif()
 
-# A headless runner for one game's DOL.
 set(GC_GAME_DOL "" CACHE FILEPATH "DOL to recompile into gc-headless")
 set(GC_GAME_SYMBOLS "" CACHE FILEPATH "dtk symbols.txt for GC_GAME_DOL; empty: functions found in the DOL")
 set(GC_GAME_CONFIG "" CACHE FILEPATH "gekko-recomp configuration for GC_GAME_DOL")

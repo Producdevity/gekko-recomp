@@ -1,8 +1,5 @@
-// List scheduling for the Cortex-A53, a two-wide in-order core. Latencies and issue resources follow
-// LLVM's machine model (AArch64SchedA53.td).
-//
-// Values in a temporary (x12-x17, v28-v31) that end within their block first move to a free
-// caller-saved register, so that reuse of the temporary does not serialise independent instructions.
+// List scheduling for the Cortex-A53, a two-wide in-order core. Latencies and issue resources follow LLVM's machine
+// model (AArch64SchedA53.td).
 #include "a64_sched.hpp"
 
 #include <algorithm>
@@ -14,20 +11,20 @@ namespace {
 
 enum Unit : std::uint8_t { U_ALU, U_MAC, U_DIV, U_LDST, U_BR, U_FPALU, U_FPMDS, U_COUNT };
 constexpr std::uint8_t kUnitWidth[U_COUNT] = {2, 1, 1, 1, 1, 1, 1};
-// Accesses of different classes never alias, except that M_OTHER may alias all but M_LIT.
+// M_OTHER may alias every class but M_LIT; the others don't alias each other.
 enum Cls : std::uint8_t { M_NONE, M_CTX, M_STACK, M_GUEST, M_LIT, M_OTHER };
 
-// Register numbers in the dependency tracker: X0-X30, 31 SP, 32-63 V0-V31, 64 NZCV.
+// X0-X30, 31 SP, 32-63 V0-V31, 64 NZCV
 constexpr unsigned kSP = 31, kV = 32, kNZCV = 64, kRegs = 65;
 
 struct Info {
     std::uint32_t rx = 0, wx = 0, rv = 0, wv = 0;   // bit 31 of rx/wx: SP
     bool rf = false, wf = false;
-    std::uint32_t addr_x = 0;   // integer registers read without forwarding (addresses, store data)
-    std::uint32_t late_x = 0;   // integer registers read one cycle later than ALU operands
+    std::uint32_t addr_x = 0;   // read without forwarding (addresses, store data)
+    std::uint32_t late_x = 0;   // read one cycle later than ALU operands
     std::uint8_t unit = U_ALU, slots = 1, busy = 1, lat = 3;
-    bool int_result = false;    // integer pipeline result, forwarded early to ALU operands
-    bool alu_read = false;      // reads integer operands at ALU timing
+    bool int_result = false;    // forwarded early to ALU operands
+    bool alu_read = false;
     bool term = false, barrier = false;
     std::uint8_t mem = 0;       // 1 load, 2 store
     Cls cls = M_NONE;
@@ -35,7 +32,7 @@ struct Info {
     std::int32_t size = 0;
     std::uint8_t base = 0;
     std::uint8_t ref = 0;       // RefKind
-    // Register operand fields: bit position of each, and which of them name SIMD&FP registers.
+    // Bit position of each register field, and which of them name SIMD&FP registers.
     std::uint8_t nf = 0, fv = 0;
     std::array<std::uint8_t, 4> fs{};
 };
@@ -363,7 +360,7 @@ bool conflict(const Info& a, const Info& b) {
     return a.off < b.off + b.size && b.off < a.off + a.size;
 }
 
-// When each register's value is complete, in cycles from the start of the next block.
+// Cycle in which each register's value is complete, from the start of the next block.
 struct State {
     std::array<int, kRegs> ready{};
     std::array<bool, kRegs> int_result{};
@@ -578,12 +575,12 @@ bool is_call(std::uint32_t w) {
     return (w & 0xFC000000u) == 0x94000000u || (w & 0xFFFFFC1Fu) == 0xD63F0000u;
 }
 
-// Liveness masks: bits 0-30 X0-X30, bits 32-63 V0-V31 (SP and NZCV are never renamed).
+// Bits 0-30 X0-X30, 32-63 V0-V31. SP and NZCV are never renamed.
 using Mask = std::uint64_t;
 constexpr Mask range(unsigned lo, unsigned hi) { return ((~0ull) >> (63 - hi)) & ~((1ull << lo) - 1); }
 constexpr Mask kAll = range(0, 30) | range(32, 63);
-// Translated functions pass and return values in x0-x8, v0-v7 and v16-v23 and keep x19-x30 and
-// v8-v15; runtime functions follow the AAPCS64. Everything else is free at calls and exits.
+// Translated functions pass values in x0-x8, v0-v7 and v16-v23 and keep x19-x30 and v8-v15. Runtime functions follow
+// the AAPCS64.
 constexpr Mask kCallUses = range(0, 8) | range(27, 30) | range(32, 39) | range(48, 55);
 constexpr Mask kCallClobbers = range(0, 18) | range(30, 30) | range(32, 39) | range(48, 63);
 constexpr Mask kExitUses = range(0, 8) | range(19, 30) | range(32, 55);
@@ -594,7 +591,7 @@ constexpr Mask kFree = range(0, 17) | range(32, 39) | range(48, 63);
 Mask reads(const Info& c) { return (c.rx & 0x7FFFFFFFull) | (Mask(c.rv) << 32); }
 Mask writes(const Info& c) { return (c.wx & 0x7FFFFFFFull) | (Mask(c.wv) << 32); }
 
-// With has_target, after includes the registers live at the branch's target.
+// With has_target, `after` includes the registers live at the branch's target.
 Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
     if (c.barrier) return kAll;
     if (is_call(w)) return (after & ~kCallClobbers & ~writes(c)) | kCallUses | reads(c);
@@ -615,8 +612,7 @@ std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to
     return w;
 }
 
-// Moves a block-local value out of a kRenamed register when a free register breaks its dependence
-// on an earlier use.
+// Reusing a temporary serialises independent instructions, so its value moves to a free register.
 void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after,
                   bool zero_mem) {
     // Only a temporary written again after an earlier use can gain.
@@ -700,7 +696,7 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
     }
     const std::size_t blocks = start.size();
     start.push_back(end);
-    // Each block's transfer is live_in = (live_out & ~kill) | gen.
+    // live_in = (live_out & ~kill) | gen
     std::vector<Mask> kill(blocks, 0), gen(blocks, 0);
     live_in.assign(blocks, 0);
     live_out.assign(blocks, 0);
@@ -734,8 +730,8 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
     }
 }
 
-// Writes a scalar result that only the copy at k reads straight to the copy's register. MOV W and
-// FMOV D clear the upper bits, so wider results do not qualify.
+// The producer writes the copy's register itself. MOV W and FMOV D clear the upper bits, so wider results don't
+// qualify.
 bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::size_t start,
                std::size_t k, Mask live, bool zero_mem) {
     const auto w = code[k];
@@ -782,8 +778,8 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             live = live_before(code[k], info[k], live, target[k] >= 0);
         }
     }
-    // Base-register mode: ADD Xt, X28, Wr, UXTW, with an optional ADD/SUB Xt, Xt, #far, LSL #12 right after it.
-    // Zero-based mode: ADD/SUB X16, Xbase, #far, LSL #12 (for far or negative D-form displacements).
+    // Base-register mode: ADD Xt, X28, Wr, UXTW, optionally followed by ADD/SUB Xt, Xt, #far, LSL #12.
+    // Zero-based mode: ADD/SUB X16, Xbase, #far, LSL #12.
     auto base_add = [&](std::size_t k) {
         if (k >= end || gone[k]) return false;
         if (zero_mem) return (code[k] & 0xBFC0001Fu) == 0x91400010u && ((code[k] >> 5) & 31) != 31;
@@ -805,7 +801,7 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             const unsigned t = code[j] & 31, src = zero_mem ? ((code[j] >> 5) & 31) : ((code[j] >> 16) & 31);
             const std::uint32_t far = len == 2 ? code[j + 1] : 0;
             const Mask tbit = 1ull << t, sbit = 1ull << src;
-            // The last reader of the address computed at k; end when the address is modified or leaves the region.
+            // Returns end when the address is modified or leaves the region.
             auto last_use = [&](std::size_t k) {
                 std::size_t last = k + len - 1;
                 for (std::size_t q = k + len; q < e; ++q) {

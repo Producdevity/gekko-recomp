@@ -1,5 +1,5 @@
 set(GC_STARLET_DIR "${GEKKO_RECOMP_ROOT}/third_party/starlet" CACHE PATH "Starlet checkout")
-# See src/dsp_lle.hpp. For development only: the result is GPL.
+# Development only: the result is GPL. Options in src/dsp_lle.hpp.
 option(GC_DSP_LLE "Build Dolphin's DSP LLE into the runtime (needs DOLPHIN_DIR)" OFF)
 if(GC_DSP_LLE)
     set(STARLET_DSP_REPLAY ON CACHE BOOL "" FORCE)

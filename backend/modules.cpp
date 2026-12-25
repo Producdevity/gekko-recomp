@@ -46,7 +46,7 @@ void fnv(std::uint64_t& h, std::uint32_t v) {
 constexpr std::uint8_t kAddr24 = 2, kAddr16 = 3, kAddr16Ha = 6, kRel24 = 10;
 constexpr std::uint8_t kNop = 201, kSection = 202, kEnd = 203;
 
-// Reads the import table, which OSLink may cut down to the relocations still to be applied.
+// OSLink may cut the import table down to the relocations still to be applied.
 void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8_t* sections, std::uint32_t count,
                 Module& module) {
     const std::uint32_t table = be32(h + 0x28), size = be32(h + 0x2C);
@@ -212,13 +212,13 @@ namespace {
 struct Linked {
     std::uint64_t key = 0;
     std::vector<ModuleSection> code;
-    // Every site seen: a link may drop the import table entries it has resolved.
+    // A link may drop the import table entries it has resolved, so sites are kept from every pass.
     std::vector<RelocSite> sites;
 };
 
 std::string cache_dir;
 std::map<std::uint32_t, Linked> linked;           // by OSModuleInfo address
-std::map<std::uint64_t, gcbe_program*> mapped;    // by code key; never unmapped
+std::map<std::uint64_t, gcbe_program*> mapped;    // by code key
 
 const std::uint8_t* guest_ram(std::uint32_t address, std::uint32_t size) {
     const std::uint32_t offset = address - 0x80000000u;
@@ -244,7 +244,7 @@ gcbe_program* translate_module(const Module& module, std::uint64_t key) {
         request.options.virtual_time = gcrt::virtual_time;
         request.options.zero_mem = gcrt::memory_zero_based();
         for (const auto& site : module.sites) request.options.sites.push_back(site.address);
-        // Discovery cannot see these: sites are translated without their targets.
+        // Discovery can't see these: sites are translated without their targets.
         for (std::uint32_t entry : {module.epilog, module.unresolved})
             if (entry) request.module_entries.push_back({entry, true});
         Stats stats;
@@ -270,7 +270,7 @@ void unregister(const Linked& l) {
 void sync() {
     const std::vector<std::uint32_t> list = module_list(guest_ram);
     const std::set<std::uint32_t> present(list.begin(), list.end());
-    // Unlinked modules first: a module linked now may sit where one of them was.
+    // Unlinked modules first: a new module may sit where one of them was.
     for (auto it = linked.begin(); it != linked.end();) {
         if (present.count(it->first)) {
             ++it;

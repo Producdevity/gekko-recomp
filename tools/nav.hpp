@@ -314,7 +314,7 @@ private:
         std::vector<Term> unless;   // skipped when this holds as the step starts
     };
 
-    // Button names as gcrt::InputScript spells them.
+    // Named as in gcrt::InputScript.
     struct ButtonName {
         const char* name;
         std::uint16_t bit;
@@ -569,8 +569,8 @@ private:
     Output steer(const Step& s, double seconds) {
         double x = var(px_, seconds), z = var(pz_, seconds), facing = var(pa_, seconds);
         double dx = s.x - x, dz = s.z - z;
-        // Facing follows the stick through the camera: learn the camera's turn while the
-        // stick is held in one direction.
+        // Facing follows the stick through the camera: learn the camera's turn while the stick is held in one
+        // direction.
         if (held_ >= 0 && seconds - held_since_ > 0.25) {
             double expect = 32768 - held_ * 8192;
             double off = wrap(facing - expect);
@@ -583,8 +583,8 @@ private:
             if (error(k) < error(best)) best = k;
         // Hold the direction while it is within 30 degrees: fewer, longer presses.
         if (held_ >= 0 && seconds >= slide_until_ && error(held_) < 5461) best = held_;
-        // No progress for 0.6 s: leave at 45, 90 and then 135 degrees from the target direction (backing off around a corner),
-        // alternating sides, for 0.5 s each before going straight again.
+        // No progress for 0.6 s: leave at 45, 90 and then 135 degrees from the target direction, alternating sides, for
+        // 0.5 s each.
         double dist = std::hypot(dx, dz);
         if (dist < best_dist_ - 8) best_dist_ = dist, moved_at_ = seconds, tries_ = 0;
         if (seconds - moved_at_ > 0.6) {
@@ -685,8 +685,7 @@ private:
         return none;
     }
 
-    // Each change of the output becomes a script entry between the previous read and this
-    // one, so GCRT_INPUT replays it at exactly the same reads.
+    // The entry's time lies between the previous read and this one, so GCRT_INPUT replays it at the same reads.
     void emit(double seconds, const Output& out) {
         if (!record_ || (have_last_ && out == last_out_)) return;
         double at = have_last_ ? (last_call_ + seconds) / 2 : seconds;

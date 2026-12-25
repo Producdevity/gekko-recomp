@@ -23,7 +23,7 @@ bool ends_with(const std::string& name, const char* suffix) {
 
 constexpr std::uint8_t kRelocAddr32 = 1, kRelocAddr16Lo = 4, kRelocAddr16Hi = 5, kRelocAddr16Ha = 6;
 constexpr std::uint8_t kRelocRel24 = 10, kRelocEnd = 203;
-// The most one input byte can unpack to: an LZ11 run of 0x10110 bytes from a 4-byte token.
+// An LZ11 run unpacks 0x10110 bytes from a 4-byte token.
 constexpr std::size_t kMaxLzRatio = 0x4100;
 
 } // namespace
@@ -83,7 +83,7 @@ bool rel_module_entries(const std::uint8_t* rel, std::size_t size, std::vector<M
     const std::uint32_t imports = be32(rel + 0x28), import_size = be32(rel + 0x2C);
     if (be32(rel + 4) || be32(rel + 8) || !sections || sections > 255 || version < 1 || version > 3) return false;
     if (import_size % 8 || imports > size || import_size > size - imports) return false;
-    // Imports may share or overlap relocation lists: each relocation is read once.
+    // Imports may share or overlap relocation lists.
     std::vector<bool> read(size);
     for (std::uint32_t i = 0; i < import_size; i += 8) {
         if (be32(rel + imports + i) != 0) continue;

@@ -1,4 +1,5 @@
-// A timer thread signals the guest thread, whose handler records the recompiled functions (f_XXXXXXXX) on its host stack.
+// A timer thread signals the guest thread, whose handler records the recompiled functions (f_XXXXXXXX) on its host
+// stack.
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
@@ -47,8 +48,8 @@ std::thread ticker;
 // For frame-pointer walks outside fibers.
 std::uintptr_t thread_low = 0, thread_high = 0;
 
-// glibc's backtrace() unwinds through frames interrupted in their prologue and then dereferences garbage, so this
-// walks the frame-pointer chain within the current stack.
+// glibc's backtrace() crashes on frames interrupted in their prologue, so this walks the frame-pointer chain within the
+// current stack.
 void handler(int, siginfo_t*, void* context) {
     std::size_t n = taken.fetch_add(1);
     if (n >= kSlots) return;

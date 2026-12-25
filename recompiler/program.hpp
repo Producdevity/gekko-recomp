@@ -12,7 +12,7 @@ namespace gcr {
 struct ProgramOptions {
     bool check_returns = false;
     bool exact = false;
-    bool natives = true;   // replace the functions natives.hpp recognises
+    bool natives = true;
 };
 
 bool build_program(const Image& image, const std::vector<FunctionSymbol>& symbols, const Config& config,

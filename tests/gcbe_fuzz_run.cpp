@@ -1,5 +1,5 @@
-// Runs the differential test program through the linked C code and through IMAGE from gcbe, and compares registers, memory
-// and the write-gather pipe bit for bit.
+// Runs the differential test program through the linked C code and through IMAGE from gcbe, and compares registers,
+// memory and the write-gather pipe.
 // Usage: gc-gcbe-fuzz IMAGE SEED [STATES]
 #include "gcbe_fuzz.hpp"
 
@@ -114,8 +114,7 @@ void default_nans(bool on) {
 #endif
 }
 
-// Callers see only the return set of the volatile values. The C path also stores volatile values at its calls, where the
-// backend stores only those that something may read.
+// The C code stores every volatile value at its calls, the backend only those that something may read.
 void contract_view(gc_ctx& backend, const gc_ctx& c) {
 #ifndef GCBE_FUZZ_EXACT
     backend.r[0] = c.r[0];
@@ -291,7 +290,7 @@ int main(int argc, char** argv) {
             };
             auto run_backend = [&](gc_ctx& c) {
                 restore(before);
-                // Its calls through pointers go to the backend's functions too.
+                // Calls through pointers go to the backend's functions too.
                 if (!fns[n].leaf) gcrt::register_functions(gcbe_functions(p), gcbe_function_count(p));
                 bf(&c);
                 if (!fns[n].leaf) gcrt::register_functions(gc_func_table, gc_func_count);
@@ -306,8 +305,8 @@ int main(int argc, char** argv) {
             bool ctx_ok = same_ctx(a, b), mem_ok = same_memory(mem_c, mem_b, o);
             const bool pipe_ok = same_pipe(pipe_c, pipe_b);
             if (ctx_ok && mem_ok && pipe_ok) continue;
-            // A NaN's bits depend on the operand order and may have reached other values. If so, a path differs from itself
-            // with default NaNs.
+            // A NaN's bits depend on the operand order and may have reached other values. If so, a path differs from
+            // itself with default NaNs.
             gc_ctx c = init, d = init;
             default_nans(true);
             const auto nan_c = run_c(c), nan_b = run_backend(d);

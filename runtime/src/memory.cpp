@@ -1,6 +1,6 @@
 // A 4 GiB reservation in which guest address A is host gc_mem + A; gc_mem is null when the process's low 4 GiB are
-// free. MEM1 is mapped at 0x80000000 and 0xC0000000, a Wii's MEM2 at 0x90000000 and 0xD0000000, and the locked
-// cache at 0xE0000000. The rest stays inaccessible, so a stray guest access faults.
+// free. MEM1 is at 0x80000000 and 0xC0000000, a Wii's MEM2 at 0x90000000 and 0xD0000000, the locked cache at
+// 0xE0000000. The rest is inaccessible, so a stray guest access faults.
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
@@ -23,22 +23,22 @@ namespace gcrt {
 Console console = Console::GameCube;
 namespace {
 constexpr std::uint64_t kSpace = 0x100000000ull;
-constexpr std::size_t kGuard = 0x10000;   // on both sides: translated code adds an access's offset to a host address
+constexpr std::size_t kGuard = 0x10000;   // translated code adds an access's offset to a host address
 constexpr std::size_t kRamMap = 32u * 1024 * 1024;
 constexpr std::size_t kLockedCache = 64u * 1024;
 std::uint8_t* aram_ = nullptr;
 bool reserved = false, zero_based = false, ready = false;
 
-// Page states change under the lock, together with the protection. A page found written kVolatileStreak times, each
-// within kVolatileWindow queries of the last, stays untracked for kVolatileQueries queries: a fault (a signal and two
-// mprotect calls, each a TLB shootdown) costs far more than the byte comparison callers fall back to.
+// Page states and protections change together, under the lock. A page often found written stays untracked for a while:
+// a fault (a signal and two mprotect calls, each a TLB shootdown) costs far more than the byte comparison callers fall
+// back to.
 enum PageState : std::uint8_t { kWritable, kProtected, kWritten, kUntracked };
 std::size_t page_size = 0;
 std::size_t page_count = 0;
 std::size_t mem1_pages = 0;   // MEM1's pages come first, then a Wii's MEM2's
 std::atomic<std::uint8_t>* page_state = nullptr;
 std::atomic<std::uint64_t>* page_generation = nullptr;
-std::uint8_t* page_streak = nullptr;        // recent queries that found the page written
+std::uint8_t* page_streak = nullptr;        // queries in a row that found the page written
 std::uint64_t* page_last_written = nullptr; // the query count at the last of them
 std::uint64_t* page_untracked_until = nullptr;
 std::uint64_t queries = 0;
@@ -126,8 +126,7 @@ int shared_memory(std::size_t size) {
 
 bool memory_reserve() {
     if (reserved) return true;
-    // kGuard is the lowest address a process may map. A plain hint, since MAP_FIXED_NOREPLACE needs Linux 4.17:
-    // whatever is already there moves the mapping.
+    // kGuard is the lowest address a process may map. A plain hint, since MAP_FIXED_NOREPLACE needs Linux 4.17.
     const char* off = std::getenv("GCRT_NO_ZERO_MEM");
     if (!off || !std::strcmp(off, "0")) {
         void* const wanted = reinterpret_cast<void*>(kGuard);
@@ -198,7 +197,7 @@ std::uint64_t ram_range_generation(std::uint32_t physical, std::uint32_t size) {
     bool untracked = false;
     lock();
     ++queries;
-    std::size_t run = 0, run_pages = 0;   // contiguous pages to protect with one call
+    std::size_t run = 0, run_pages = 0;
     for (std::size_t page = first; page <= last; ++page) {
         std::uint8_t state = page_state[page];
         if (state == kUntracked && queries >= page_untracked_until[page]) {

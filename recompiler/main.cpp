@@ -1,9 +1,9 @@
-// gekko-recomp: statically recompiles a GameCube DOL to C.
+// Recompiles a GameCube DOL to C.
 //
 //   gekko-recomp (--dol main.dol | --disc game.iso) [--symbols symbols.txt] [--config game.cfg] --out DIR
-//            [--files N] [--check-returns] [--exact]
+//                [--files N] [--check-returns] [--exact]
 //
-// Without --symbols the functions are found in the DOL (discover.hpp).
+// Without --symbols the functions are found in the DOL.
 
 #include "discover.hpp"
 #include "emit.hpp"

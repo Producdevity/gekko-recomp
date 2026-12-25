@@ -20,7 +20,7 @@ struct Registers final : gcrt::Device {
     std::uint32_t read16(std::uint32_t o) override { return half[o / 2]; }
     void write16(std::uint32_t o, std::uint32_t v) override {
         half[o / 2] = static_cast<std::uint16_t>(v);
-        // The order of word writes from 0x60 on reads back at 0x70.
+        // Records the order of word writes from 0x60 on.
         if (o >= 0x60 && o < 0x70 && !(o & 2)) half[0x38] = static_cast<std::uint16_t>(half[0x38] << 4 | (o - 0x60) / 4);
     }
 };

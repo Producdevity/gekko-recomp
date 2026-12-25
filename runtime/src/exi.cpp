@@ -114,9 +114,9 @@ struct IplChip final : ExiDevice {
     }
 };
 
-// A flash card holding the image of a Starlet card folder (Dolphin GCI files). It reports itself unlocked, so the
-// SDK skips its unlock handshake. A writer thread stores the image: syncing an SD card can take seconds, and the
-// CARD library reports a damaged card when a request waits that long.
+// A flash card holding a Starlet card folder. It reports itself unlocked, so the SDK skips the unlock handshake. A
+// writer thread stores it: syncing an SD card can take seconds, and the CARD library reports a damaged card when a
+// request waits that long.
 struct MemoryCard final : ExiDevice {
     std::unique_ptr<starlet::card::Folder> folder;
     std::vector<std::uint8_t> image;
@@ -384,8 +384,8 @@ struct ExternalInterface final : Device {
 
 ExternalInterface exi;
 
-// The SDK mounts an unlocked card only if SRAM holds a flash ID with a valid check byte, and a formatted card only
-// if its serial was derived from that ID (CARDFormat, VerifyID). The card folder derives its serial from these.
+// The SDK mounts an unlocked card only if SRAM holds a flash ID with a valid check byte, and a formatted card only if
+// its serial was derived from that ID (CARDFormat, VerifyID).
 void set_flash_id(unsigned slot, const std::array<std::uint8_t, 12>& id) {
     std::memcpy(exi.ipl.sram + 0x14 + 12 * slot, id.data(), 12);
     exi.ipl.sram[0x3A + slot] = starlet::card::flash_id_check(id);

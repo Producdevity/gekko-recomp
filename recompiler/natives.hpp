@@ -8,17 +8,15 @@
 
 namespace gcr {
 
-// SDK and game functions the runtime replaces with hle_<name> (runtime/src/natives.cpp, os.cpp)
-// wherever the length and the FNV-1a hash of the big-endian code match. The Nop rows are the
-// cache-maintenance loops: the runtime keeps no caches.
+// SDK and game functions replaced with hle_<name> where the length and the FNV-1a hash of the big-endian code match.
+// The Nop rows maintain caches, which the runtime doesn't have.
 struct Native {
     const char* name;
     std::uint32_t length;   // in instruction words
     std::uint64_t hash;
-    // Where the natives test reads the function in main.dol of Luigi's Mansion (GLME01), or of the
-    // game a flag below names. Zero: not tested.
+    // In main.dol of Luigi's Mansion (GLME01), or of the game a flag below names. Zero: not tested.
     std::uint32_t address = 0;
-    // Functions it calls, by offset from its start; a match needs them there too.
+    // A match needs these functions at these offsets from its start.
     std::vector<std::pair<const char*, std::int32_t>> callees = {};
     // Matched only as a callee, never replaced.
     bool support = false;
@@ -26,7 +24,7 @@ struct Native {
     bool sunshine = false;
     // The hash ignores the low halves of addi and addis, which hold the function's own address.
     bool own_address = false;
-    // Calls to it return twice, as with the configuration's save_context.
+    // Calls to it return twice.
     bool save_context = false;
     // The hash also ignores b and bl displacements.
     bool branches = false;
@@ -44,16 +42,16 @@ inline const std::vector<Native>& natives() {
         {"Nop", 13, 0xb51ef5ff50c2888bull},   // dcbst, sc
         {"Nop", 12, 0x3bf1d077618b7a05ull},   // dcbf
         {"Nop", 14, 0x732b427446a14e9bull},   // icbi, sync, isync
-        // The Wii SDK's.
+        // Wii SDK
         {"Nop", 11, 0xbfe159313cae075cull},   // dcbi
         {"Nop", 12, 0x0d88862f7ae8a4a5ull},   // dcbf, sc
         {"Nop", 12, 0xe50cb664f517a5e5ull},   // dcbst, sc
         {"Nop", 11, 0x74657e4e0fcbebebull},   // dcbf
         {"Nop", 11, 0xa38427bcb0dafdabull},   // dcbst
         {"Nop", 13, 0x93f4315b682f48c5ull},   // icbi, sync, isync
-        // RealMode (OSInit): rfi into a BAT setup routine, which returns to lr. LM's SDK lacks it.
+        // RealMode (OSInit): rfi into a BAT setup routine, which returns to lr.
         {"Nop", 6, 0xd627d276e5f441cdull},
-        // Its code holds the address of the constants {0, 1}, 0x804D7EC0 in LM.
+        // Its code holds the address of the constants {0, 1}.
         {"PSMTXConcat", 51, 0xe1920cf46b2e6ba9ull, 0x801E1C00u},
         {"PSVECAdd", 9, 0x4e12e953c55ebcc6ull, 0x801E2604u},
         {"PSVECSubtract", 9, 0xc512e4a523a86756ull, 0x801E2628u},
@@ -65,7 +63,7 @@ inline const std::vector<Native>& natives() {
         // GXLoadPosMtxImm and GXLoadNrmMtxImm point these at the write-gather pipe.
         {"WriteMTXPS4x3", 13, 0x1d8ae6deb52ce135ull, 0x801FA0D8u},
         {"WriteMTXPS3x3from3x4", 13, 0xd7ee603c6fc9a035ull, 0x801FA10Cu},
-        // Luigi's Mansion game code, down to EntryKey.
+        // Luigi's Mansion, down to EntryKey
         {"VecNormalizeSafe", 33, 0x1774485574e4b210ull, 0x800781F8u, {{"PSVECMag", 0x16A4D8}, {"PSVECSquareMag", 0x16A4BC}}},
         {"NameHashFind", 35, 0x0a89ae810df9e534ull, 0x800BCD5Cu},
         {"NameParamGet", 39, 0xbb5fb9ed494d050full, 0x800BCA88u, {{"NameHashFind", 0x2D4}}},
@@ -74,11 +72,11 @@ inline const std::vector<Native>& natives() {
         {"EntryRange", 13, 0xe59fbdc0b398ce33ull, 0x800E98E0u, {}, true},
         {"EntryRangeFrom", 5, 0x3cb617eefc8a3b09ull, 0x800E5A00u, {}, true},
         {"EntryKey", 7, 0xd36f356ba97bc390ull, 0x800E9C5Cu, {}, true},
-        // MSL (trigf.c).
+        // MSL (trigf.c)
         {"sinf", 105, 0x43a71a02e94cc073ull, 0x8033C7E4u, {{"fabsf", -0x5C0}}, false, true},
         {"cosf", 101, 0x8c9c2212b77d1f7cull, 0x8033C650u, {{"fabsf", -0x42C}}, false, true},
         {"fabsf", 2, 0x82c9549d12bf368bull, 0x8033C224u, {}, true, true},
-        // MSL (e_sqrt.c). Its code holds the address of __float_nan.
+        // MSL (e_sqrt.c); its code holds the address of __float_nan.
         {"sqrt", 146, 0xe71c12f708bfb267ull, 0x802E8620u, {}, false, false, false, false, false, 0, true},
         // Reads the time base three times; each translated read is a host clock read.
         {"OSGetTime", 6, 0x6a047f5472bb2669ull},
@@ -86,31 +84,30 @@ inline const std::vector<Native>& natives() {
         {"OSSaveContext", 32, 0x3ceb7c42d7aa573full, 0, {}, false, false, false, true},
         {"OSLoadContext", 54, 0xf64e7ffb0cdbb98eull, 0, {}, false, false, true},
         {"OSLoadContext", 54, 0x4a074bf3b107809aull, 0, {}, false, false, true},
-        // Mario Party 4's coroutines (process.c).
+        // Mario Party 4's coroutines (process.c)
         {"gcsetjmp", 29, 0x5db3a0e46e86b404ull, 0, {}, false, false, false, true},
         {"gclongjmp", 32, 0x43e4594820690c1eull},
-        // OSLink and OSUnlink. They call the empty OSNotifyLink and OSNotifyUnlink once a module's
-        // relocations are applied or undone. The first pair is from newer SDKs (Wind Waker), where a
-        // static Link does OSLink's work; the second from the 2002 SDK (Mario Party 4).
+        // OSLink and OSUnlink call these once a module's relocations are applied or undone. The first pair is from
+        // newer SDKs (Wind Waker), the second from the 2002 SDK (Mario Party 4).
         {"OSNotifyLink", 184, 0xf96eaf7d16917d70ull, 0, {}, false, false, true, false, true, 174},
         {"OSNotifyUnlink", 117, 0xde950d7dc5db0d89ull, 0, {}, false, false, true, false, true, 30},
         {"OSNotifyLink", 148, 0xdb387159d3161281ull, 0, {}, false, false, true, false, true, 139},
         {"OSNotifyUnlink", 37, 0x31fad102be6ca48eull, 0, {}, false, false, true, false, true, 29},
-        // The Wii SDK's.
+        // Wii SDK
         {"OSNotifyLink", 186, 0x4092729fd98ffae9ull, 0, {}, false, false, true, false, true, 176},
         {"OSNotifyUnlink", 117, 0xbe02d31c39783666ull, 0, {}, false, false, true, false, true, 30},
-        // AXFX's high-quality reverb callback.
+        // AXFX's high-quality reverb callback
         {"ReverbHiExp", 329, 0xd304bc91c2f7da89ull, 0x801A3880u,
          {{"savegpr_25", 0x1394EC}, {"restgpr_25", 0x139538}}, false, false, false, false, true, 0, true},
         {"savegpr_25", 8, 0x54517949c4d7c430ull, 0x802DCD6Cu, {}, true, false, false, false, false, 0, true},
         {"restgpr_25", 8, 0x42d481c008333620ull, 0x802DCDB8u, {}, true, false, false, false, false, 0, true},
-        // ReverbHiExp may still run on the reverb worker (runtime/src/natives.cpp); these join it first.
-        // AXFX's high-quality reverb settings, the two settings calls over it, and shutdown.
+        // These join a ReverbHiExp that still runs on the reverb worker: its settings, the two calls over them, and
+        // shutdown.
         {"ReverbJoin", 103, 0x0c29b15676898f17ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 52, 0x1260b99a8be30b01ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 45, 0x7b6939435b4b6561ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 21, 0x2655dd7702a25808ull, 0, {}, false, false, true, false, true, 0, false, true},
-        // AXRegisterAuxACallback, AXRegisterAuxBCallback, AXRegisterAuxCCallback.
+        // AXRegisterAuxACallback, AXRegisterAuxBCallback, AXRegisterAuxCCallback
         {"ReverbJoin", 25, 0x6dbc25ae0e439878ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 25, 0x32ff6e6e15bb8520ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 25, 0x8b7ba16df961d518ull, 0, {}, false, false, true, false, true, 0, false, true},
@@ -118,8 +115,8 @@ inline const std::vector<Native>& natives() {
         {"AuxFxEnter", 247, 0x5c12d04961939f4full, 0, {}, false, false, true, false, true, 0, false, true},
         // New Super Mario Bros. Wii's draw pass, 0x800B64E0. A draw rate leaves it out of undrawn frames.
         {"DrawPass", 13, 0x51c6799855658b1full},
-        // Its world map scene's draw, in a REL module. For one tick it copies the screen for the map
-        // menu's background; that tick has to draw.
+        // Its world map scene's draw, in a REL module. For one tick it copies the screen for the map menu's background;
+        // that tick has to draw.
         {"MapCapture", 41, 0x0ede004c24ccd0d3ull},
     };
     return table;
@@ -160,7 +157,7 @@ inline const Native* entry_for(const Image& image, std::uint32_t start, std::uin
         if (nat.entry && nat.length == n && native_at(image, start, nat)) return &nat;
     return nullptr;
 }
-// The hook row [start, end) matches; target is the empty function (a lone blr) its bl calls.
+// target is the empty function (a lone blr) that the hook row's bl calls.
 inline const Native* hook_for(const Image& image, std::uint32_t start, std::uint32_t end, std::uint32_t& target) {
     const std::size_t n = (end - start) / 4;
     for (const auto& nat : natives()) {

@@ -1,5 +1,4 @@
-// Dolphin's DSP LLE interpreter running the game's own microcode, in builds with GC_DSP_LLE. The CPU thread steps it to
-// the guest time of each DSP register access and every 250 us.
+// Dolphin's DSP LLE interpreter running the game's own microcode, in builds with GC_DSP_LLE.
 // GCRT_DSP_LLE=DIR               the directory with dsp_rom.bin and dsp_coef.bin
 // GCRT_DSP_COMPARE=FILE          also runs the host model on the same input, and writes a line per render command
 // GCRT_DSP_PROBE=PC,...          with the comparison: compares data memory at these PCs, in step with the model's
@@ -20,7 +19,6 @@ namespace gcrt {
 class DspLle {
 public:
     virtual ~DspLle() = default;
-    // Up to the current guest time.
     virtual void advance() = 0;
     virtual void write_mail_high(std::uint16_t) = 0;
     virtual void write_mail_low(std::uint16_t) = 0;
@@ -29,11 +27,9 @@ public:
     // Reading the low half takes the mail.
     virtual std::uint16_t read_mail_high() = 0;
     virtual std::uint16_t read_mail_low() = 0;
-    // Reset, external interrupt, halt and init.
     virtual std::uint16_t write_control(std::uint16_t) = 0;
     virtual std::uint16_t read_control() = 0;
 
-    // The model's outputs for the comparison.
     virtual bool comparing() const = 0;
     virtual void model_mail(std::uint32_t mail, bool interrupt) = 0;
     virtual void model_interrupt() = 0;

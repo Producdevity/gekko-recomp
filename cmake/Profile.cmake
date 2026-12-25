@@ -1,5 +1,4 @@
-# The instrumented frontend writes its profile on exit (frontend/src/frontend.cpp). Code translated at run time is not
-# part of it.
+# The profile is written on exit (frontend/src/frontend.cpp) and leaves out code translated at run time.
 set(GC_PROFILE_GENERATE OFF CACHE BOOL "Build an instrumented binary that writes a Clang profile at exit")
 set(GC_PROFILE_RUNTIME "" CACHE FILEPATH "Clang profile runtime for the target (libclang_rt.profile-aarch64.a), linked into the instrumented binary")
 set(GC_PROFILE_USE "" CACHE FILEPATH "Merged .profdata from instrumented runs of these sources")

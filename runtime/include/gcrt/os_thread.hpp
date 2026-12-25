@@ -1,5 +1,5 @@
-// The guest OS's thread list, read from guest RAM (the OSThread layout Dolphin OS and Revolution OS share).
-// Guest thread only. The list may be caught mid-update, so reads are checked and walks bounded.
+// The guest OS's thread list, as Dolphin OS and Revolution OS lay out OSThread. Guest thread only. The list may be
+// caught mid-update, so reads are checked and walks bounded.
 #pragma once
 
 #include "gcrt/runtime.hpp"
@@ -18,7 +18,6 @@ constexpr std::uint32_t kSize = 0x318;
 constexpr std::uint16_t kWaiting = 4;                     // OS_THREAD_STATE_WAITING
 constexpr int kMaxThreads = 32;
 
-// MEM1, where the OS keeps its threads.
 inline bool in_ram(std::uint32_t a, std::uint32_t size = 4) {
     return (a & 3) == 0 && a >= 0x80000000u && a <= 0x81800000u - size;
 }

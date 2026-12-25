@@ -65,7 +65,7 @@ std::uint32_t status() { return gcrt::read16(kPeStatus); }
 std::uint32_t depth(int x, int y) {
     return gcrt::read32(0xC8400000u | (static_cast<std::uint32_t>(y) << 12) | (static_cast<std::uint32_t>(x) << 2));
 }
-// Runs the guest's due events until pred holds, for at most ms.
+// Runs the guest's due events until pred holds.
 bool run_until(const std::function<bool()>& pred, int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     do {
@@ -99,7 +99,7 @@ int main() {
     check(run_until([] { return status() & kToken; }, 100) && fake.taken == 0, "other tokens take no snapshot");
     gcrt::write16(kPeStatus, kToken | kEnable);
 
-    // The GX thread stays busy, so the readback is left to land by itself.
+    // The GX thread stays busy, so nothing waits for the readback.
     on_gx([] {
         gcrt::gx_token(2, true);
         gcrt::gx_draw_done();

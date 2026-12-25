@@ -1,5 +1,5 @@
-// Host versions of the SDK and game functions in recompiler/natives.hpp, equal to the guest code to the bit: the same
-// operations in the same order, rounded and fused where the guest does, with the registers it leaves behind.
+// Host versions of the functions in recompiler/natives.hpp, equal to the guest code to the bit: the same operations in
+// the same order, rounded and fused alike, with the registers it leaves behind.
 #include "gcrt/recomp.h"
 #include "gcrt/runtime.hpp"
 
@@ -61,7 +61,7 @@ double lfs(std::uint32_t ea) { return static_cast<double>(gc_u2f(gcrt::read32(ea
 float32x2_t load2(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
 void store2(std::uint8_t* p, float32x2_t v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(v))); }
 
-// For the reverb, through the guest address map in program order.
+// Through the guest address map, in program order.
 float ldf(std::uint32_t ea) { return gc_u2f(gc_ld32(gc_mem, ea)); }
 void stf(std::uint32_t ea, float v) { gc_st32(gc_mem, ea, gc_f2u(v)); }
 std::uint32_t ldw(std::uint32_t ea) { return gc_ld32(gc_mem, ea); }
@@ -178,7 +178,7 @@ void hle_PSMTXConcat(gc_ctx* c) {
 }
 
 // The guest's W=1 loads leave ps1 = 1.0, which the W=1 store drops. A single-precision sum of two singles equals their
-// double sum rounded once, so the pair arithmetic runs in single precision.
+// double sum rounded once.
 static void vec_add_sub(gc_ctx* c, bool subtract) {
     const std::uint8_t* a = vec(c->r[3]);
     const std::uint8_t* b = vec(c->r[4]);
@@ -257,8 +257,8 @@ void hle_PSVECCrossProduct(gc_ctx* c) {
     set_f(c, 2, {az, az});
 }
 
-// Above the r2 zero, three Newton steps on frsqrte (1 / sqrt, as translated) with the r2 constants 0.5 and 3.0. f2
-// keeps the last step's scaled estimate.
+// Three Newton steps on frsqrte (1 / sqrt, as translated) with the r2 constants 0.5 and 3.0. f2 keeps the last step's
+// scaled estimate.
 void hle_PSVECMag(gc_ctx* c) {
     hle_PSVECSquareMag(c);
     const double x = c->f[1];
@@ -376,7 +376,7 @@ static std::uint32_t cached_name_hash(std::uint32_t p) {
     e.hash = hash_name(p);
     return e.hash;
 }
-// Luigi's Mansion: set[1] is the table, table[1] its entry count, and 12-byte entries starting with the hash follow at
+// Luigi's Mansion: set[1] is the table, table[1] its entry count; 12-byte entries starting with the hash follow at
 // table + 16. Leaves r3 = index or -1, and r4 = the byte offset (12 * count when absent, 0 for an empty table).
 static void name_hash_find(gc_ctx* c) {
     const std::uint32_t table = gc_ld32(gc_mem, c->r[3] + 4);
@@ -407,8 +407,8 @@ static void name_hash_find(gc_ctx* c) {
 }
 void hle_NameHashFind(gc_ctx* c) { name_hash_find(c); }
 
-// r3 = 0 when the name is absent. The table header holds the data base (+8) and record size (+12); the entry the mask
-// (+4), field offset (+8, 16 bits) and shift (+10, 8 bits). r4 is left with the masked word.
+// r3 = 0 when the name is absent. The table header holds the data base (+8) and record size (+12); the entry holds the
+// mask (+4), field offset (+8, 16 bits) and shift (+10, 8 bits). r4 is left with the masked word.
 void hle_NameParamGet(gc_ctx* c) {
     const std::uint32_t set = c->r[3], record = c->r[4], out = c->r[6];
     c->r[4] = c->r[5];
@@ -471,9 +471,9 @@ struct Line {
     void step() { if (!(++at < length)) at = 0; }
 };
 
-// ReverbHiExp's sample loop on host pointers, for when every region it touches is plain RAM, no region it writes overlaps
-// another, and every index lies inside its line. The order of loads and stores then doesn't matter, so it runs one
-// channel at a time, which keeps fewer delay lines in flight. run touches only the regions in spans: any thread may.
+// ReverbHiExp's sample loop on host pointers, for when every region it touches is plain RAM, none it writes overlaps
+// another, and every index lies inside its line. It runs one channel at a time to keep fewer delay lines in flight. Any
+// thread may call run.
 struct Plan {
     std::uint8_t* st;
     std::uint32_t aux_at[3], in_at[3], out_at[3], taps[3], early_length, predelay_length, bus_in, bus_out;
@@ -555,7 +555,7 @@ bool overlap(const Plan& a, const Plan& b) {
 void run(Plan& p) {
     std::uint8_t* const st = p.st;
     const float f1 = p.f1, f3 = p.f3, f4 = p.f4, f5 = p.f5, f6 = p.f6;
-    // The lines are scattered and cold by the next call; fetching them all up front measured 28% faster on the A53.
+    // The lines are cold by the next call; fetching them up front measured 28% faster on the A53.
     auto prefetch = [](const std::uint8_t* q) {
         for (std::uint32_t k = 0; k < 96 * 4 + 64; k += 64) __builtin_prefetch(q + k, 1, 3);
     };
@@ -658,8 +658,8 @@ void run(Plan& p) {
 }
 
 // Runs ReverbHiExp loops while the guest goes on. Each is joined before anything else may touch its regions: the DSP
-// microcode's next memory access, the next reverb call that conflicts, and the AXFX calls that natives.hpp maps to
-// ReverbJoin. defer runs them at the join on the guest thread, the latest each may run, for tests.
+// microcode's next memory access, the next conflicting reverb call, and the AXFX calls that natives.hpp maps to
+// ReverbJoin. defer runs them at the join, for tests.
 enum class Mode { sync, defer, async };
 class Worker {
 public:
@@ -755,10 +755,9 @@ bool last_on_bus(const gc_ctx* c, std::uint32_t rv) {
 } // namespace
 } // namespace reverb
 
-// AXFX's high-quality reverb callback: r3 = the L, R and S sample pointers, r4 = the state. Most calls take reverb::run.
-// The loop below issues every load and store in the guest's order, so buffers may alias each other and the state. The
-// stack frame stays on the host, except the bus-input pointers, which the guest reads uninitialised when the bus
-// appears mid-call.
+// AXFX's high-quality reverb callback: r3 = the L, R and S sample pointers, r4 = the state. Most calls take
+// reverb::run. The loop below keeps the guest's load and store order, so buffers may alias. The stack frame stays on
+// the host, except the bus-input pointers, which the guest reads uninitialised when the bus appears mid-call.
 void hle_ReverbHiExp(gc_ctx* c) {
     const std::uint32_t upd = c->r[3], rv = c->r[4], sp = c->r[1] - 112, r2 = c->r[2];
     stw(c->r[1] + 4, c->lr);
@@ -920,7 +919,7 @@ void hle_AuxFxEnter(gc_ctx*, std::uint32_t start) {
     }
 }
 
-} // extern "C"
+}
 
 namespace gcrt {
 void reverb_join() { reverb::Worker::get().join(); }

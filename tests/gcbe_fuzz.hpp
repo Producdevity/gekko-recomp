@@ -1,7 +1,7 @@
-// Deterministic random Gekko functions for the differential test of the two translators.
-// r1 is the stack, r10 the data base and r11 a small index; r9 is set from r10 at function entry and after calls, and moved
-// only by update-form accesses. After a call r5-r8 and f3-f8 are written before they are read: a callee may change them
-// without returning them (EABI), and translated calls leave them undefined.
+// Deterministic random Gekko functions for the differential test of the two translators. r1 is the stack, r10 the data
+// base and r11 a small index; r9 is set from r10 at function entry and after calls, and moved only by update-form
+// accesses. After a call r5-r8 and f3-f8 are written before they are read: translated calls leave the EABI's volatile
+// registers undefined.
 #pragma once
 
 #include <cstdint>
@@ -43,7 +43,7 @@ public:
             at += static_cast<W>(f.code.size() * 4);
             fns.push_back(f);
         }
-        // Calls and jumps through LR and CTR. One leaf is reached only that way, the other also by a direct call.
+        // One leaf is reached only through LR or CTR, the other also by a direct call.
         auto append = [&](std::vector<W> code, bool leaf) {
             const W start = at;
             at += static_cast<W>(code.size() * 4);
@@ -156,7 +156,6 @@ private:
         case 11: return m(23, ra, dreg(), rb, pick(32), pick(32), rc);        // rlwnm
         case 12: {
             static const W ops[] = {28, 60, 444, 412, 316, 476, 124, 284, 954, 922, 26, 24, 536, 792};
-            // One source twice: mr and its and_ form.
             return x(ra, dreg(), chance(25) ? ra : rb, ops[pick(sizeof ops / sizeof ops[0])], rc);
         }
         case 13: return x(ra, dreg(), pick(32), 824, rc);            // srawi
@@ -435,7 +434,7 @@ private:
         return c;
     }
 
-    // Now and then a path moves the pipe register, so its address is known on only one way into a block.
+    // Sometimes a path moves the pipe register, so its address is known on only one way into a block.
     void pipe_stores(std::vector<W>& c, unsigned length) {
         for (unsigned n = 0; n < length; ++n) {
             static const W stores[] = {36, 44, 38, 52, 54};   // stw sth stb stfs stfd

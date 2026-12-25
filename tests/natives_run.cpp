@@ -54,7 +54,7 @@ std::uint64_t bits(double d) {
     std::memcpy(&u, &d, 8);
     return u;
 }
-// Neither the translated code nor the host compiler follows Gekko's NaN propagation, and the compiler may swap commutative
+// Neither the translated code nor the host compiler follows Gekko's NaN propagation, and the compiler may swap
 // operands, which picks a different NaN.
 bool same_double(double a, double b) { return bits(a) == bits(b) || (std::isnan(a) && std::isnan(b)); }
 bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size) {
@@ -88,7 +88,6 @@ void put_double(std::uint32_t at, double d) {
     gcrt::write32(at, static_cast<std::uint32_t>(w >> 32));
     gcrt::write32(at + 4, static_cast<std::uint32_t>(w));
 }
-// Written from the hash's description, to plant matching entries.
 std::uint32_t name_hash(const char* s) {
     std::uint32_t h = 0;
     for (; *s; ++s) {
@@ -97,8 +96,8 @@ std::uint32_t name_hash(const char* s) {
     }
     return h;
 }
-// set[1] -> table {+4 count, +8 data base, +12 record size, entries from +16: {+0 hash, +4 mask, +8 field offset (16 bits),
-// +10 shift}}.
+// set[1] -> table {+4 count, +8 data base, +12 record size, entries from +16: {+0 hash, +4 mask, +8 field offset (16
+// bits), +10 shift}}.
 void lookup_case(gc_ctx& g, unsigned run) {
     gcrt::write32(kA + 4, kTable);
     const std::int32_t count = run % 17 == 0 ? -static_cast<std::int32_t>(rng() % 3) : static_cast<std::int32_t>(rng() % 41);
@@ -126,8 +125,8 @@ void lookup_case(gc_ctx& g, unsigned run) {
     g.r[3] = kA;
     g.r[4] = kName;
 }
-// r13 + 0xD00 -> an object whose word 2 is the table base; 128 16-byte entries from base + 4 {+0 object, +4 type}; objects
-// hold their key at +0x808.
+// r13 + 0xD00 -> an object whose word 2 is the table base; 128 16-byte entries from base + 4 {+0 object, +4 type};
+// objects hold their key at +0x808.
 void entry_case(gc_ctx& g, unsigned run) {
     constexpr std::uint32_t kSda = 0x80308000u, kHolder = 0x80304000u, kBase = 0x80305000u, kObjects = 0x80309000u;
     g.r[13] = kSda;
@@ -144,8 +143,8 @@ void entry_case(gc_ctx& g, unsigned run) {
     for (std::uint32_t k = 0; k < 32; ++k) gcrt::write32(kObjects + 0x10 * k + 0x808, rng() % 8);
     g.r[3] = key;
 }
-// bufferUpdate {L, R, S} of 96 samples each, the bus input and output blocks it may name, and the state's 24 delay lines
-// of 64 singles, which some runs overlap.
+// bufferUpdate {L, R, S} of 96 samples each, the bus input and output blocks, and the state's 24 delay lines of 64
+// singles, which some runs overlap.
 void reverb_case(gc_ctx& g, unsigned run) {
     constexpr std::uint32_t kUpdate = 0x80300000u, kBusIn = 0x80300010u, kBusOut = 0x80300020u,
                             kSamples = 0x80300100u, kState = 0x80301000u, kLines = 0x80302000u;
@@ -231,8 +230,7 @@ bool load_sunshine_data() {
     return true;
 }
 #endif
-// The angles games pass (radians up to a few turns, degrees converted, accumulated phases), then extremes and arbitrary
-// bit patterns.
+// Angles as games pass them, then extremes and arbitrary bit patterns.
 float pick_angle(unsigned run) {
     switch (run % 8) {
     case 0: return pick_float();
@@ -270,9 +268,9 @@ double pick_double(unsigned run) {
 } // namespace
 
 #ifdef GCBE_NATIVES_WII
-// Two deferred calls (GCRT_REVERB=defer) on one reverb and then the join leave what two translated calls leave, and nothing
-// changes before the join. Only the last FX of a bus with no bus send, called through FxReverbHi::UpdateBuffer from
-// AuxCallbackFunc, is deferred.
+// Two deferred calls (GCRT_REVERB=defer) and the join must leave what two translated calls leave, with no change before
+// the join. Only the last FX of a bus with no bus send, called through FxReverbHi::UpdateBuffer from AuxCallbackFunc,
+// is deferred.
 unsigned reverb_order() {
     constexpr std::uint32_t kReverbHiExp = 0x801A3880u, kAuxFunc = 0x8030C000u, kManager = 0x80320000u,
                             kState = 0x80301000u, kLink = kState - 64;
@@ -410,8 +408,8 @@ int main(int argc, char** argv) {
                 fill(kOut, 12);
                 fill(kSda2 - 0x8000, 0x2000);
                 if (r % 2) {
-                    // The games' constants: PSVECNormalize's 0.5 and 3.0, PSVECMag's 0, 0.5 and 3.0
-                    // (doubles), VecNormalizeSafe's threshold, zero and one.
+                    // PSVECNormalize's 0.5 and 3.0, PSVECMag's 0, 0.5 and 3.0 (doubles), VecNormalizeSafe's threshold,
+                    // zero and one.
                     gcrt::write32(kSda2 - 16728, 0x3F000000u);
                     gcrt::write32(kSda2 - 16724, 0x40400000u);
                     put_float(kSda2 - 16752, 0.0f);

@@ -1,6 +1,5 @@
-// GameCube RVZ images for tests, after Dolphin's docs/WiaAndRvz.md: written from a plain image, or recompressed from an
-// uncompressed RVZ with its packing kept. A group that compression does not shrink stays stored; all-zero groups are
-// stored empty.
+// GameCube RVZ images for tests, after Dolphin's docs/WiaAndRvz.md. Groups that compression does not shrink are stored
+// plain; all-zero groups are stored empty.
 #pragma once
 
 #include "starlet/disc/sha1.hpp"
@@ -175,7 +174,6 @@ inline bool from_iso_file(const std::string& path, std::uint32_t chunk, int comp
     return write(out, size, dhead, chunk, single_raw_entry(size, groups.size()), groups, compression, level, error);
 }
 
-// Groups keep their packing.
 inline bool recompress(const std::string& in, int level, const std::string& out, std::string& error) {
     std::FILE* f = std::fopen(in.c_str(), "rb");
     if (!f) {

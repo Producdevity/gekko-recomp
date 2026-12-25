@@ -1,6 +1,5 @@
-// REL modules as OSLink leaves them in guest memory are read back, turned into DOL images, searched for functions and
-// translated. The one with relocations against a module not linked yet is translated once and run before and after its
-// sites change.
+// REL modules as OSLink leaves them in guest memory: read back, turned into DOL images, searched for functions and
+// translated. The module with unlinked relocations runs before and after its sites change.
 // Usage: gc-rel-modules-test WORKDIR
 #include "a64_translate.hpp"
 #include "discover.hpp"
