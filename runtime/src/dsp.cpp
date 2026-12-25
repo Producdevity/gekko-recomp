@@ -52,6 +52,8 @@ enum : std::uint32_t {
     AI_PSTAT = 0x1, AI_AFR = 0x2, AI_AIINTMSK = 0x4, AI_AIINT = 0x8, AI_SCRESET = 0x20, AI_DMA_32KHZ = 0x40,
 };
 constexpr std::uint32_t kAramMode = 0x16;
+// The most a late guest catches up. After a longer stall this much sound stays queued, as extra delay.
+constexpr std::uint64_t kAiMaxLag = 60000000;
 
 enum BootMail : std::uint32_t {
     kIramMainAddress = 0x80F3A001, kIramLength = 0x80F3A002, kIramAddress = 0x80F3C002, kDramLength = 0x80F3B002,
@@ -365,14 +367,14 @@ struct DspInterface final : Device {
                 samples[i] = static_cast<std::int16_t>((p[i * 2] << 8) | p[i * 2 + 1]);
             sink(samples.data(), frames, rate());
         }
-        // A late event shortens the next block's wait, so blocks keep the sample rate; a block or more behind
-        // restarts the clock.
-        const std::uint64_t now = now_ns();
-        if (ai_due + ai_period <= now) ai_due = now;
-        ai_started = ai_due;
-        ai_period = std::uint64_t(frames) * 1000000000ull / rate();
-        ai_due += ai_period;
-        ai_event = schedule_at(ai_due, [this] {
+        // The DMA runs on while the guest is late. The blocks it owes follow at up to twice the rate, which leaves the
+        // game time to render each one.
+        const std::uint64_t now = now_ns(), length = std::uint64_t(frames) * 1000000000ull / rate();
+        if (ai_due + kAiMaxLag < now) ai_due = now - kAiMaxLag;
+        ai_due += length;
+        ai_started = now;
+        ai_period = std::max(ai_due, now + length / 2) - now;
+        ai_event = schedule_at(now + ai_period, [this] {
             ai_event = 0;
             regs[5] |= CR_AIDINT;
             interrupts_changed();

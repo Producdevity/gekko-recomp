@@ -30,6 +30,10 @@ add_executable(gc-dsp-poll-test dsp_poll_run.cpp)
 target_link_libraries(gc-dsp-poll-test PRIVATE gcrt)
 add_test(NAME dsp_poll COMMAND gc-dsp-poll-test)
 
+add_executable(gc-ai-dma-test ai_dma_run.cpp)
+target_link_libraries(gc-ai-dma-test PRIVATE gcrt)
+add_test(NAME ai_dma COMMAND gc-ai-dma-test)
+
 add_executable(gc-hollywood-test hollywood_run.cpp)
 target_include_directories(gc-hollywood-test PRIVATE ../runtime/src)
 target_link_libraries(gc-hollywood-test PRIVATE gcrt)
