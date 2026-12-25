@@ -387,21 +387,17 @@ static void name_hash_find(gc_ctx* c) {
         c->r[4] = 0;
         return;
     }
-    const std::uint32_t n = static_cast<std::uint32_t>(count), first = table + 16, last = first + 12 * (n - 1) + 3;
+    const std::uint32_t n = static_cast<std::uint32_t>(count), first = table + 16, last = first + 12 * n - 1;
     std::uint32_t i = 0;
     if (n < (1u << 20) && !gc_is_io(first) && (first >> 27) == (last >> 27) && last > first) {
         const std::uint8_t* e = host(first);
-        auto word = [e](std::uint32_t k) {
-            std::uint32_t w;
-            std::memcpy(&w, e + 12 * k, 4);
-            return __builtin_bswap32(w);
-        };
+        const std::uint32_t wanted = __builtin_bswap32(h);
         for (; i + 4 <= n; i += 4) {
-            const std::uint32_t w0 = word(i), w1 = word(i + 1), w2 = word(i + 2), w3 = word(i + 3);
-            if ((w0 == h) | (w1 == h) | (w2 == h) | (w3 == h)) break;
+            const uint32x4x3_t entries = vld3q_u32(reinterpret_cast<const std::uint32_t*>(e + 12 * i));
+            if (vmaxvq_u32(vceqq_u32(entries.val[0], vdupq_n_u32(wanted)))) break;
         }
         for (; i < n; ++i)
-            if (word(i) == h) break;
+            if (!std::memcmp(e + 12 * i, &wanted, 4)) break;
     } else {
         for (; i < n; ++i)
             if (gc_ld32(gc_mem, first + 12 * i) == h) break;
@@ -435,13 +431,22 @@ void hle_NameParamGet(gc_ctx* c) {
 
 // Luigi's Mansion, with its callees EntryRange, EntryRangeFrom and EntryKey inlined. r4 is left with the table base.
 void hle_FindEntryByKey(gc_ctx* c) {
+    constexpr std::uint32_t kEntries = 128, kUsed = 2;
     const std::uint32_t key = c->r[3];
     const std::uint32_t base = gc_ld32(gc_mem, gc_ld32(gc_mem, c->r[13] + 0xD00) + 8);
-    const std::uint32_t first = base + 4, end = base + 0x804;
+    const std::uint32_t first = base + 4, last = first + 16 * kEntries - 1;
+    const bool in_ram = !gc_is_io(first) && (first >> 27) == (last >> 27);
     std::uint32_t found = 0;
-    for (std::uint32_t p = first; p != end; p += 16) {
-        const std::uint32_t type = gc_ld32(gc_mem, p + 4), object = gc_ld32(gc_mem, p);
-        if (type != 2) continue;
+    for (std::uint32_t k = 0; k < kEntries; ++k) {
+        if (in_ram && k % 4 == 0) {
+            const uint32x4x4_t group = vld4q_u32(reinterpret_cast<const std::uint32_t*>(host(first + 16 * k)));
+            if (!vmaxvq_u32(vceqq_u32(group.val[1], vdupq_n_u32(__builtin_bswap32(kUsed))))) {
+                k += 3;
+                continue;
+            }
+        }
+        const std::uint32_t type = gc_ld32(gc_mem, first + 16 * k + 4), object = gc_ld32(gc_mem, first + 16 * k);
+        if (type != kUsed) continue;
         if ((object ? gc_ld32(gc_mem, object + 0x808) : 0) == key) {
             found = object;
             break;
@@ -450,7 +455,6 @@ void hle_FindEntryByKey(gc_ctx* c) {
     c->r[3] = found;
     c->r[4] = base;
 }
-
 
 namespace reverb {
 namespace {

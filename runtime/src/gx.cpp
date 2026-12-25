@@ -292,8 +292,7 @@ struct Pipe final : GatherPipe {
     }
     std::uint32_t write_pointer() override { return wptr | wrap; }
 
-    void burst(const std::uint8_t* bytes, std::size_t count) override {
-        const bool linked = cp.linked();
+    void write_bursts(const std::uint8_t* bytes, std::size_t count, bool linked) {
         for (std::size_t k = 0; k < count; ++k) {
             const std::uint8_t* b = bytes + 32 * k;
             if (wptr < 0x3100) {
@@ -309,14 +308,23 @@ struct Pipe final : GatherPipe {
                 wrap ^= 0x04000000u;
             }
         }
+    }
+
+    void burst(const std::uint8_t* bytes, std::size_t count) override {
+        const bool linked = cp.linked();
+        const std::uint32_t size = static_cast<std::uint32_t>(32 * count);
+        if (!tracing && wptr >= 0x3100 && phys_ok(wptr, size) && (!end || wptr + size <= end)) {
+            std::memcpy(phys(wptr), bytes, size);
+            wptr += size;
+        } else {
+            write_bursts(bytes, count, linked);
+        }
         set_cpu_fifo_write(wptr | wrap);
         if (linked) {
             cp.set_pair(CP_FIFO_WRITE, wptr);
             cp.set_pair(CP_FIFO_READ, wptr);
             cp.set_pair(CP_FIFO_DISTANCE, 0);
-            const std::size_t n = pending.size();
-            pending.resize(n + 32 * count);
-            std::memcpy(pending.data() + n, bytes, 32 * count);
+            pending.insert(pending.end(), bytes, bytes + size);
             pending_end = wptr;
             static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
             std::memcpy(seam + 4, bytes, 4);

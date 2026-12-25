@@ -137,7 +137,7 @@ void entry_case(gc_ctx& g, unsigned run) {
     for (std::uint32_t i = 0; i < 128; ++i) {
         const std::uint32_t e = kBase + 4 + 16 * i, object = kObjects + 0x10 * (i % 32);
         gcrt::write32(e, rng() % 5 ? object : 0);
-        gcrt::write32(e + 4, run % 7 ? rng() % 4 : 1);
+        gcrt::write32(e + 4, run % 7 == 0 ? 1 : run % 7 == 1 ? 1 + (rng() % 128 == 0) : rng() % 4);
         gcrt::write32(e + 8, rng());
         gcrt::write32(e + 12, rng());
     }

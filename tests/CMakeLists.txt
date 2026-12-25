@@ -14,6 +14,10 @@ add_executable(gc-gx-lifetime-test gx_lifetime_run.cpp)
 target_link_libraries(gc-gx-lifetime-test PRIVATE gcrt)
 add_test(NAME gx_lifetime COMMAND gc-gx-lifetime-test)
 
+add_executable(gc-gx-fifo-test gx_fifo_run.cpp)
+target_link_libraries(gc-gx-fifo-test PRIVATE gcrt)
+add_test(NAME gx_fifo COMMAND gc-gx-fifo-test)
+
 add_executable(gc-draw-rate-test draw_rate_run.cpp)
 target_link_libraries(gc-draw-rate-test PRIVATE gcrt)
 add_test(NAME draw_rate COMMAND gc-draw-rate-test)
