@@ -55,8 +55,8 @@ struct gcbe_program {
     std::size_t mapped = 0;
     std::uint32_t flags = 0;
     std::uint64_t dol_hash = 0;
-    std::vector<gc_func_entry> functions;
-    std::vector<std::uint32_t> sizes;
+    std::vector<gc_func_entry> functions, parts;
+    std::vector<std::uint32_t> sizes;   // of functions, then of parts
 };
 
 namespace {
@@ -336,12 +336,13 @@ gcbe_program* gcbe_load(const char* path, char* error, size_t error_size) {
     std::memcpy(p->dol_sha1, h.dol_sha1, 20);
     const auto* fns = reinterpret_cast<const gcbe_function*>(file.data() + h.functions_offset);
     p->functions.reserve(h.function_count);
-    for (std::uint32_t n = 0; n < h.function_count; ++n) {
+    const std::size_t listed = (h.imports_offset - h.functions_offset) / sizeof(gcbe_function);
+    for (std::size_t n = 0; n < listed; ++n) {
         gc_func_entry e;
         e.start = fns[n].start;
         e.end = fns[n].end;
         e.func = reinterpret_cast<gc_func>(code + fns[n].code_offset);
-        p->functions.push_back(e);
+        (n < h.function_count ? p->functions : p->parts).push_back(e);
         p->sizes.push_back(fns[n].code_size);
     }
     return p;
@@ -349,6 +350,8 @@ gcbe_program* gcbe_load(const char* path, char* error, size_t error_size) {
 
 unsigned gcbe_function_count(const gcbe_program* p) { return static_cast<unsigned>(p->functions.size()); }
 const gc_func_entry* gcbe_functions(const gcbe_program* p) { return p->functions.data(); }
+unsigned gcbe_part_count(const gcbe_program* p) { return static_cast<unsigned>(p->parts.size()); }
+const gc_func_entry* gcbe_parts(const gcbe_program* p) { return p->parts.data(); }
 uint64_t gcbe_dol_hash(const gcbe_program* p) { return p->dol_hash; }
 uint32_t gcbe_flags(const gcbe_program* p) { return p->flags; }
 void gcbe_dol_sha1(const gcbe_program* p, uint8_t out[20]) { std::memcpy(out, p->dol_sha1, 20); }
@@ -384,9 +387,11 @@ void gcbe_write_perf_map(const gcbe_program* p) {
     std::snprintf(path, sizeof path, "/tmp/perf-%d.map", static_cast<int>(getpid()));
     std::FILE* f = std::fopen(path, "w");
     if (!f) return;
-    for (std::size_t n = 0; n < p->functions.size(); ++n)
-        std::fprintf(f, "%llx %x f_%08X\n", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(p->functions[n].func)),
-                     p->sizes[n], p->functions[n].start);
+    std::size_t n = 0;
+    for (const auto* list : {&p->functions, &p->parts})
+        for (const gc_func_entry& e : *list)
+            std::fprintf(f, "%llx %x f_%08X\n", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(e.func)),
+                         p->sizes[n++], e.start);
     std::fclose(f);
 }
 

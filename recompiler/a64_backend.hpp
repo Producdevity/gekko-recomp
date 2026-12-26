@@ -5,10 +5,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gcbe {
+
+// Which code a game runs often (a layout file). Listed functions come first, in this order, and their
+// ranges that did not run are placed away from the rest, so that fewer cache lines hold unused code.
+struct Layout {
+    std::vector<std::uint32_t> order;
+    std::map<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> unused;   // by function start
+};
 
 struct Options {
     bool virtual_time = false;
@@ -20,6 +29,10 @@ struct Options {
     // Addresses a REL module's link rewrites, sorted. Their words are read at run time, so the translation survives a
     // new link.
     std::vector<std::uint32_t> sites;
+    Layout layout;
+    // Writes every function's blocks to this file and makes each block store its address at gc_block_log,
+    // for tools/layout.py.
+    std::string blocks;
 };
 
 struct Stats {

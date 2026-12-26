@@ -1,7 +1,8 @@
 // Translates a GameCube DOL to an AArch64 code image for the runtime's loader.
 //
-//   gcbe (--dol main.dol | --disc game.iso/.rvz/.wia) [--symbols symbols.txt] [--config game.cfg] --out FILE
+//   gcbe (--dol main.dol | --disc game.iso/.rvz/.wia) [--symbols symbols.txt] [--config game.cfg] [--layout layout.list] --out FILE
 //        [--virtual-time] [--exact] [--no-natives] [--no-zero-mem] [--progress]
+//        [--blocks FILE]
 #include "a64_translate.hpp"
 #include "module_entries.hpp"
 #include "starlet/disc/image.hpp"
@@ -29,6 +30,8 @@ int main(int argc, char** argv) {
         else if (a == "--disc") disc = value();
         else if (a == "--symbols") r.symbols = value();
         else if (a == "--config") r.config = value();
+        else if (a == "--layout") r.layout = value();
+        else if (a == "--blocks") r.options.blocks = value();
         else if (a == "--out") r.out = value();
         else if (a == "--virtual-time") r.options.virtual_time = true;
         else if (a == "--exact") r.exact = true;
@@ -41,7 +44,7 @@ int main(int argc, char** argv) {
         }
     }
     if (r.dol.empty() == disc.empty() || r.out.empty()) {
-        std::fprintf(stderr, "usage: gcbe (--dol DOL | --disc IMAGE) [--symbols SYMBOLS] [--config CFG] --out FILE [--virtual-time]\n");
+        std::fprintf(stderr, "usage: gcbe (--dol DOL | --disc IMAGE) [--symbols SYMBOLS] [--config CFG] [--layout LIST] --out FILE [--virtual-time]\n");
         return 2;
     }
     if (!disc.empty()) {

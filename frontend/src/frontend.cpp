@@ -596,8 +596,8 @@ void draw_progress(SDL_Window* window, double fraction) {
     SDL_GL_SwapWindow(window);
 }
 
-std::string shipped_program_list() {
-    const std::string list = exe_dir() + "programs.list";
+std::string shipped_file(const char* name) {
+    const std::string list = exe_dir() + name;
     return access(list.c_str(), R_OK) == 0 ? list : std::string();
 }
 
@@ -661,6 +661,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
     request.module_key = gcr::module_key(module_files);
     if (game.symbols) request.symbols = game.symbols;
     if (game.config) request.config = game.config;
+    request.layout = shipped_file("layout.list");
     gcbe::source_sha1(dol, request, sha1);
     const std::string path = cache + "/" + std::string(reinterpret_cast<const char*>(header.data()), 6) + ".gcbe";
     const bool cached = gcbe_cache_valid(path.c_str(), sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED);
@@ -684,6 +685,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
         const double dol_share = double(dol.size()) / double(dol.size() + module_bytes);
         request.dol_bytes = std::move(dol);
         request.out = path;
+        request.bad_layout = [&](const std::string& why) { log("%s: no code layout: %s\n", game.title, why.c_str()); };
         request.options.zero_mem = memory_zero_based();
         std::atomic<double> progress{0};
         std::atomic<bool> finished{false};
@@ -725,6 +727,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
     if (std::getenv("GCBE_PERFMAP")) gcbe_write_perf_map(loaded);
     program = {gcbe_functions(loaded), gcbe_function_count(loaded), gcbe_dol_hash(loaded)};
     sampler_add_functions(program.functions, program.count);
+    sampler_add_functions(gcbe_parts(loaded), gcbe_part_count(loaded));
     return true;
 }
 #endif
@@ -833,7 +836,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     limits.direct.snapshot_scale = 1;
     limits.direct.program_cache = cache;
     limits.direct.program_lists = {cache + "/programs.list"};
-    if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
+    if (const std::string shipped = shipped_file("programs.list"); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
     static sg::GlesRenderer renderer(limits);
     // Read back on the GL thread, before the image is swapped out.
     static std::mutex capture_mutex;

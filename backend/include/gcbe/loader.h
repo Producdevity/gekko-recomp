@@ -16,6 +16,9 @@ typedef struct gcbe_program gcbe_program;
 gcbe_program* gcbe_load(const char* path, char* error, size_t error_size);
 unsigned gcbe_function_count(const gcbe_program*);
 const gc_func_entry* gcbe_functions(const gcbe_program*);
+/* Code of functions that lies apart from their entry point, for sampler_add_functions. */
+unsigned gcbe_part_count(const gcbe_program*);
+const gc_func_entry* gcbe_parts(const gcbe_program*);
 uint64_t gcbe_dol_hash(const gcbe_program*);
 uint32_t gcbe_flags(const gcbe_program*);
 void gcbe_dol_sha1(const gcbe_program*, uint8_t out[20]);

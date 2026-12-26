@@ -114,16 +114,28 @@ if(GC_TESTS)
     set(GCBE_FUZZ_SEED 1 CACHE STRING "Seed of the backend differential test program")
     file(MAKE_DIRECTORY "${gcbe_fuzz}")
     add_executable(gc-gcbe-fuzz-gen ${gcbe_root}/tests/gcbe_fuzz_gen.cpp)
-    add_custom_command(OUTPUT "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt"
-        COMMAND gc-gcbe-fuzz-gen "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" ${GCBE_FUZZ_SEED}
+    target_link_libraries(gc-gcbe-fuzz-gen PRIVATE gcbe_translator)
+    add_custom_command(OUTPUT "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" "${gcbe_fuzz}/layout.list"
+        COMMAND gc-gcbe-fuzz-gen "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" "${gcbe_fuzz}/layout.list" ${GCBE_FUZZ_SEED}
         DEPENDS gc-gcbe-fuzz-gen ${gcbe_root}/tests/gcbe_fuzz.hpp)
     gekko_recompile(gc_gcbe_fuzz_code DOL "${gcbe_fuzz}/fuzz.dol" SYMBOLS "${gcbe_fuzz}/symbols.txt" FILES 4)
     gcbe_test_images("${gcbe_fuzz}/fuzz" gcbe_fuzz_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt")
+    gcbe_test_images("${gcbe_fuzz}/fuzz-layout" gcbe_fuzz_layout_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt"
+        --layout "${gcbe_fuzz}/layout.list")
     add_executable(gc-gcbe-fuzz ${gcbe_root}/tests/gcbe_fuzz_run.cpp)
     target_link_libraries(gc-gcbe-fuzz PRIVATE gc_gcbe_fuzz_code gcbe_loader)
-    add_dependencies(gc-gcbe-fuzz gcbe_fuzz_image)
+    add_dependencies(gc-gcbe-fuzz gcbe_fuzz_image gcbe_fuzz_layout_image)
     gcbe_add_layout_tests(gcbe_differential "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz.gcbe;${GCBE_FUZZ_SEED}"
         "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz-base.gcbe;${GCBE_FUZZ_SEED}")
+    gcbe_add_layout_tests(gcbe_differential_layout "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz-layout.gcbe;${GCBE_FUZZ_SEED}"
+        "gc-gcbe-fuzz;${gcbe_fuzz}/fuzz-layout-base.gcbe;${GCBE_FUZZ_SEED}")
+    add_executable(gc-layout-fallback ${gcbe_root}/tests/layout_fallback_run.cpp)
+    target_link_libraries(gc-layout-fallback PRIVATE gcbe_translator)
+    add_test(NAME layout_fallback COMMAND gc-layout-fallback "${CMAKE_CURRENT_BINARY_DIR}/layout-fallback")
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME layout_tool COMMAND "${Python3_EXECUTABLE}" -I "${gcbe_root}/tests/layout_test.py" $<TARGET_FILE:gcbe> "${gcbe_fuzz}")
+    endif()
 
     gekko_recompile(gc_gcbe_fuzz_exact DOL "${gcbe_fuzz}/fuzz.dol" SYMBOLS "${gcbe_fuzz}/symbols.txt" FILES 4 FLAGS --exact)
     gcbe_test_images("${gcbe_fuzz}/fuzz-exact" gcbe_fuzz_exact_image "${gcbe_fuzz}/fuzz.dol" "${gcbe_fuzz}/symbols.txt" --exact)

@@ -8,6 +8,8 @@
 // GCRT_GX_HASH=FILE writes a running hash of the graphics stream, one line per MiB.
 // GCRT_SLOW_MS=MS adds guest time to each field in virtual time, as on a slower CPU.
 // GCBE_BLOB names the image of translated code; GCBE_PERFMAP=1 writes a perf map.
+// GCRT_BLOCKS=FILE counts the blocks an image made with gcbe --blocks runs in virtual time, for tools/layout.py: "FROM TO COUNT" per line.
+// GCRT_BLOCKS_FROM=SECONDS starts later.
 // A virtual-time run that passes no field for 10 s of host time stops with the sampler's report (GCRT_SAMPLE).
 #include "gcrt/gcrt.hpp"
 #include "gcrt/devices.hpp"
@@ -22,6 +24,9 @@
 #include "gcrt/sampler.hpp"
 
 #include "nav.hpp"
+
+#include <sys/mman.h>
+#include <unordered_map>
 
 #include <chrono>
 #include <atomic>
@@ -38,7 +43,7 @@ static std::FILE* wav = nullptr;
 static unsigned wav_rate = 32000;
 static std::uint64_t wav_frames = 0;
 
-static void finish_wav() {
+static void close_wav() {
     if (wav) {
         auto le32 = [](std::uint8_t* p, std::uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; };
         std::uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0};
@@ -56,6 +61,45 @@ static void finish_wav() {
     }
 }
 
+#ifdef GCRT_TRANSLATED
+extern "C" { __attribute__((visibility("default"), used)) std::uint32_t* gc_block_log = nullptr; }
+
+// Emptied at every field.
+static std::uint32_t* block_log = nullptr;
+static std::uint64_t dol_hash = 0;
+static std::unordered_map<std::uint64_t, std::uint64_t> block_steps;   // from << 32 | to
+
+static bool open_block_log() {
+    void* p = mmap(nullptr, std::size_t{1} << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return false;
+    gc_block_log = block_log = static_cast<std::uint32_t*>(p);
+    return true;
+}
+
+static void count_blocks(bool keep) {
+    static std::uint32_t from = 0;
+    for (const std::uint32_t* p = block_log; keep && p != gc_block_log; from = *p++) ++block_steps[std::uint64_t{from} << 32 | *p];
+    gc_block_log = block_log;
+}
+
+static void write_blocks() {
+    const char* path = gcrt::virtual_time ? std::getenv("GCRT_BLOCKS") : nullptr;
+    std::FILE* f = path ? std::fopen(path, "w") : nullptr;
+    if (!f) return;
+    std::fprintf(f, "dol %llx\n", (unsigned long long)dol_hash);
+    for (const auto& [step, count] : block_steps)
+        std::fprintf(f, "%x %x %llu\n", static_cast<unsigned>(step >> 32), static_cast<unsigned>(step), (unsigned long long)count);
+    std::fclose(f);
+}
+#endif
+
+static void finish() {
+    close_wav();
+#ifdef GCRT_TRANSLATED
+    write_blocks();
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: %s DISC [SECONDS]\n", argv[0]);
@@ -70,6 +114,7 @@ int main(int argc, char** argv) {
     options.disc = argv[1];
 #ifdef GCRT_TRANSLATED
     const char* blob = std::getenv("GCBE_BLOB");
+    if (!open_block_log()) return 2;
     char load_error[256] = "set GCBE_BLOB to a translated code image";
     gcbe_program* translated = blob ? gcbe_load(blob, load_error, sizeof load_error) : nullptr;
     if (!translated) {
@@ -77,6 +122,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (std::getenv("GCBE_PERFMAP")) gcbe_write_perf_map(translated);
+    dol_hash = gcbe_dol_hash(translated);
     options.program = {gcbe_functions(translated), gcbe_function_count(translated), gcbe_dol_hash(translated)};
     gcrt::sampler_add_functions(options.program.functions, options.program.count);
     gcbe::enable_module_translation(std::string(blob) + ".modules");
@@ -122,7 +168,7 @@ int main(int argc, char** argv) {
         nav.on_exit([](int status) {
             gcrt::memory_cards_flush();
             gcrt::dsp_finish();
-            finish_wav();
+            finish();
             std::fflush(nullptr);
             std::_Exit(status);
         });
@@ -145,6 +191,10 @@ int main(int argc, char** argv) {
     options.retrace = [seconds](std::uint32_t xfb, std::uint64_t field) {
         fields_seen.store(field, std::memory_order_relaxed);
         gcrt::heap_monitor();
+#ifdef GCRT_TRANSLATED
+        static const double count_from = std::getenv("GCRT_BLOCKS_FROM") ? std::atof(std::getenv("GCRT_BLOCKS_FROM")) : 0;
+        count_blocks(std::getenv("GCRT_BLOCKS") && (gcrt::now_ns() - boot_ns) / 1e9 >= count_from);
+#endif
         probe.retrace((gcrt::now_ns() - boot_ns) / 1e9, field);
         static const double slow_ms = std::getenv("GCRT_SLOW_MS") ? std::atof(std::getenv("GCRT_SLOW_MS")) : 0;
         if (gcrt::virtual_time && slow_ms > 0) gcrt::advance_virtual_time(gcrt::now_ns() + static_cast<std::uint64_t>(slow_ms * 1e6));
@@ -153,7 +203,7 @@ int main(int argc, char** argv) {
             if (const char* dump = std::getenv("GCRT_SAMPLE_DUMP")) gcrt::sampler_dump(dump);
             gcrt::memory_cards_flush();
             gcrt::dsp_finish();
-            finish_wav();
+            finish();
             std::printf("headless: done after %.1f s of guest time\n", seconds);
             std::fflush(nullptr);
             std::_Exit(0);
@@ -179,7 +229,7 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long>(seconds * 1000)));
         if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_report(30);
         gcrt::dsp_finish();
-            finish_wav();
+            finish();
         gcrt::memory_cards_flush();
         std::printf("headless: done after %.1f s\n", seconds);
         std::fflush(nullptr);

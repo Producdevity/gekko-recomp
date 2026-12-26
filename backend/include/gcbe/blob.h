@@ -21,6 +21,7 @@ typedef struct gcbe_header {
     uint32_t file_size;
 } gcbe_header;
 
+/* The parts of functions that lie apart follow the functions, up to imports_offset. */
 typedef struct gcbe_function {
     uint32_t start, end, code_offset, code_size;
 } gcbe_function;

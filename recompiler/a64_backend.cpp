@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -150,14 +151,22 @@ struct Site {
     bool operator!=(const Site& o) const { return !(*this == o); }
 };
 
+enum FixKind { F_IMM26, F_IMM19, F_IMM14, F_ADR, F_WORD };
+
+bool branches(Op op) { return op == Op::b || op == Op::bc || op == Op::bclr || op == Op::bcctr; }
+
 struct FunctionCode {
+    struct Jump { std::size_t at, target; FixKind kind; std::size_t base; };
     std::vector<std::uint32_t> code;
+    std::size_t split = 0;   // words from here on are placed apart; 0: none
+    std::vector<Jump> jumps;     // of a split function: linked once both parts are placed
     std::vector<std::uint32_t> entries;
     std::vector<std::pair<std::uint32_t, std::string>> relocs;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> calls;  // word index of b/bl, guest target
     std::vector<std::pair<std::uint32_t, std::uint32_t>> external_calls;
     std::map<std::string, std::vector<std::uint32_t>> loads;
     std::uint32_t entry = 0;
+    std::vector<std::uint32_t> blocks;
     std::size_t spilled = 0, instructions = 0, invalid = 0, spin_loops = 0;
 };
 
@@ -212,7 +221,6 @@ private:
 
     int new_label() { label_pos_.push_back(-1); return static_cast<int>(label_pos_.size() - 1); }
     void bind(int l) { label_pos_[l] = static_cast<int>(a_.pos()); }
-    enum FixKind { F_IMM26, F_IMM19, F_IMM14, F_ADR, F_WORD };
     struct Fix { std::size_t at; int label; FixKind kind; std::size_t base; };
     void fix(int label, FixKind k, std::size_t base = 0) { fixes_.push_back({a_.pos(), label, k, base}); }
     void jmp(int l) { fix(l, F_IMM26); a_.b(0); }
@@ -502,7 +510,17 @@ private:
 
     std::vector<int> label_pos_;
     std::vector<Fix> fixes_;
-    std::vector<std::function<void()>> cold_;
+    struct ColdPath { bool apart; std::function<void()> emit; };
+    std::vector<ColdPath> cold_;
+    // Where the code changes between the part that runs and the part that does not.
+    struct Mark { int label; bool apart; };
+    std::vector<Mark> marks_;
+    bool apart_ = false;
+    bool unused(std::uint32_t pc) const;
+    void mark(bool apart);
+    void split_code();
+    void log_block(std::uint32_t pc);
+    void move_code(const std::vector<std::uint32_t>& moved);
     struct Table { int label; int fallback; std::vector<int> entries; };
     std::vector<Table> tables_;
     Flags flags_;
@@ -763,7 +781,7 @@ void Compiler::analyze_instructions() {
         emit_insn(pcs_[k], insns_[k], ops_[k]);
         piped = pipe_store(k) || (piped && pure(ops_[k], insns_[k]));
         if (piped) info_[k + 1].saves = true;
-        for (auto& fn : cold_) fn();
+        for (auto& path : cold_) path.emit();
         cold_.clear();
         track(k);
     }
@@ -1624,14 +1642,14 @@ void Compiler::epilogue() {
 void Compiler::cold(std::function<void()> fn) {
     std::array<std::uint8_t, 32> state;
     std::memcpy(state.data(), pend_, sizeof pend_);
-    cold_.push_back([this, state, fn = std::move(fn)] {
+    cold_.push_back({apart_, [this, state, fn = std::move(fn)] {
         std::memcpy(pend_, state.data(), sizeof pend_);
         cold_mode_ = true;
         widened_ = 0;
         fn();
         cold_mode_ = false;
         std::memset(pend_, 0, sizeof pend_);
-    });
+    }});
 }
 
 void Compiler::add_imm32(unsigned rd, unsigned rn, std::int32_t v) {
@@ -4403,8 +4421,11 @@ void Compiler::generate() {
     label_pos_.clear();
     fixes_.clear();
     out_.loads.clear();
+    out_.blocks.clear();
     tables_.clear();
     cold_.clear();
+    marks_.clear();
+    apart_ = false;
     refs_.clear();
     labels_.clear();
     for (auto pc : label_pcs_) labels_[pc] = new_label();
@@ -4453,6 +4474,8 @@ void Compiler::generate() {
             resolve_all();
             bind(labels_[pc]);
         }
+        if (k && (label || ops_[k - 1] == Op::bc || ops_[k - 1] == Op::bclr)) mark(unused(pc));
+        if (!opt_.blocks.empty() && (!k || label || branches(ops_[k - 1]))) log_block(pc);
         restart_tracking(k);
         if (gathered_ && !keeps_gather(k)) close_gather();
         // A dead value's register may hold another value from here on.
@@ -4477,13 +4500,137 @@ void Compiler::generate() {
     }
 }
 
-bool Compiler::finish() {
-    for (std::size_t c = 0; c < cold_.size(); ++c) {
-        iscr_ = fscr_ = 0;
-        auto fn = cold_[c];
-        fn();
+void Compiler::log_block(std::uint32_t pc) {
+    constexpr unsigned kLogged = 14;
+    out_.blocks.push_back(pc);
+    load_import(kT0, "gc_block_log");
+    a_.ldrx(kT1, kT0, 0);
+    a_.mov32(kLogged, pc);
+    a_.strw(kLogged, kT1, 0);
+    a_.add_imm(kT1, kT1, 4, true);
+    a_.strx(kT1, kT0, 0);
+}
+
+bool Compiler::unused(std::uint32_t pc) const {
+    const auto it = opt_.layout.unused.find(f_.start);
+    if (it == opt_.layout.unused.end()) return false;
+    return std::any_of(it->second.begin(), it->second.end(), [&](const auto& r) { return pc >= r.first && pc < r.second; });
+}
+
+void Compiler::mark(bool apart) {
+    if (apart == apart_) return;
+    apart_ = apart;
+    marks_.push_back({new_label(), apart});
+    bind(marks_.back().label);
+}
+
+// Moves the marked parts to the end. A conditional branch around one is inverted, so that the part that
+// runs has no extra jump.
+void Compiler::split_code() {
+    struct Part { std::size_t from, to; bool apart; };
+    const std::size_t end = a_.pos();
+    std::vector<Part> parts{{0, 0, false}};
+    std::vector<int> starts{-1};
+    for (const Mark& m : marks_) {
+        const auto at = static_cast<std::size_t>(label_pos_[static_cast<std::size_t>(m.label)]);
+        parts.back().to = at;
+        parts.push_back({at, 0, m.apart});
+        starts.push_back(m.label);
     }
+    parts.back().to = end;
+    std::vector<int> fix_at(end, -1);
+    for (std::size_t n = 0; n < fixes_.size(); ++n) fix_at[fixes_[n].at] = static_cast<int>(n);
+    std::vector<std::uint32_t> old = std::move(a_.code), moved(end + 1, ~0u);
+    std::vector<bool> in_apart(end + 1, false);
+    for (const Part& p : parts) std::fill(in_apart.begin() + static_cast<std::ptrdiff_t>(p.from), in_apart.begin() + static_cast<std::ptrdiff_t>(p.to), p.apart);
+    a_.code.clear();
+    std::vector<Fix> added;
+    const auto jump = [&](int label) {
+        added.push_back({a_.pos(), label, F_IMM26, 0});
+        a_.b(0);
+    };
+    const auto position = [&](int label) { return static_cast<std::size_t>(label_pos_[static_cast<std::size_t>(label)]); };
+    for (const bool apart : {false, true}) {
+        if (apart) out_.split = a_.pos();
+        for (std::size_t n = 0; n < parts.size(); ++n) {
+            const Part& p = parts[n];
+            if (p.apart != apart || p.from == p.to) continue;
+            for (std::size_t w = p.from; w < p.to; ++w) {
+                moved[w] = static_cast<std::uint32_t>(a_.pos());
+                a_.emit(old[w]);
+            }
+            const std::uint32_t last = old[p.to - 1];
+            if ((last & 0xFC000000u) == 0x14000000u || (last & 0xFFBFFC1Fu) == 0xD61F0000u) continue;   // B, BR, RET
+            if (n + 1 == parts.size()) throw std::runtime_error("code runs off the end");
+            std::size_t next = n + 1;
+            while (next < parts.size() && (parts[next].apart != apart || parts[next].from == parts[next].to)) ++next;
+            if (next == n + 1) continue;
+            const bool compare = (last & 0x7E000000u) == 0x34000000u, test = (last & 0x7E000000u) == 0x36000000u;
+            const bool condition = (last & 0xFF000010u) == 0x54000000u && (last & 14u) != 14u;
+            const int f = fix_at[p.to - 1];
+            if ((compare || test || condition) && f >= 0 && next < parts.size() && position(fixes_[static_cast<std::size_t>(f)].label) == parts[next].from) {
+                a_.code.back() ^= condition ? 1u : 1u << 24;
+                fixes_[static_cast<std::size_t>(f)].label = starts[n + 1];
+            } else {
+                jump(starts[n + 1]);
+            }
+        }
+        // A bit test reaches 32 KB, less than the distance between the parts.
+        for (auto& fx : fixes_) {
+            if (fx.kind != F_IMM14 || in_apart[fx.at] != apart) continue;
+            const std::size_t to = position(fx.label);
+            if (in_apart[to] == apart) continue;
+            const int hop = new_label();
+            label_pos_.back() = -2 - static_cast<int>(a_.pos());
+            jump(fx.label);
+            fx.label = hop;
+        }
+    }
+    for (auto& p : label_pos_)
+        if (p >= 0) p = static_cast<int>(moved[static_cast<std::size_t>(p)]);
+        else if (p <= -2) p = -2 - p;
+    move_code(moved);
+    fixes_.insert(fixes_.end(), added.begin(), added.end());
+}
+
+// off: from the instruction to its target; to_base: from the start of a jump table to the entry's target.
+bool link(std::uint32_t& w, FixKind kind, std::int64_t off, std::int64_t to_base) {
+    switch (kind) {
+    case F_IMM26:
+        w |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
+        break;
+    case F_IMM19:
+        if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("branch out of range");
+        w |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
+        break;
+    case F_IMM14:
+        if (off < -(1 << 15) || off >= (1 << 15)) return false;
+        w |= (static_cast<std::uint32_t>(off >> 2) & 0x3FFFu) << 5;
+        break;
+    case F_ADR: {
+        if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("address out of range");
+        const std::uint32_t imm = static_cast<std::uint32_t>(off) & 0x1FFFFFu;
+        w |= ((imm & 3) << 29) | ((imm >> 2) << 5);
+        break;
+    }
+    case F_WORD:
+        w = static_cast<std::uint32_t>(static_cast<std::int32_t>(to_base));
+        break;
+    }
+    return true;
+}
+
+bool Compiler::finish() {
+    for (const bool apart : {false, true})
+        for (std::size_t c = 0; c < cold_.size(); ++c) {
+            if (cold_[c].apart != apart) continue;
+            mark(apart);
+            iscr_ = fscr_ = 0;
+            auto emit = cold_[c].emit;
+            emit();
+        }
     schedule_code();
+    if (std::any_of(marks_.begin(), marks_.end(), [](const Mark& m) { return m.apart; })) split_code();
     for (auto& t : tables_) {
         bind(t.label);
         std::size_t base = a_.pos();
@@ -4495,33 +4642,28 @@ bool Compiler::finish() {
     for (auto& fx : fixes_) {
         int target = label_pos_[static_cast<std::size_t>(fx.label)];
         if (target < 0) throw std::runtime_error("unbound label");
-        std::int64_t off = (static_cast<std::int64_t>(target) - static_cast<std::int64_t>(fx.at)) * 4;
-        std::uint32_t w = a_.code[fx.at];
-        switch (fx.kind) {
-        case F_IMM26:
-            w |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
-            break;
-        case F_IMM19:
-            if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("branch out of range");
-            w |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
-            break;
-        case F_IMM14:
-            if (off < -(1 << 15) || off >= (1 << 15)) return false;
-            w |= (static_cast<std::uint32_t>(off >> 2) & 0x3FFFu) << 5;
-            break;
-        case F_ADR: {
-            std::uint32_t imm = static_cast<std::uint32_t>(off) & 0x1FFFFFu;
-            w |= ((imm & 3) << 29) | ((imm >> 2) << 5);
-            break;
+        if (out_.split) {
+            const std::int64_t off = (static_cast<std::int64_t>(target) - static_cast<std::int64_t>(fx.at)) * 4;
+            if (fx.kind == F_IMM14 && (off < -(1 << 15) || off >= (1 << 15))) return false;
+            out_.jumps.push_back({fx.at, static_cast<std::size_t>(target), fx.kind, fx.base});
+            continue;
         }
-        case F_WORD:
-            w = static_cast<std::uint32_t>(static_cast<std::int32_t>((static_cast<std::int64_t>(target) -
-                                                                      static_cast<std::int64_t>(fx.base)) * 4));
-            break;
-        }
-        a_.code[fx.at] = w;
+        const auto off = (static_cast<std::int64_t>(target) - static_cast<std::int64_t>(fx.at)) * 4;
+        const auto to_base = (static_cast<std::int64_t>(target) - static_cast<std::int64_t>(fx.base)) * 4;
+        if (!link(a_.code[fx.at], fx.kind, off, to_base)) return false;
     }
     return true;
+}
+
+void Compiler::move_code(const std::vector<std::uint32_t>& moved) {
+    for (auto& fx : fixes_)
+        if (fx.at < moved.size()) fx.at = moved[fx.at];
+    for (auto& c : out_.calls) c.first = moved[c.first];
+    for (auto& c : out_.external_calls) c.first = moved[c.first];
+    for (auto& e : out_.entries) e = moved[e];
+    for (auto& item : out_.loads)
+        for (auto& word : item.second) word = moved[word];
+    for (auto& a : refs_) a.first = moved[a.first];
 }
 
 // Runs before tables and literals are appended. Everything that records a code position moves with its instruction.
@@ -4549,23 +4691,14 @@ void Compiler::schedule_code() {
             mark(t.fallback);
             for (int e : t.entries) mark(e);
         }
+        for (const Mark& m : marks_) mark(m.label);
         for (const auto& a : refs_) refs[a.first] = a.second;
-    };
-    auto move = [&](const std::vector<std::uint32_t>& moved) {
-        for (auto& fx : fixes_)
-            if (fx.at < moved.size()) fx.at = moved[fx.at];
-        for (auto& c : out_.calls) c.first = moved[c.first];
-        for (auto& c : out_.external_calls) c.first = moved[c.first];
-        for (auto& e : out_.entries) e = moved[e];
-        for (auto& item : out_.loads)
-            for (auto& word : item.second) word = moved[word];
-        for (auto& a : refs_) a.first = moved[a.first];
     };
     flow();
     if (end > 4) {
         const std::vector<std::uint32_t> moved = a64::compact_a53(a_.code, leader, target, opt_.zero_mem);
         if (a_.code.size() != end) {
-            move(moved);
+            move_code(moved);
             for (int& p : label_pos_)
                 if (p >= 0) p = static_cast<int>(moved[static_cast<std::size_t>(p)]);
             out_.entry = moved[out_.entry];
@@ -4573,7 +4706,7 @@ void Compiler::schedule_code() {
             flow();
         }
     }
-    move(a64::schedule_a53(a_.code, end, leader, target, refs, opt_.zero_mem));
+    move_code(a64::schedule_a53(a_.code, end, leader, target, refs, opt_.zero_mem));
 }
 
 void Compiler::schedule() {
@@ -4655,6 +4788,7 @@ Summary Compiler::summarize(std::vector<Site>& sites) {
 void place_literals(FunctionCode& fc, std::uint32_t start, std::map<std::string, std::uint32_t>& pool) {
     auto& code = fc.code;
     for (const auto& [name, words] : fc.loads) {
+        if (words.empty()) continue;
         auto it = pool.find(name);
         const auto last = *std::max_element(words.begin(), words.end());
         std::uint32_t slot;
@@ -4675,6 +4809,17 @@ void place_literals(FunctionCode& fc, std::uint32_t start, std::map<std::string,
         }
     }
     fc.loads.clear();
+}
+
+void detach(FunctionCode& fc, FunctionCode& apart) {
+    const auto split = static_cast<std::uint32_t>(fc.split);
+    apart.code.assign(fc.code.begin() + split, fc.code.end());
+    fc.code.resize(split);
+    for (auto& [name, words] : fc.loads) {
+        const auto first = std::partition(words.begin(), words.end(), [&](std::uint32_t w) { return w < split; });
+        for (auto w = first; w != words.end(); ++w) apart.loads[name].push_back(*w - split);
+        words.erase(first, words.end());
+    }
 }
 
 // Only the caller's thread reports progress. work returns false to stop the rest.
@@ -4971,17 +5116,45 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     };
     if (!parallel(functions.size(), compile, [&](std::size_t done) { if (progress) progress(first + done, first + functions.size()); }))
         return false;
-    for (std::size_t n = 0; n < functions.size(); ++n) {
+    // The parts of split functions that do not run, as functions of their own.
+    std::vector<FunctionCode> apart(functions.size());
+    std::vector<std::uint32_t> apart_offset(functions.size());
+    auto place = [&](std::size_t n, FunctionCode& fc, std::uint32_t& start) {
         at = (at + 7) & ~7u;
-        offset[n] = at;
+        start = at;
         try {
-            place_literals(code[n], at, pool);
+            place_literals(fc, at, pool);
         } catch (const std::exception& e) {
             function_error(functions[n], e, error);
             return false;
         }
-        at += static_cast<std::uint32_t>(code[n].code.size() * 4);
+        at += static_cast<std::uint32_t>(fc.code.size() * 4);
+        return true;
+    };
+    std::vector<char> placed(functions.size(), 0);
+    std::vector<std::size_t> group;
+    std::size_t group_words = 0;
+    auto place_group = [&] {
+        for (std::size_t n : group)
+            if (!place(n, code[n], offset[n])) return false;
+        for (std::size_t n : group)
+            if (code[n].split && !place(n, apart[n], apart_offset[n])) return false;
+        group.clear();
+        group_words = 0;
+        return true;
+    };
+    for (std::uint32_t start : options.layout.order) {
+        const std::size_t n = program.by_start.at(start), words = code[n].code.size();
+        // Conditional branches between the two parts reach 1 MB.
+        if (group_words + words > (7u << 15) && !place_group()) return false;
+        placed[n] = 1;
+        group.push_back(n);
+        group_words += words;
+        if (code[n].split) detach(code[n], apart[n]);
     }
+    if (!place_group()) return false;
+    for (std::size_t n = 0; n < functions.size(); ++n)
+        if (!placed[n] && !place(n, code[n], offset[n])) return false;
     std::uint32_t code_size = (at + 15) & ~15u;
     std::vector<std::uint8_t> text(code_size, 0);
     if (adapters.a.pos()) std::memcpy(text.data(), adapters.a.code.data(), 4 * adapters.a.pos());
@@ -4996,12 +5169,26 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     stats = Stats{};
     for (std::size_t n = 0; n < functions.size(); ++n) {
         auto& fc = code[n];
+        const std::size_t split = fc.split ? fc.split : fc.code.size();
+        auto address = [&](std::size_t word) {
+            return word < split ? offset[n] + 4 * std::int64_t(word) : apart_offset[n] + 4 * std::int64_t(word - split);
+        };
+        auto instruction = [&](std::size_t word) -> std::uint32_t& { return word < split ? fc.code[word] : apart[n].code[word - split]; };
         auto branch = [&](std::uint32_t word, std::int64_t dest) {
-            const auto off = dest - (offset[n] + std::int64_t(word) * 4);
+            const auto off = dest - address(word);
             if (off < -(1ll << 27) || off >= (1ll << 27)) { error = "code image exceeds the branch range"; return false; }
-            fc.code[word] |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
+            instruction(word) |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
             return true;
         };
+        try {
+            for (const auto& j : fc.jumps) {
+                const std::int64_t to = address(j.target);
+                if (!link(instruction(j.at), j.kind, to - address(j.at), to - address(j.base))) throw std::runtime_error("branch out of range");
+            }
+        } catch (const std::exception& e) {
+            function_error(functions[n], e, error);
+            return false;
+        }
         for (auto word : fc.entries) {
             if (!branch(word + 1, stubs[n].first) || !branch(word + 3, stubs[n].second)) return false;
         }
@@ -5012,23 +5199,38 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
                 std::int64_t entry = external ? 0 : 4 * std::int64_t(code[it->second].entry);
                 if (!branch(word, offset[it->second] + entry)) return false;
             }
-        for (auto& [byte, name] : fc.relocs) {
-            auto it = import_index.find(name);
-            std::uint32_t index;
-            if (it == import_index.end()) {
-                index = static_cast<std::uint32_t>(imports.size());
-                import_index[name] = index;
-                imports.push_back(name);
-            } else {
-                index = it->second;
+        for (const auto& [part, start] : {std::pair{&fc, offset[n]}, std::pair{&apart[n], apart_offset[n]}}) {
+            for (auto& [byte, name] : part->relocs) {
+                auto it = import_index.find(name);
+                std::uint32_t index;
+                if (it == import_index.end()) {
+                    index = static_cast<std::uint32_t>(imports.size());
+                    import_index[name] = index;
+                    imports.push_back(name);
+                } else {
+                    index = it->second;
+                }
+                relocs.push_back({start + byte, index});
             }
-            relocs.push_back({offset[n] + byte, index});
+            if (!part->code.empty()) std::memcpy(text.data() + start, part->code.data(), part->code.size() * 4);
         }
-        std::memcpy(text.data() + offset[n], fc.code.data(), fc.code.size() * 4);
         stats.instructions += fc.instructions;
         stats.spilled_values += fc.spilled;
         stats.invalid += fc.invalid;
         stats.spin_loops += fc.spin_loops;
+    }
+    if (!options.blocks.empty()) {
+        std::ofstream list(options.blocks);
+        list << std::hex << "dol " << gcr::fnv1a(program.image->bytes()) << '\n';
+        for (std::size_t n = 0; n < functions.size(); ++n) {
+            if (code[n].blocks.empty()) continue;
+            for (std::uint32_t pc : code[n].blocks) list << pc << ' ';
+            list << functions[n].end << '\n';
+        }
+        if (!list.flush()) {
+            error = "cannot write " + options.blocks;
+            return false;
+        }
     }
     stats.functions = functions.size();
 
@@ -5055,7 +5257,13 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     h.code_size = code_size;
     std::uint32_t pos = (sizeof h + 15) & ~15u;
     h.functions_offset = pos;
-    pos += h.function_count * sizeof(gcbe_function);
+    std::vector<gcbe_function> table;
+    for (std::size_t n = 0; n < functions.size(); ++n)
+        table.push_back({functions[n].start, functions[n].end, offset[n], static_cast<std::uint32_t>(code[n].code.size() * 4)});
+    for (std::size_t n = 0; n < functions.size(); ++n)
+        if (!apart[n].code.empty())
+            table.push_back({functions[n].start, functions[n].end, apart_offset[n], static_cast<std::uint32_t>(apart[n].code.size() * 4)});
+    pos += static_cast<std::uint32_t>(table.size() * sizeof(gcbe_function));
     h.imports_offset = pos;
     pos += static_cast<std::uint32_t>(names.size());
     h.relocs_offset = pos;
@@ -5066,11 +5274,7 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     h.file_size = pos;
     blob.assign(pos, 0);
     std::memcpy(blob.data(), &h, sizeof h);
-    for (std::size_t n = 0; n < functions.size(); ++n) {
-        gcbe_function f{functions[n].start, functions[n].end, offset[n],
-                        static_cast<std::uint32_t>(code[n].code.size() * 4)};
-        std::memcpy(blob.data() + h.functions_offset + n * sizeof f, &f, sizeof f);
-    }
+    std::memcpy(blob.data() + h.functions_offset, table.data(), table.size() * sizeof(gcbe_function));
     std::memcpy(blob.data() + h.imports_offset, names.data(), names.size());
     std::memcpy(blob.data() + h.relocs_offset, relocs.data(), relocs.size() * sizeof(gcbe_reloc));
     std::memcpy(blob.data() + h.code_offset, text.data(), text.size());

@@ -91,7 +91,28 @@ python3 -I tools/compare_runs.py --old build/old --new build/host --work /tmp/co
 3. Merge with `llvm-profdata merge -o FILE.profdata *.profraw`.
 4. Build with `-DGC_PROFILE_USE=FILE.profdata`.
 
-The profile doesn't cover game code translated on the device.
+Game code translated on the device is not part of the profile; a layout file does that part.
+
+## Placing a game's hot code together
+
+A port can ship a `layout.list` beside its executable. The device then translates the functions it lists
+next to each other, with the parts that never ran moved away, so that the CPU waits less for
+instructions. The file holds a hash of the game's executable and addresses, no game code or data. Make it
+with the host build:
+
+```sh
+gcbe --disc GAME --symbols symbols.txt --config game.cfg --virtual-time --blocks blocks.txt --out record.gcbe
+GCRT_VIRTUAL_TIME=1 GCBE_BLOB=record.gcbe GCRT_BLOCKS=level1.txt gc-headless-gcbe GAME 120
+python3 -I tools/layout.py blocks.txt level1.txt level2.txt > layout.list
+```
+
+- Leave out `--symbols` and `--config` if the port has none, and add `--no-zero-mem` on macOS.
+- Take `hle` and `wrap` lines whose functions are in the port's own sources out of the configuration.
+- Record the parts of the game that are slow, one run each. `GCRT_INPUT` or `GCRT_NAV` plays them, and
+  `GCRT_BLOCKS_FROM=SECONDS` skips the way there.
+
+A new or changed file makes the device translate the game again at the next start. A file that does not fit
+the game is left out, and the log says why. `gcbe --layout layout.list` reports the same as an error.
 
 ## Sources
 
