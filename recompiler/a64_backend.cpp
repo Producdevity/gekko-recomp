@@ -3771,7 +3771,7 @@ void Compiler::emit_switch(std::uint32_t pc) {
             if ((need_s >> f) & 1) { widen_home(f); widened_ |= 1u << f; }
         std::uint32_t lo = cases.front(), hi = cases.back();
         std::uint32_t count = (hi - lo) / 4 + 1;
-        if (cases.size() <= 4 || count > 4 * cases.size() + 64) {
+        if (cases.size() <= 4 || count > 16 * cases.size() + 64) {
             for (auto c : cases) {
                 a_.mov32(kT1, c);
                 a_.cmp(tv, kT1);
