@@ -98,7 +98,6 @@ struct Region { std::uint8_t* code; std::size_t size; std::uint8_t* stubs; std::
 std::atomic<Region*> regions{nullptr};   // images are never unmapped
 
 struct Access { bool load, vector; unsigned size, rt; std::uint8_t* at; std::uint32_t ea; };
-// Takes [Xn, Wm, UXTW] or an offset from a host address.
 bool decode_access(std::uint32_t w, const std::uint64_t* x, Access& a) {
     const unsigned rn = (w >> 5) & 31, opc = (w >> 22) & 3;
     const unsigned bytes = 1u << (w >> 30);
@@ -367,7 +366,6 @@ int gcbe_cache_valid(const char* path, const uint8_t dol_sha1[20], uint32_t flag
     ok = ok && h.magic == GCBE_MAGIC && h.version == GCBE_VERSION && h.translator == GCBE_TRANSLATOR &&
          h.flags == flags && size == static_cast<long>(h.file_size) && std::memcmp(h.dol_sha1, dol_sha1, 20) == 0 &&
          h.imports_offset <= h.relocs_offset && h.relocs_offset <= h.file_size;
-    // An image from a build with other natives may need a symbol this executable lacks.
     std::vector<char> names(ok ? h.relocs_offset - h.imports_offset : 0);
     ok = ok && std::fseek(f, static_cast<long>(h.imports_offset), SEEK_SET) == 0 &&
          std::fread(names.data(), 1, names.size(), f) == names.size();

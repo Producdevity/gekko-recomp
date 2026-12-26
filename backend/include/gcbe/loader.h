@@ -19,9 +19,9 @@ const gc_func_entry* gcbe_functions(const gcbe_program*);
 uint64_t gcbe_dol_hash(const gcbe_program*);
 uint32_t gcbe_flags(const gcbe_program*);
 void gcbe_dol_sha1(const gcbe_program*, uint8_t out[20]);
-/* Checks the header and the import names. The key is gcbe::source_sha1, or gcbe::sha1 of a REL module's DOL image. */
+/* The key is gcbe::source_sha1, or gcbe::sha1 of a REL module's DOL image. */
 int gcbe_cache_valid(const char* path, const uint8_t dol_sha1[20], uint32_t flags);
-/* Names the translated functions f_XXXXXXXX for perf (/tmp/perf-PID.map). */
+/* Writes /tmp/perf-PID.map. */
 void gcbe_write_perf_map(const gcbe_program*);
 
 #ifdef __cplusplus

@@ -23,7 +23,7 @@ enum Command : std::uint32_t {
 };
 
 std::unique_ptr<starlet::disc::DiscImage> disc;
-std::unique_ptr<starlet::disc::GameVolume> volume;   // Wii only
+std::unique_ptr<starlet::disc::GameVolume> volume;
 
 struct DiscInterface final : Device {
     std::uint32_t sr = 0, cvr = 0, cmd[3] = {}, mar = 0, length = 0, cr = 0, imm = 0, cfg = 0;
@@ -143,7 +143,7 @@ struct DiscInterface final : Device {
             stream_offset = cmd[1] << 2;
             stream_length = cmd[2];
             break;
-        case kAudioStatus: imm = 0; break;   // idle
+        case kAudioStatus: imm = 0; break;
         case kStopMotor: break;
         case kAudioBufferConfig: break;
         default:

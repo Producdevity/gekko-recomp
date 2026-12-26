@@ -1,4 +1,4 @@
-# Cross build for Cortex-A53 handhelds. Set GC_SYSROOT, GC_CLANG, GC_CLANGXX and GC_LLD.
+# Set GC_SYSROOT, GC_CLANG, GC_CLANGXX and GC_LLD.
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 foreach(required GC_SYSROOT GC_CLANG GC_CLANGXX GC_LLD)

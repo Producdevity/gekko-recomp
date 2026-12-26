@@ -14,7 +14,7 @@ namespace gcr {
 struct Function {
     std::uint32_t start = 0, end = 0;
     std::string name;
-    std::string hle;          // replaced by the runtime's hle_<hle>
+    std::string hle;
     std::string wrap;         // replaced by the runtime's wrap_<wrap>, which gets the original as a gc_func
     bool exact = false;       // write back every written register at calls and returns
     std::string entry;        // hle_<entry>(c, start) runs before the function's own code
@@ -22,10 +22,10 @@ struct Function {
 
 struct Program {
     const Image* image = nullptr;
-    std::vector<Function> functions;                  // sorted by start
+    std::vector<Function> functions;
     std::unordered_map<std::uint32_t, std::size_t> by_start;
-    std::set<std::uint32_t> save_context;             // callees with OSSaveContext semantics
-    std::vector<std::uint32_t> code_pointers;         // sorted data words that point into text: jump tables, callbacks
+    std::set<std::uint32_t> save_context;
+    std::vector<std::uint32_t> code_pointers;
     bool check_returns = false;
 
     const Function* function_at(std::uint32_t start) const {

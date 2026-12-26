@@ -28,13 +28,13 @@ int main() {
     check(gcrt::ram_range_generation(a, 0x3000) == g1, "unchanged without writes");
     check(gcrt::read32(0x80000000u + a) == 0, "reads of protected pages");
 
-    gcrt::write32(0x80000000u + a + 0x2000, 0x12345678u);   // cached mirror
+    gcrt::write32(0x80000000u + a + 0x2000, 0x12345678u);
     check(gcrt::read32(0x80000000u + a + 0x2000) == 0x12345678u, "write to a protected page lands");
     const std::uint64_t g2 = gcrt::ram_range_generation(a, 0x3000);
     check(g2 > g1, "a write advances the generation");
     check(gcrt::ram_range_generation(a, 0x3000) == g2, "stable again after the query");
 
-    gcrt::write32(0xC0000000u + a + 4, 1);   // uncached mirror
+    gcrt::write32(0xC0000000u + a + 4, 1);
     check(gcrt::ram_range_generation(a, 0x3000) > g2, "writes through the uncached mirror count");
 
     const std::uint64_t g3 = gcrt::ram_range_generation(b, 64);
@@ -53,7 +53,6 @@ int main() {
     close(fd);
     unlink(path);
 
-    // Each unprotected run is protected again, so a write to every page then faults once.
     const std::uint32_t c = 0x00300000u, page = static_cast<std::uint32_t>(sysconf(_SC_PAGESIZE));
     gcrt::ram_range_generation(c + 2 * page, 1);
     gcrt::write32(0x80000000u + c + 2 * page, 1);

@@ -1,4 +1,4 @@
-// EABI register masks; bit n is register n.
+// Bit n is register n.
 #pragma once
 
 #include <cstdint>

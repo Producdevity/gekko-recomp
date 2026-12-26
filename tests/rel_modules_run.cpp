@@ -1,5 +1,4 @@
-// REL modules as OSLink leaves them in guest memory: read back, turned into DOL images, searched for functions and
-// translated. The module with unlinked relocations runs before and after its sites change.
+// The module with unlinked relocations runs before and after its sites change.
 // Usage: gc-rel-modules-test WORKDIR
 #include "a64_translate.hpp"
 #include "discover.hpp"
@@ -84,14 +83,12 @@ const std::uint8_t* guest_mem1(std::uint32_t address, std::uint32_t size) {
     return gcrt::host(address);
 }
 
-// offset is from the previous entry's address.
 void reloc(std::uint32_t& at, std::uint16_t offset, std::uint8_t type, std::uint8_t section) {
     put_guest32(at, std::uint32_t(offset) << 16 | std::uint32_t(type) << 8 | section);
     put_guest32(at + 4, 0);
     at += 8;
 }
 
-// OSLink of module 6, as far as module 5 sees it.
 void link_other(std::uint32_t text, std::uint32_t callee, std::uint32_t load, std::uint32_t store) {
     put_guest32(text + 0x0C, bl(text + 0x0C, callee));
     put_guest32(text + 0x10, 0x3C600000u | ((load + 0x8000) >> 16));   // lis r3, load@ha
@@ -125,7 +122,6 @@ void run_sites(const std::string& dir) {
     put_guest32(sections + 4, 0);
     put_guest32(sections + 8, text | 1);
     put_guest32(sections + 12, sizeof code);
-    // The DOL and module 5 itself are resolved; module 6 is not linked yet.
     std::uint32_t rel = c + 0x180;
     put_guest32(imports, 0);
     put_guest32(imports + 4, rel);
@@ -212,7 +208,7 @@ int main(int argc, char** argv) {
     }
     const std::uint32_t a = 0x80010000u, a_sections = a + 0x100, text = a + 0x200, ctors = a + 0x400,
                         data = a + 0x420, bss = 0x80020000u;
-    // Module A. by_ctor is reached only through .ctors, internal by the prolog's bl, by_vtable through a vtable in .data.
+    // by_ctor is reached only through .ctors, internal by the prolog's bl, by_vtable through a vtable in .data.
     const std::uint32_t prolog = text, epilog = text + 0x20, unresolved = text + 0x24, by_ctor = text + 0x28,
                         internal = text + 0x30, by_vtable = text + 0x38;
     const std::uint32_t code[] = {
@@ -227,14 +223,12 @@ int main(int argc, char** argv) {
     for (std::uint32_t k = 0; k < sizeof code / 4; ++k) put32(text + 4 * k, code[k]);
     put32(ctors, by_ctor);
     put32(data + 4, by_vtable);
-    // Sections: null, .text (exec bit), .ctors, .data, .bss.
     const std::uint32_t a_table[][2] = {
         {0, 0}, {text | 1, sizeof code}, {ctors, 8}, {data, 0x10}, {bss, 0x40}};
     for (std::uint32_t i = 0; i < 5; ++i) {
         put32(a_sections + 8 * i, a_table[i][0]);
         put32(a_sections + 8 * i + 4, a_table[i][1]);
     }
-    // Module B: version 2, one text section, after A in the list.
     const std::uint32_t b = 0x80030000u, b_sections = b + 0x100, b_text = b + 0x200;
     put32(b_text, 0x4E800020u);
     put32(b_sections, 0);
@@ -305,7 +299,6 @@ int main(int argc, char** argv) {
         gcbe::source_sha1(dol, request, after);
         check(std::memcmp(before, after, 20) != 0, "a changed config changes the source key");
         check(!gcbe_cache_valid(request.out.c_str(), after, gcbe_flags(program)), "an image made without the config is stale");
-        // The image names a symbol this executable lacks, as after a build with other natives.
         std::ifstream in(request.out, std::ios::binary);
         std::vector<char> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         gcbe_header h;

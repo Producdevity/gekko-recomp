@@ -16,11 +16,10 @@ struct BootOptions {
     GxBackend* gx = nullptr;
     bool gx_thread = false;
     RetraceHook retrace;
-    // Return address of the engine's retrace sleep (OSSleepThread's caller's caller); nonzero lets the retrace slip
-    // behind a late frame.
+    // Return address of the engine's retrace sleep (OSSleepThread's caller's caller). Nonzero lets the
+    // retrace slip behind a late frame.
     std::uint32_t retrace_wait = 0;
     PadSource pads;
-    // Empty: remote 1 from pad port 1, held as GCRT_REMOTE says (upright or sideways).
     RemoteSource remotes;
     AudioSink audio;
 };

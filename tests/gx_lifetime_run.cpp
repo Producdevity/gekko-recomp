@@ -21,7 +21,6 @@ void check(bool ok, const char* what) {
     }
 }
 
-// Starlet's decoder, stopped before a feed while closed.
 struct GatedBackend final : gcrt::GxBackend {
     std::unique_ptr<gcrt::GxBackend> decoder{gcrt::starlet_backend(nullptr, {})};
     std::atomic<int> allowed{1 << 30};
@@ -72,7 +71,6 @@ bool run_until(const std::function<bool()>& pred, int ms) {
     return false;
 }
 bool finished() { return gcrt::read16(kPeStatus) & kFinish; }
-// Without the PE read that hands over queued commands.
 bool finish_interrupt() { return gcrt::read32(0xCC003000u) & gcrt::PI_PE_FINISH; }
 void acknowledge() { gcrt::write16(kPeStatus, kFinish | kFinishEnable); }
 std::uint32_t cp_pair(std::uint32_t lo) { return gcrt::read16(0xCC000002u + lo) << 16 | gcrt::read16(0xCC000000u + lo); }
@@ -90,7 +88,6 @@ void link_fifo() {
     set_cp_pair(0x38, kFifo);
     gcrt::write16(0xCC000002u, 0x11);
 }
-// Enough commands that the next ones reach the GX thread in a later feed.
 void fill_feed() { for (int i = 0; i < 0x1400; i += 4) gcrt::write32(kPipe, 0); }
 } // namespace
 
@@ -125,12 +122,10 @@ int main() {
     }
     check(intact, "a nested list reused after draw done or an empty FIFO is read as submitted");
 
-    // JFWDisplay: a draw done after the display copy, and GXDrawDone at the end of the frame.
     set_draw_done();
     check(run_until(finish_interrupt, 1000), "a draw done is read before more commands follow");
     acknowledge();
 
-    // Read late, as when the GX thread did not get to run.
     write_token_list(kList, 17);
     gx.allowed = 0;
     set_draw_done();

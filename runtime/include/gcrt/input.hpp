@@ -13,7 +13,6 @@ enum PadButton : std::uint16_t {
     PAD_L = 0x0040, PAD_A = 0x0100, PAD_B = 0x0200, PAD_X = 0x0400, PAD_Y = 0x0800, PAD_START = 0x1000,
 };
 
-// The console's L and R buttons click at the end of their travel.
 inline void press_triggers(PadState& pad) {
     if (pad.buttons & PAD_L) pad.trigger_l = 255;
     if (pad.buttons & PAD_R) pad.trigger_r = 255;
@@ -25,7 +24,6 @@ class InputScript {
 public:
     bool parse(const std::string& text, std::string& error);
     bool active() const { return !steps_.empty(); }
-    // Seconds since boot.
     std::uint16_t buttons(double seconds) const;
     void apply(double seconds, PadState& pad) const;
 

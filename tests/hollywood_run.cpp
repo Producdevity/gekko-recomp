@@ -40,7 +40,6 @@ public:
     void log(const char* line) override { std::printf("%s\n", line); }
 } host;
 
-// Events schedule more events, so this takes several passes.
 void run_for(std::uint64_t ns) {
     for (int pass = 0; pass < 8; ++pass) {
         gcrt::advance_virtual_time(gcrt::now_ns() + ns);
@@ -94,7 +93,6 @@ void handshake() {
     check(!(gcrt::read32(kCtrl) & (Y1 | Y2)) && (gcrt::read32(kCtrl) & IY) == IY, "Y1 clears and the masks stay");
 }
 
-// The front ends make the backend before the console is known.
 void palettes() {
     struct Palette final : gcrt::GxRenderer {
         std::uint8_t bytes[32] = {};

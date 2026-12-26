@@ -8,19 +8,18 @@
 
 namespace gcr {
 
-// SDK and game functions replaced with hle_<name> where the length and the FNV-1a hash of the big-endian code match.
-// The Nop rows maintain caches, which the runtime doesn't have.
+// Replaced with hle_<name> where the length and the FNV-1a hash of the big-endian code match. The Nop rows
+// maintain caches, which the runtime doesn't have.
 struct Native {
     const char* name;
-    std::uint32_t length;   // in instruction words
+    std::uint32_t length;
     std::uint64_t hash;
-    // In main.dol of Luigi's Mansion (GLME01), or of the game a flag below names. Zero: not tested.
+    // In main.dol of Luigi's Mansion (GLME01), or of the game a flag below names.
     std::uint32_t address = 0;
     // A match needs these functions at these offsets from its start.
     std::vector<std::pair<const char*, std::int32_t>> callees = {};
     // Matched only as a callee, never replaced.
     bool support = false;
-    // address is in Super Mario Sunshine (GMSE01).
     bool sunshine = false;
     // The hash ignores the low halves of addi and addis, which hold the function's own address.
     bool own_address = false;
@@ -30,7 +29,6 @@ struct Native {
     bool branches = false;
     // Not replaced: the empty function its bl at this word offset calls becomes hle_<name>.
     std::uint32_t hook = 0;
-    // address is in New Super Mario Bros. Wii (SMNE01 rev 2).
     bool wii = false;
     // Not replaced: hle_<name>(c, start) runs at its entry, then its own code.
     bool entry = false;
@@ -49,9 +47,8 @@ inline const std::vector<Native>& natives() {
         {"Nop", 11, 0x74657e4e0fcbebebull},   // dcbf
         {"Nop", 11, 0xa38427bcb0dafdabull},   // dcbst
         {"Nop", 13, 0x93f4315b682f48c5ull},   // icbi, sync, isync
-        // RealMode (OSInit): rfi into a BAT setup routine, which returns to lr.
+        // RealMode (OSInit)
         {"Nop", 6, 0xd627d276e5f441cdull},
-        // Its code holds the address of the constants {0, 1}.
         {"PSMTXConcat", 51, 0xe1920cf46b2e6ba9ull, 0x801E1C00u},
         {"PSVECAdd", 9, 0x4e12e953c55ebcc6ull, 0x801E2604u},
         {"PSVECSubtract", 9, 0xc512e4a523a86756ull, 0x801E2628u},
@@ -78,17 +75,16 @@ inline const std::vector<Native>& natives() {
         {"fabsf", 2, 0x82c9549d12bf368bull, 0x8033C224u, {}, true, true},
         // MSL (e_sqrt.c); its code holds the address of __float_nan.
         {"sqrt", 146, 0xe71c12f708bfb267ull, 0x802E8620u, {}, false, false, false, false, false, 0, true},
-        // Reads the time base three times; each translated read is a host clock read.
         {"OSGetTime", 6, 0x6a047f5472bb2669ull},
-        // Newer SDKs' OSLoadContext compares the interrupted address with ble/bge where LM's has blt/bgt.
+        // OSLoadContext of newer SDKs
         {"OSSaveContext", 32, 0x3ceb7c42d7aa573full, 0, {}, false, false, false, true},
         {"OSLoadContext", 54, 0xf64e7ffb0cdbb98eull, 0, {}, false, false, true},
         {"OSLoadContext", 54, 0x4a074bf3b107809aull, 0, {}, false, false, true},
         // Mario Party 4's coroutines (process.c)
         {"gcsetjmp", 29, 0x5db3a0e46e86b404ull, 0, {}, false, false, false, true},
         {"gclongjmp", 32, 0x43e4594820690c1eull},
-        // OSLink and OSUnlink call these once a module's relocations are applied or undone. The first pair is from
-        // newer SDKs (Wind Waker), the second from the 2002 SDK (Mario Party 4).
+        // Called once a module's relocations are applied or undone. The first pair is from newer SDKs, the second from
+        // 2002.
         {"OSNotifyLink", 184, 0xf96eaf7d16917d70ull, 0, {}, false, false, true, false, true, 174},
         {"OSNotifyUnlink", 117, 0xde950d7dc5db0d89ull, 0, {}, false, false, true, false, true, 30},
         {"OSNotifyLink", 148, 0xdb387159d3161281ull, 0, {}, false, false, true, false, true, 139},
@@ -101,8 +97,7 @@ inline const std::vector<Native>& natives() {
          {{"savegpr_25", 0x1394EC}, {"restgpr_25", 0x139538}}, false, false, false, false, true, 0, true},
         {"savegpr_25", 8, 0x54517949c4d7c430ull, 0x802DCD6Cu, {}, true, false, false, false, false, 0, true},
         {"restgpr_25", 8, 0x42d481c008333620ull, 0x802DCDB8u, {}, true, false, false, false, false, 0, true},
-        // These join a ReverbHiExp that still runs on the reverb worker: its settings, the two calls over them, and
-        // shutdown.
+        // These join a ReverbHiExp that still runs on the reverb worker.
         {"ReverbJoin", 103, 0x0c29b15676898f17ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 52, 0x1260b99a8be30b01ull, 0, {}, false, false, true, false, true, 0, false, true},
         {"ReverbJoin", 45, 0x7b6939435b4b6561ull, 0, {}, false, false, true, false, true, 0, false, true},
@@ -113,10 +108,10 @@ inline const std::vector<Native>& natives() {
         {"ReverbJoin", 25, 0x8b7ba16df961d518ull, 0, {}, false, false, true, false, true, 0, false, true},
         // nw4r AxManager::AuxCallbackFunc; its code holds the address of the bus's FX list.
         {"AuxFxEnter", 247, 0x5c12d04961939f4full, 0, {}, false, false, true, false, true, 0, false, true},
-        // New Super Mario Bros. Wii's draw pass, 0x800B64E0. A draw rate leaves it out of undrawn frames.
+        // New Super Mario Bros. Wii's draw pass
         {"DrawPass", 13, 0x51c6799855658b1full},
-        // Its world map scene's draw, in a REL module. For one tick it copies the screen for the map menu's background;
-        // that tick has to draw.
+        // Its world map scene's draw. For one tick it copies the screen for the map menu's background; that tick has to
+        // draw.
         {"MapCapture", 41, 0x0ede004c24ccd0d3ull},
     };
     return table;
@@ -157,7 +152,6 @@ inline const Native* entry_for(const Image& image, std::uint32_t start, std::uin
         if (nat.entry && nat.length == n && native_at(image, start, nat)) return &nat;
     return nullptr;
 }
-// target is the empty function (a lone blr) that the hook row's bl calls.
 inline const Native* hook_for(const Image& image, std::uint32_t start, std::uint32_t end, std::uint32_t& target) {
     const std::size_t n = (end - start) / 4;
     for (const auto& nat : natives()) {

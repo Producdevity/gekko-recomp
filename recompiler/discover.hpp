@@ -8,9 +8,9 @@
 namespace gcr {
 
 enum class Found : std::uint8_t {
-    entry,      // DOL entry point or the start of a text section
-    call,       // bl target
-    tail,       // branch target outside the branching function
+    entry,
+    call,
+    tail,
     pointer,    // data word pointing into text (vtables, callback tables)
     code_ref,   // lis/addi or lis/ori pair in code pointing into text
     gap,        // code after a function's end that nothing reaches
@@ -25,29 +25,26 @@ struct Discovered {
 struct DiscoveryStats {
     unsigned rounds = 0;
     unsigned jump_tables = 0;
-    unsigned unresolved_jumps = 0;   // bctr inside a stack frame with no jump table found
-    unsigned rejected = 0;           // candidates that reach invalid code or don't follow a function end
-    unsigned demoted = 0;            // pointer or gap starts later found to be jump table cases
+    unsigned unresolved_jumps = 0;
+    unsigned rejected = 0;
+    unsigned demoted = 0;
 };
 
-// An address in the DOL's text that a REL module branches to or takes. Functions that only modules call leave no trace
-// in the DOL.
+// Functions that only modules call leave no trace in the DOL.
 struct ModuleEntry {
     std::uint32_t address = 0;
     bool call = false;
 };
 
-// Sorted by start, without overlaps.
 std::vector<Discovered> discover_functions(const Image&, DiscoveryStats* stats = nullptr,
                                            const std::vector<ModuleEntry>& module_entries = {});
 
-// Entries of the EABI save and restore helpers (_savegpr_N, _restfpr_N). Modules may call ones the DOL never does.
+// Entries of the EABI save and restore helpers (_savegpr_N, _restfpr_N).
 struct Entry {
     std::uint32_t address = 0, end = 0;
 };
 std::vector<Entry> register_save_entries(const Image&);
 
-// Named fn_ADDR, as dtk does.
 std::vector<FunctionSymbol> discovered_symbols(const std::vector<Discovered>&);
 
 } // namespace gcr

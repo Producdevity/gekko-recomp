@@ -1,4 +1,3 @@
-// Function discovery on a small DOL, and the readers of REL modules and their LZ compression.
 #include "discover.hpp"
 #include "dol_writer.hpp"
 #include "module_entries.hpp"
@@ -76,7 +75,7 @@ bool check_lz() {
         return false;
     }
     std::vector<std::uint8_t> huge = {0x11, 0, 0, 0, 0x01, 0x00, 0x00, 0x02, 0x00, 'A'};   // 32 MiB + 1
-    huge.resize(0x1000);   // enough input for that size
+    huge.resize(0x1000);
     const std::vector<std::uint8_t> ratio = {0x11, 0, 0, 0, 0x00, 0x10, 0x00, 0x01, 0x00, 'A'};   // 16 MiB from 10 bytes
     std::vector<std::uint8_t> truncated = lz11_long;
     truncated.pop_back();
@@ -97,10 +96,10 @@ enum Reloc : std::uint8_t {
 
 bool check_rel() {
     std::vector<std::uint8_t> rel(0xB0, 0);
-    put32(rel, 0x00, 2);       // id
-    put32(rel, 0x0C, 1);       // sections
-    put32(rel, 0x1C, 3);       // version
-    put32(rel, 0x28, 0x40);    // imports
+    put32(rel, 0x00, 2);
+    put32(rel, 0x0C, 1);
+    put32(rel, 0x1C, 3);
+    put32(rel, 0x28, 0x40);
     put32(rel, 0x2C, 16);
     put32(rel, 0x40, 2);       // against itself, so ignored
     put32(rel, 0x44, 0x50);

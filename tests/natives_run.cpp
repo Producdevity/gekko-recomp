@@ -1,4 +1,3 @@
-// Compares the runtime's replacements of SDK functions with the translated guest code, over random and special values.
 #include "../recompiler/natives.hpp"
 #include "gcrt/runtime.hpp"
 #include "gcbe/loader.h"
@@ -24,14 +23,14 @@ float pick_float() {
                                     std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min(), 1e-30f, 3e38f};
     switch (rng() % 10) {
     case 0: return special[rng() % (sizeof special / sizeof special[0])];
-    case 1: {   // NaNs, quiet and signalling, with payloads
+    case 1: {
         std::uint32_t bits = 0x7F800000u | (rng() & 0x807FFFFFu);
         if (!(bits & 0x7FFFFF)) bits |= 1;
         float f;
         std::memcpy(&f, &bits, 4);
         return f;
     }
-    case 2: {   // any bit pattern
+    case 2: {
         std::uint32_t bits = rng();
         float f;
         std::memcpy(&f, &bits, 4);
@@ -74,7 +73,7 @@ bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size
 constexpr std::uint32_t kArea = 0x80300000u, kA = 0x80300000u, kB = 0x80300100u,
                         kOut = 0x80300200u, kTable = 0x80301000u, kName = 0x80302000u, kData = 0x80303000u,
                         kSda2 = 0x80310000u, kStack = 0x80380000u;
-constexpr std::uint32_t kAreaSize = 0x10000;   // also holds tables, records and small-data constants
+constexpr std::uint32_t kAreaSize = 0x10000;
 constexpr std::uint32_t kFifo = 0xCC008000u;
 
 void put_float(std::uint32_t at, float f) {
@@ -104,7 +103,6 @@ void lookup_case(gc_ctx& g, unsigned run) {
     gcrt::write32(kTable + 4, static_cast<std::uint32_t>(count));
     gcrt::write32(kTable + 8, kData - kTable);
     gcrt::write32(kTable + 12, 4 * (1 + rng() % 8));
-    // Half the runs keep the name at the same address, since the native caches its hash.
     static char name[16] = {};
     if (run % 2 == 0) {
         const unsigned length = rng() % 12;
@@ -164,7 +162,6 @@ void reverb_case(gc_ctx& g, unsigned run) {
     const auto limit = [] { return rng() % 8 ? 1 + rng() % 64 : rng() % 2; };
     for (std::uint32_t at : {24u, 116u, 120u, 124u, 184u, 188u, 224u, 228u, 232u}) gcrt::write32(kState + at, limit());
     gcrt::write32(kState + 60, run % 4 ? limit() : 0);
-    // Most runs keep every index inside its line, as the game does; the rest may start past the end.
     const std::pair<std::uint32_t, std::uint32_t> indices[] = {{12, 24}, {16, 24}, {20, 24}, {56, 60}, {104, 116}, {108, 120},
                                                                 {112, 124}, {176, 184}, {180, 188}, {212, 224}, {216, 228}, {220, 232}};
     for (const auto& [at, length] : indices) {
@@ -230,7 +227,6 @@ bool load_sunshine_data() {
     return true;
 }
 #endif
-// Angles as games pass them, then extremes and arbitrary bit patterns.
 float pick_angle(unsigned run) {
     switch (run % 8) {
     case 0: return pick_float();
@@ -240,12 +236,11 @@ float pick_angle(unsigned run) {
         std::memcpy(&f, &bits, 4);
         return f;
     }
-    case 2: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-3f;   // +-1000
+    case 2: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-3f;
     case 3: return static_cast<float>(static_cast<std::int32_t>(rng() % 65536) - 32768) * (3.14159265f / 32768.0f);
-    default: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-5f;  // +-10
+    default: return static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) * 1e-5f;
     }
 }
-// Sums of squares of singles, any bit pattern, squares and their neighbours, denormals and the special values.
 double pick_double(unsigned run) {
     std::uint64_t u = std::uint64_t(rng()) << 32 | rng();
     double d;
@@ -268,9 +263,8 @@ double pick_double(unsigned run) {
 } // namespace
 
 #ifdef GCBE_NATIVES_WII
-// Two deferred calls (GCRT_REVERB=defer) and the join must leave what two translated calls leave, with no change before
-// the join. Only the last FX of a bus with no bus send, called through FxReverbHi::UpdateBuffer from AuxCallbackFunc,
-// is deferred.
+// Two deferred calls (GCRT_REVERB=defer) and the join must leave what two translated calls leave. Only the last FX of a
+// bus with no bus send, called through FxReverbHi::UpdateBuffer from AuxCallbackFunc, is deferred.
 unsigned reverb_order() {
     constexpr std::uint32_t kReverbHiExp = 0x801A3880u, kAuxFunc = 0x8030C000u, kManager = 0x80320000u,
                             kState = 0x80301000u, kLink = kState - 64;
@@ -325,7 +319,6 @@ unsigned reverb_order() {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
-    // Only reverb_order's calls qualify; the others run in the guest's order.
     setenv("GCRT_REVERB", "defer", 1);
     if (!gcrt::memory_init()) return 1;
     char error[256];
@@ -408,8 +401,6 @@ int main(int argc, char** argv) {
                 fill(kOut, 12);
                 fill(kSda2 - 0x8000, 0x2000);
                 if (r % 2) {
-                    // PSVECNormalize's 0.5 and 3.0, PSVECMag's 0, 0.5 and 3.0 (doubles), VecNormalizeSafe's threshold,
-                    // zero and one.
                     gcrt::write32(kSda2 - 16728, 0x3F000000u);
                     gcrt::write32(kSda2 - 16724, 0x40400000u);
                     put_float(kSda2 - 16752, 0.0f);
@@ -419,7 +410,7 @@ int main(int argc, char** argv) {
                     put_float(kSda2 - 28544, 0.0f);
                     put_float(kSda2 - 28540, 1.0f);
                 }
-                const unsigned alias = r % 3;   // output separate, aliasing the first or the second input
+                const unsigned alias = r % 3;
                 guest.r[3] = kA;
                 guest.r[4] = alias == 2 ? kA : kB;
                 guest.r[5] = alias == 0 ? kOut : alias == 1 ? kA : kB;
@@ -427,7 +418,7 @@ int main(int argc, char** argv) {
                 float scale = pick_float();
                 guest.f[1] = guest.ps1[1] = scale;
             }
-            const std::uint32_t fill_at = (rng() % 25) * 8 + rng() % 8;   // leaves room for 48 bytes
+            const std::uint32_t fill_at = (rng() % 25) * 8 + rng() % 8;
             static std::uint8_t saved[kAreaSize], translated[kAreaSize];
             std::memcpy(saved, gcrt::host(kArea), kAreaSize);
             gc_ctx native = guest;
@@ -445,7 +436,6 @@ int main(int argc, char** argv) {
             it->second(&native);
             const bool fifo_same = fifo_translated.fill == gc_gp.fill &&
                                    same_words(fifo_translated.bytes, gc_gp.bytes, (gc_gp.fill + 3) & ~3u);
-            // The aux callbacks' callers observe memory and the saved registers.
             bool saved_same = guest.r[1] == native.r[1];
             for (unsigned k = 13; k < 32; ++k) saved_same = saved_same && guest.r[k] == native.r[k];
             const bool same = reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)

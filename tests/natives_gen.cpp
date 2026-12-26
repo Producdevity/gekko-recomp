@@ -1,5 +1,4 @@
-// Writes the guest code of the functions in recompiler/natives.hpp as a DOL, so the test can translate it with
-// --no-natives and compare. Natives of a game whose DOL is not given are left out.
+// Writes the guest code of the functions in recompiler/natives.hpp as a DOL.
 // Usage: gc-natives-gen GLME01-MAIN.dol OUT.dol OUT.symbols [--sunshine GMSE01-MAIN.dol] [--wii SMNE01-MAIN.dol]
 #include "../recompiler/natives.hpp"
 #include "dol_writer.hpp"
@@ -9,7 +8,7 @@
 #include <string>
 #include <vector>
 
-constexpr std::uint32_t kUnit01 = 0x804D7EC0u;   // PSMTXConcat's {0, 1} constant
+constexpr std::uint32_t kUnit01 = 0x804D7EC0u;
 
 int main(int argc, char** argv) {
     if (argc < 4 || argc % 2) return 2;
@@ -36,7 +35,6 @@ int main(int argc, char** argv) {
         if (n.wii) return have_wii ? &wii : nullptr;
         return &game;
     };
-    // One text section spans the natives, each at its address in the game.
     std::uint32_t lo = 0xFFFFFFFFu, hi = 0;
     for (const auto& n : gcr::natives())
         if (source(n)) {

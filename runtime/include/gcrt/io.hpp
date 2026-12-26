@@ -11,7 +11,6 @@ namespace gcrt {
 class GatherPipe {
 public:
     virtual ~GatherPipe() = default;
-    // For stores that gc_gather_store did not take.
     static void write(const std::uint8_t* bytes, std::size_t size) {
         for (std::size_t i = 0; i < size; ++i) {
             gc_gp.bytes[gc_gp.fill++] = bytes[i];
@@ -19,13 +18,11 @@ public:
         }
     }
     static std::size_t gathered() { return gc_gp.fill; }
-    // count full 32-byte bursts, in order.
     virtual void burst(const std::uint8_t* bytes, std::size_t count) = 0;
     virtual void set_cpu_fifo(std::uint32_t base, std::uint32_t end, std::uint32_t write) = 0;
     virtual std::uint32_t write_pointer() = 0;
 };
 
-// The embedded framebuffer at 0xC8000000.
 class EfbAccess {
 public:
     virtual ~EfbAccess() = default;

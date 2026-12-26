@@ -140,7 +140,6 @@ def convert(src: str, dst: str) -> str:
                     data = zstd.decompress(data)
                 if packed:
                     data = unpack_rvz(data, start, length)
-            # The first group overlaps the 0x80-byte header stored separately.
             lo = max(start, doff)
             out[lo:start + length] = data[lo - start:length]
     with open(dst, "wb") as f:

@@ -1,5 +1,5 @@
-// Host versions of the functions in recompiler/natives.hpp, equal to the guest code to the bit: the same operations in
-// the same order, rounded and fused alike, with the registers it leaves behind.
+// Equal to the guest code to the bit: the same operations in the same order, rounded and fused alike, with the
+// registers it leaves behind.
 #include "gcrt/recomp.h"
 #include "gcrt/runtime.hpp"
 
@@ -34,7 +34,6 @@ std::uint8_t* matrix(std::uint32_t ea, std::uint32_t size) {
 Pair load(const std::uint8_t* p) { return vcvt_f64_f32(vreinterpret_f32_u8(vrev32_u8(vld1_u8(p)))); }
 // psq_st with a float GQR.
 void store(std::uint8_t* p, Pair v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(vcvt_f32_f64(v)))); }
-// Rounds as paired-single results are.
 Pair rs(Pair v) { return vcvt_f64_f32(vcvt_f32_f64(v)); }
 // ps_muls0/ps_muls1: a * c[lane].
 template <int L> Pair muls(Pair a, Pair c) { return rs(vmulq_laneq_f64(a, c, L)); }
@@ -61,12 +60,10 @@ double lfs(std::uint32_t ea) { return static_cast<double>(gc_u2f(gcrt::read32(ea
 float32x2_t load2(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
 void store2(std::uint8_t* p, float32x2_t v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(v))); }
 
-// Through the guest address map, in program order.
 float ldf(std::uint32_t ea) { return gc_u2f(gc_ld32(gc_mem, ea)); }
 void stf(std::uint32_t ea, float v) { gc_st32(gc_mem, ea, gc_f2u(v)); }
 std::uint32_t ldw(std::uint32_t ea) { return gc_ld32(gc_mem, ea); }
 void stw(std::uint32_t ea, std::uint32_t v) { gc_st32(gc_mem, ea, v); }
-// Saturates, and turns NaN into 0x80000000.
 std::uint32_t fctiwz(float v) {
     if (std::isnan(v) || v < -2147483648.0f) return 0x80000000u;
     if (v >= 2147483648.0f) return 0x7FFFFFFFu;
@@ -129,7 +126,7 @@ void hle_sqrt(gc_ctx* c) {
     const double x = c->f[1];
     const std::uint32_t errno_at = c->r[13] - 18072;
     if (!std::isfinite(x)) {
-        gcrt::write32(errno_at, kEdom);   // for infinity too
+        gcrt::write32(errno_at, kEdom);
         c->f[1] = x * x + x;
     } else if (x < 0) {
         gcrt::write32(errno_at, kEdom);
@@ -257,8 +254,7 @@ void hle_PSVECCrossProduct(gc_ctx* c) {
     set_f(c, 2, {az, az});
 }
 
-// Three Newton steps on frsqrte (1 / sqrt, as translated) with the r2 constants 0.5 and 3.0. f2 keeps the last step's
-// scaled estimate.
+// Three Newton steps on frsqrte. f2 keeps the last step's scaled estimate.
 void hle_PSVECMag(gc_ctx* c) {
     hle_PSVECSquareMag(c);
     const double x = c->f[1];
@@ -429,7 +425,7 @@ void hle_NameParamGet(gc_ctx* c) {
     c->r[4] = masked;
 }
 
-// Luigi's Mansion, with its callees EntryRange, EntryRangeFrom and EntryKey inlined. r4 is left with the table base.
+// Inlines EntryRange, EntryRangeFrom and EntryKey. r4 is left with the table base.
 void hle_FindEntryByKey(gc_ctx* c) {
     constexpr std::uint32_t kEntries = 128, kUsed = 2;
     const std::uint32_t key = c->r[3];
@@ -471,9 +467,8 @@ struct Line {
     void step() { if (!(++at < length)) at = 0; }
 };
 
-// ReverbHiExp's sample loop on host pointers, for when every region it touches is plain RAM, none it writes overlaps
-// another, and every index lies inside its line. It runs one channel at a time to keep fewer delay lines in flight. Any
-// thread may call run.
+// For when every region it touches is plain RAM, none it writes overlaps another, and every index lies inside its line.
+// Any thread may call run.
 struct Plan {
     std::uint8_t* st;
     std::uint32_t aux_at[3], in_at[3], out_at[3], taps[3], early_length, predelay_length, bus_in, bus_out;
@@ -657,9 +652,8 @@ void run(Plan& p) {
     for (unsigned k = 0; k < 2; ++k) wrw(st + 176 + 4 * k, p.allpass[0][k].at);
 }
 
-// Runs ReverbHiExp loops while the guest goes on. Each is joined before anything else may touch its regions: the DSP
-// microcode's next memory access, the next conflicting reverb call, and the AXFX calls that natives.hpp maps to
-// ReverbJoin. defer runs them at the join, for tests.
+// Each loop is joined before anything else may touch its regions: the DSP microcode's next memory access, the next
+// conflicting reverb call, and the AXFX calls that natives.hpp maps to ReverbJoin.
 enum class Mode { sync, defer, async };
 class Worker {
 public:
@@ -680,7 +674,6 @@ public:
         return *w;
     }
 
-    // A pending loop writes inside [lo, hi), or it and p touch a region that either writes.
     bool conflicts(std::uint32_t lo, std::uint32_t hi, const Plan* p) {
         std::lock_guard<std::mutex> l(m_);
         for (const Plan& q : queue_) {
@@ -734,7 +727,6 @@ private:
     }
 };
 
-// nw4r AxManager instances whose AuxCallbackFunc ran, and the return address of its call to each FX.
 std::atomic<std::uint32_t> managers[4];
 std::atomic<std::uint32_t> fx_return{0};
 // AuxCallbackFunc's FX loop calls FxReverbHi::UpdateBuffer, which passes its AXFX state (this + 68) and r3 = its frame

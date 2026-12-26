@@ -1,4 +1,3 @@
-// A64 encoder. Encodings are from the Arm Architecture Reference Manual for A-profile.
 #pragma once
 
 #include <cstdint>
@@ -13,7 +12,6 @@ inline Cond invert(Cond c) { return static_cast<Cond>(c ^ 1); }
 constexpr unsigned ZR = 31, SP = 31;
 constexpr unsigned FP = 29, LR = 30;
 
-// False when value has no encoding.
 inline bool bitmask_imm(std::uint64_t value, unsigned width, unsigned& n, unsigned& immr, unsigned& imms) {
     if (width == 32) value = (value & 0xFFFFFFFFull) | (value << 32);
     if (value == 0 || value == ~0ull) return false;
@@ -200,7 +198,6 @@ public:
     void strb(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(0, false, false, rt, rn, off); }
     void ldrd(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(3, true, true, rt, rn, off); }
     void strd(unsigned rt, unsigned rn, unsigned off) { ldst_uimm(3, false, true, rt, rn, off); }
-    // offset -256..255
     void ldst_simm9(unsigned size, bool load, bool fp, unsigned rt, unsigned rn, int offset) {
         emit((size << 30) | 0x38000000u | (fp ? 1u << 26 : 0) | (load ? 1u << 22 : 0) |
              ((static_cast<unsigned>(offset) & 0x1FF) << 12) | (rn << 5) | rt);
@@ -228,7 +225,6 @@ public:
     void cbz(unsigned rt, std::int32_t byte_offset, bool nz = false, bool x = false) {
         emit((x ? 0xB4000000u : 0x34000000u) | (nz ? 1u << 24 : 0) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | rt);
     }
-    // bit < 32
     void tbz(unsigned rt, unsigned bit, std::int32_t byte_offset, bool nz = false) {
         emit(0x36000000u | (nz ? 1u << 24 : 0) | ((bit & 31) << 19) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x3FFF) << 5) | rt);
     }

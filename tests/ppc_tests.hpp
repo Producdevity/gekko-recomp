@@ -71,7 +71,6 @@ struct Test {
 };
 
 constexpr W kData = 0x80100000u;
-// The runner maps a register file here.
 constexpr W kDevice = 0xCC002000u;
 
 // 1.5f at +0x40, quantized bytes at +0x50, jump table at +0x80.
@@ -122,7 +121,6 @@ inline std::vector<Test> tests() {
                  {{3, 0x80000000}, {4, 2}, {8, 0xFFFFFFF9}, {9, 2}, {11, 7}}, {}, {},
                  {{Check::gpr, 5, 1}, {Check::gpr, 6, 0xFFFFFFFF}, {Check::gpr, 7, 0xFFFFFFFD}, {Check::gpr, 10, 3},
                   {Check::gpr, 12, 0}}});
-    // The record form of add sets cr0 from the signed result.
     t.push_back({"compare", {cmpwi(1, 3, 0), cmplwi(5, 3, 0), cmpw(6, 3, 3), xo(5, 3, 4, 266, 0, 1), blr},
                  {{3, 0xFFFFFFFF}, {4, 0}}, {}, {},
                  {{Check::cr, 1, 0x8}, {Check::cr, 5, 0x4}, {Check::cr, 6, 0x2}, {Check::cr, 0, 0x8}}});
@@ -146,7 +144,6 @@ inline std::vector<Test> tests() {
                           addi(4, 4, 1), blr},
                  {{4, 41}}, {}, {}, {{Check::gpr, 4, 43}}});
     t.push_back({"callee", {addi(4, 4, 1), blr}, {}, {}, {}, {}});
-    // Single rounding, fused multiply-add, conversion with saturation.
     t.push_back({"float",
                  {fa(59, 3, 1, 2, 0, 21), fa(63, 4, 1, 2, 0, 21), fa(63, 5, 1, 1, 2, 29), fx(6, 0, 7, 15), fx(8, 0, 9, 15),
                   fa(63, 10, 7, 2, 1, 23), blr},
@@ -177,7 +174,6 @@ inline std::vector<Test> tests() {
                  {{3, 0xFFFFFFFB}, {6, 0x66}}, {}, {},
                  {{Check::fpr, 1, 0x433000007FFFFFFBull}, {Check::fpr, 2, 0x4330000080000000ull}, {Check::fpr, 3, bits(-5.0)},
                   {Check::fpr, 4, 0x433000007FFFFF66ull}, {Check::fpr, 5, 0x433000007FFFFFFBull}, {Check::gpr, 4, 0x7FFFFFFC}}});
-    // Through a pointer that is a hardware register first and memory after.
     t.push_back({"hardware",
                  {li(0, 2), mtctr(0), li(4, 0), li(6, 48),
                   cmpw(1, 6, 3),
@@ -193,15 +189,12 @@ inline std::vector<Test> tests() {
                   {Check::gpr, 10, kData}, {Check::gpr, 12, kData}, {Check::cr, 1, 0x8},
                   {Check::fpr, 2, bits(1.5)}, {Check::ps1, 2, bits(1.5)}, {Check::fpr, 3, bits(1.5)},
                   {Check::fpr, 4, bits(1.5)}, {Check::ps1, 4, bits(1.5)}}});
-    // The first value takes longest, and the writes must keep their order.
     t.push_back({"hardware_order", {xo(4, 3, 5, 491), stw(4, 10, 0x60), stw(3, 10, 0x68), stw(5, 10, 0x64), stw(3, 10, 0x6C),
                                     d(40, 6, 10, 0x70), blr},
                  {{3, 100}, {5, 7}, {10, kDevice}}, {}, {}, {{Check::gpr, 4, 14}, {Check::gpr, 6, 0x0213}}});
-    // The runner passes addresses outside the address space.
     t.push_back({"outside", {lwz(4, 3, 0x40), lwz(5, 3, -0x40), blr}, {}, {}, {}, {}});
     t.push_back({"switch", {rlwinm(0, 3, 2, 0, 29), x(4, 10, 0, 23), mtctr(4), bctr, li(5, 100), blr, li(5, 200), blr},
                  {{3, 1}, {10, kData + 0x80}}, {}, {}, {{Check::gpr, 5, 200}}});
-    // S-register chain, fsel on -0.0, fctiwz, fcmpu, stfs, fmadds rounded from double.
     t.push_back({"single_regs",
                  {lfs(1, 10, 0x40), lfs(2, 10, 0x44), lfs(3, 10, 0x48), fa(59, 4, 1, 3, 2, 29),
                   fa(59, 5, 1, 1, 0, 21), fa(59, 6, 5, 1, 0, 18), fa(59, 7, 0, 6, 0, 24), lfs(8, 10, 0x4C),
@@ -220,8 +213,6 @@ inline std::vector<Test> tests() {
                  {{Check::fpr, 4, bits(-0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 7, bits(-0.0)},
                   {Check::ps1, 7, bits(-0.0)}, {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)},
                   {Check::fpr, 10, bits(-0.0)}}});
-    // Far positive and negative aligned, unaligned negative and far, negative index wrapping around 32 bits, reversed
-    // index and pointer operands, and ra == 0 indexed.
     t.push_back({"addressing",
                  {stw(3, 10, 0x5010), stw(4, 10, -0x40), stw(5, 10, -0x5000), stw(3, 10, -0x4FFC),
                   stw(4, 10, -0x101), stw(5, 10, -0x4E21), stw(3, 10, 0x4001), stw(4, 10, 0x4FFF),

@@ -1,4 +1,3 @@
-// Builds a DOL with one text and one data section, entered at the start of the text.
 #pragma once
 
 #include <cstdint>

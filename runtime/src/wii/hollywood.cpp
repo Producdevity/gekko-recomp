@@ -22,7 +22,7 @@ constexpr std::uint64_t kReplyGapNs = 2000;
 struct Hollywood final : Device {
     std::uint32_t ppc_msg = 0, ctrl = 0, arm_msg = 0;
     std::uint32_t irq_flags = 0, irq_mask = 0;
-    std::uint32_t regs[0x2000] = {};   // the rest, as written
+    std::uint32_t regs[0x2000] = {};
     std::deque<std::uint32_t> replies;
     EventId send_event = 0;
     unsigned unknown_reported = 0;
@@ -80,7 +80,6 @@ struct Hollywood final : Device {
         store(o & ~3u, low ? (v & 0xFFFF) : (v << 16), low ? 0xFFFFu : 0xFFFF0000u);
     }
 
-    // v is zero outside mask.
     void store(std::uint32_t o, std::uint32_t v, std::uint32_t mask) {
         const auto merge = [&](std::uint32_t old) { return (old & ~mask) | v; };
         switch (o) {

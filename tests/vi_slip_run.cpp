@@ -15,7 +15,7 @@ constexpr double kField = 33.3667 / 2;
 
 unsigned failures = 0;
 unsigned retraces = 0;
-double hook_ms = 0;   // time the retrace hook takes
+double hook_ms = 0;
 void check(bool ok, const char* what, double ms) {
     if (!ok) {
         std::printf("FAIL %s: %.2f ms per frame\n", what, ms);
@@ -27,7 +27,6 @@ void guest_waits(bool waiting) { gcrt::write16(kThread + os::kState, waiting ? o
 
 void pass(double ms) { gcrt::advance_virtual_time(gcrt::now_ns() + static_cast<std::uint64_t>(ms * 1e6)); }
 
-// One game frame: work, the first deaf_ms without running events, then sleep until the next retrace.
 double deaf_ms = 0;
 void frame(double work_ms) {
     guest_waits(false);
@@ -42,7 +41,6 @@ void frame(double work_ms) {
     }
 }
 
-// Mean frame time over a repeating pattern of work.
 double pace(std::initializer_list<double> pattern) {
     for (int i = 0; i < 4; ++i) frame(1);
     constexpr int kRounds = 20;
@@ -57,7 +55,6 @@ int main() {
     if (!gcrt::memory_init()) return 1;
     gcrt::io_init();
 
-    // Asleep in a call made from the wait site.
     gcrt::write32(os::kActiveQueueHead, kThread);
     gcrt::write32(kThread + os::kContextR1, kFrames);
     gcrt::write32(kThread + os::kActiveNext, 0);
@@ -65,7 +62,6 @@ int main() {
     gcrt::write32(kFrames + 0x20, kFrames + 0x40);
     gcrt::write32(kFrames + 0x44, kWaitSite);
 
-    // The retrace does not slip on the virtual clock, so that starts after vi_init.
     gcrt::vi_init([](std::uint32_t, std::uint64_t) {
         ++retraces;
         pass(hook_ms);
@@ -73,7 +69,6 @@ int main() {
     const std::uint64_t start = gcrt::now_ns();
     gcrt::virtual_time = true;
     gcrt::advance_virtual_time(start);
-    // Display interrupts half a frame apart, one per field.
     gcrt::write16(0xCC002030u, 0x1001);
     gcrt::write16(0xCC002034u, 0x1000 | 264);
 

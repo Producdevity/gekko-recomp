@@ -30,16 +30,15 @@ std::uint8_t* aram_ = nullptr;
 bool reserved = false, zero_based = false, ready = false;
 
 // Page states and protections change together, under the lock. A page often found written stays untracked for a while:
-// a fault (a signal and two mprotect calls, each a TLB shootdown) costs far more than the byte comparison callers fall
-// back to.
+// a fault costs far more than the byte comparison callers fall back to.
 enum PageState : std::uint8_t { kWritable, kProtected, kWritten, kUntracked };
 std::size_t page_size = 0;
 std::size_t page_count = 0;
 std::size_t mem1_pages = 0;   // MEM1's pages come first, then a Wii's MEM2's
 std::atomic<std::uint8_t>* page_state = nullptr;
 std::atomic<std::uint64_t>* page_generation = nullptr;
-std::uint8_t* page_streak = nullptr;        // queries in a row that found the page written
-std::uint64_t* page_last_written = nullptr; // the query count at the last of them
+std::uint8_t* page_streak = nullptr;
+std::uint64_t* page_last_written = nullptr;
 std::uint64_t* page_untracked_until = nullptr;
 std::uint64_t queries = 0;
 constexpr std::uint8_t kVolatileStreak = 3;
@@ -55,7 +54,6 @@ std::atomic<std::uint64_t> fault_count{0};
 
 struct Region { std::uint32_t mirrors[2]; std::size_t first, pages; };
 Region regions[2];
-// Pages [first, last] of a physical range; false outside MEM1 and MEM2.
 bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, std::size_t& last) {
     std::size_t base = 0;
     if (physical >= kMem2Physical && regions[1].pages) {
@@ -92,7 +90,7 @@ void on_fault(int signal, siginfo_t* info, void* context) {
                 fault_count.fetch_add(1, std::memory_order_relaxed);
             }
             unlock();
-            if (state != kWritable) return;   // retry the store
+            if (state != kWritable) return;
         }
     }
     const struct sigaction& previous = signal == SIGBUS ? previous_bus : previous_segv;

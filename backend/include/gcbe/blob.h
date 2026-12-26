@@ -9,8 +9,7 @@
 /* Bump whenever generated code changes: images from another translator are translated again. */
 #define GCBE_TRANSLATOR 43u
 
-/* DISCOVERED: the functions were found in the DOL, without a symbol list.
-   ZERO_MEM: guest addresses are host addresses (gcrt::memory_zero_based). */
+/* ZERO_MEM: guest addresses are host addresses (gcrt::memory_zero_based). */
 enum { GCBE_FLAG_VIRTUAL_TIME = 1u, GCBE_FLAG_DISCOVERED = 2u, GCBE_FLAG_ZERO_MEM = 4u };
 
 typedef struct gcbe_header {
@@ -22,16 +21,14 @@ typedef struct gcbe_header {
     uint32_t file_size;
 } gcbe_header;
 
-/* code_offset is relative to the header's code_offset. */
 typedef struct gcbe_function {
     uint32_t start, end, code_offset, code_size;
 } gcbe_function;
 
-/* Writes the 64-bit address of import `import` at code + offset. */
 typedef struct gcbe_reloc {
     uint32_t offset, import;
 } gcbe_reloc;
 
-/* Imports: import_count NUL-terminated symbol names, concatenated. */
+/* import_count NUL-terminated symbol names, concatenated. */
 
 #endif

@@ -19,7 +19,7 @@ void check(bool ok, const char* what) {
 }
 
 struct FakeBackend final : gcrt::GxBackend {
-    // stuck: the readback never lands, even when waited for.
+    // stuck: the readback never lands.
     std::atomic<bool> ready{false}, hold{false}, stuck{false};
     std::atomic<std::size_t> fed{0};
     int next = 5;
@@ -65,7 +65,6 @@ std::uint32_t status() { return gcrt::read16(kPeStatus); }
 std::uint32_t depth(int x, int y) {
     return gcrt::read32(0xC8400000u | (static_cast<std::uint32_t>(y) << 12) | (static_cast<std::uint32_t>(x) << 2));
 }
-// Runs the guest's due events until pred holds.
 bool run_until(const std::function<bool()>& pred, int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     do {
@@ -99,7 +98,6 @@ int main() {
     check(run_until([] { return status() & kToken; }, 100) && fake.taken == 0, "other tokens take no snapshot");
     gcrt::write16(kPeStatus, kToken | kEnable);
 
-    // The GX thread stays busy, so nothing waits for the readback.
     on_gx([] {
         gcrt::gx_token(2, true);
         gcrt::gx_draw_done();
@@ -166,11 +164,11 @@ int main() {
     cp_pair(0x24, end | 28);   // as GXInitFifoBase leaves it
     cp_pair(0x34, base);
     cp_pair(0x38, base);
-    gcrt::write16(0xCC000002u, 0x11);   // GP read and link enabled
+    gcrt::write16(0xCC000002u, 0x11);
     const auto read_ptr = [] { return gcrt::read16(0xCC00003Au) << 16 | gcrt::read16(0xCC000038u); };
     const auto distance = [] { return gcrt::read16(0xCC000032u) << 16 | gcrt::read16(0xCC000030u); };
     fake.hold = true;
-    for (int i = 0; i < 16; ++i) gcrt::write32(0xCC008000u, 0x00000000u);   // two bursts of NOPs
+    for (int i = 0; i < 16; ++i) gcrt::write32(0xCC008000u, 0x00000000u);
     check(read_ptr() == base, "read pointer stays while the GX thread is busy");
     check(distance() == 64, "distance counts the bytes the GX thread has not read");
     fake.hold = false;

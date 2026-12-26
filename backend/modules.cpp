@@ -217,8 +217,8 @@ struct Linked {
 };
 
 std::string cache_dir;
-std::map<std::uint32_t, Linked> linked;           // by OSModuleInfo address
-std::map<std::uint64_t, gcbe_program*> mapped;    // by code key
+std::map<std::uint32_t, Linked> linked;
+std::map<std::uint64_t, gcbe_program*> mapped;
 
 const std::uint8_t* guest_ram(std::uint32_t address, std::uint32_t size) {
     const std::uint32_t offset = address - 0x80000000u;
@@ -244,7 +244,6 @@ gcbe_program* translate_module(const Module& module, std::uint64_t key) {
         request.options.virtual_time = gcrt::virtual_time;
         request.options.zero_mem = gcrt::memory_zero_based();
         for (const auto& site : module.sites) request.options.sites.push_back(site.address);
-        // Discovery can't see these: sites are translated without their targets.
         for (std::uint32_t entry : {module.epilog, module.unresolved})
             if (entry) request.module_entries.push_back({entry, true});
         Stats stats;

@@ -1,4 +1,3 @@
-// Writes the instruction tests as a DOL and a dtk-style symbols file.
 // Usage: gc-ppc-gen OUT.dol OUT.symbols
 #include "dol_writer.hpp"
 #include "ppc_tests.hpp"

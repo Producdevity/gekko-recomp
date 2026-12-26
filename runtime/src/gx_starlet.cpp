@@ -61,7 +61,7 @@ struct RamReader final : sg::MemoryReader {
 };
 
 // Never draws two frames in a row, which would keep a game that fell below 40 slow. A frame draws once 3/4 of the gap
-// has passed, so a game at 60 draws every second frame at a rate of 30.
+// has passed.
 std::uint64_t draw_gap_ns = 0;
 struct DrawRate {
     bool drawing = true;
@@ -78,7 +78,7 @@ struct DrawRate {
 DrawRate guest_rate;
 bool draw_requested = false;
 
-// begin_draw_pass's answer in the stream: this value, plus 1 to draw, in a BP register the hardware doesn't have.
+// A BP register the hardware doesn't have: carries begin_draw_pass's answer through the stream.
 constexpr std::uint8_t kDrawPassBp = 0x7F;
 constexpr std::uint32_t kDrawPass = 0x445000;
 
@@ -86,7 +86,6 @@ struct Sink final : sg::CommandSink {
     GxRenderer* renderer = nullptr;
     bool skip_draws = false;
     sg::Decoder* decoder = nullptr;
-    // A frame ends at its display copy; the next one goes by its draw pass (begin_draw_pass) if it has one.
     DrawRate rate;
 
     std::map<std::uint32_t, unsigned> copy_targets;
@@ -316,7 +315,6 @@ using namespace gcrt;
 
 extern "C" void hle_DrawPass(gc_ctx* c) {
     if (!begin_draw_pass()) return;
-    // The target of the bl at pc.
     const auto target = [](std::uint32_t pc) {
         const std::uint32_t w = read32(pc);
         if ((w & 0xFC000003u) != 0x48000001u) fatal("draw pass: %08x at %08x is not a call", w, pc);
@@ -353,7 +351,7 @@ extern "C" void hle_MapCapture(gc_ctx* c) {
         request_draw_pass();
         add_to_scene(capture, 0x34);
     }
-    // dInfo_c::m_instance, whose byte 916 is set while the copy stands in for the map.
+    // dInfo_c::m_instance; byte 916 is set while the copy stands in for the map.
     if (read8(read32(0x80429F7Cu) + 916)) {
         const std::uint32_t picture = read32(self + 452);
         write32(picture + 8, read32(capture + 8));

@@ -44,7 +44,6 @@ struct ExiDevice {
     virtual bool present() const { return true; }
 };
 
-// The Macronix chip.
 struct IplChip final : ExiDevice {
     std::uint8_t sram[64] = {};
     std::uint32_t command = 0, position = 0;
@@ -108,15 +107,13 @@ struct IplChip final : ExiDevice {
                 out[i] = at < 64 ? sram[at] : 0;
             }
         } else if (!(command & 0x20000000u)) {
-            // The IPL ROM reads as zeros.
             position += static_cast<std::uint32_t>(n);
         }
     }
 };
 
-// A flash card holding a Starlet card folder. It reports itself unlocked, so the SDK skips the unlock handshake. A
-// writer thread stores it: syncing an SD card can take seconds, and the CARD library reports a damaged card when a
-// request waits that long.
+// It reports itself unlocked, so the SDK skips the unlock handshake. A writer thread stores the image: syncing an SD
+// card can take seconds, and the CARD library reports a damaged card when a request waits that long.
 struct MemoryCard final : ExiDevice {
     std::unique_ptr<starlet::card::Folder> folder;
     std::vector<std::uint8_t> image;
@@ -210,7 +207,6 @@ struct MemoryCard final : ExiDevice {
         idle.wait(lock, [this] { return !queued && !storing; });
         if (flush_pending.exchange(false)) store(image, true);
     }
-    // 300 ms after the last change, or after 3 s of changes.
     void flush_when_quiet(unsigned waits) {
         schedule_in(300000000ull, [this, waits, seen = changes] {
             if (changes != seen && waits < 10) flush_when_quiet(waits + 1);

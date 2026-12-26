@@ -15,7 +15,6 @@ struct Section {
 class Image {
 public:
     bool load_dol(const std::string& path, std::string& error);
-    // Plain ISO/GCM images only.
     bool load_disc(const std::string& path, std::string& error);
     bool load_dol_bytes(std::vector<std::uint8_t> bytes, std::string& error);
     bool contains(std::uint32_t address, std::uint32_t size = 4) const;

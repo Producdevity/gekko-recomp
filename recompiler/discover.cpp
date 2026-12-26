@@ -70,7 +70,7 @@ std::uint32_t branch_target(Insn i, Op op, std::uint32_t pc) {
 
 struct Value {
     enum Kind : std::uint8_t { unknown, constant, indexed, loaded } kind = unknown;
-    std::uint32_t v = 0;   // constant, base of an indexed address, or table of a loaded entry
+    std::uint32_t v = 0;
 };
 
 class Discovery {
@@ -80,7 +80,7 @@ public:
     void add_module_entries(const std::vector<ModuleEntry>& entries) {
         for (const auto& e : entries) {
             if (e.call) module_calls_.push_back(e.address);
-            else if (!(e.address & 3) && image_.in_text(e.address)) pointers_.push_back({0, e.address});   // a module holds the address, so no data word does
+            else if (!(e.address & 3) && image_.in_text(e.address)) pointers_.push_back({0, e.address});
         }
     }
 
@@ -88,14 +88,14 @@ private:
     struct Extent {
         std::uint32_t end = 0;
         bool valid = true;
-        bool complete = true;   // every indirect jump inside a stack frame resolved
+        bool complete = true;
         bool cond_return = false;
-        std::size_t found_from = 0, found_to = 0;   // range in found_
+        std::size_t found_from = 0, found_to = 0;
     };
     struct Regs {
         std::array<Value, 32> gpr{};
         Value ctr;
-        int bound = -1;   // last cmplwi immediate: the jump table's highest index
+        int bound = -1;
         bool frame = false;
     };
 
@@ -124,7 +124,7 @@ private:
     std::uint32_t text_lo_ = 0xFFFFFFFFu, text_hi_ = 0;
     std::map<std::uint32_t, Found> starts_;
     std::set<std::uint32_t> rejected_, labels_;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> pointers_;   // data word, text address it holds
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> pointers_;
     std::vector<std::uint32_t> module_calls_;
 
     std::set<std::uint32_t> table_words_;
@@ -174,7 +174,6 @@ bool Discovery::add(std::uint32_t address, Found found) {
         if (strong(found) && !strong(it->second)) it->second = found;
         return false;
     }
-    // Code runs into it: a secondary entry for build_program, unless a noreturn call precedes it.
     if (strong(found) && found != Found::entry && !follows_end(address) && !is_call(word(address - 4)))
         return false;
     if (!strong(found) && (labels_.count(address) || !follows_end(address))) return false;
@@ -248,7 +247,6 @@ void Discovery::track(Insn i, Op op, Regs& r) {
         if (!(i.w & 0x00200000u)) r.bound = static_cast<int>(i.uimm());
         return;
     default:
-        // Either field may be the destination.
         g[i.rd()] = {};
         g[i.ra()] = {};
         return;
@@ -329,7 +327,6 @@ void Discovery::branch(std::uint32_t t, const Regs& r) {
     else later_.push_back(t);
 }
 
-// Such targets are labels, not tail calls.
 void Discovery::leave(std::uint32_t t, bool frame) {
     if (!image_.in_text(t)) return;
     if (t >= limit_ && (frame || !starts_.count(t))) {
@@ -468,7 +465,6 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         }
         labels.insert(crossed_.begin(), crossed_.end());
 
-        // What a removed start and its predecessor found waits for their reanalysis.
         std::vector<std::uint32_t> removed;
         std::set<std::uint32_t> suspect;
         for (auto it = starts_.begin(); it != starts_.end(); ++it) {
@@ -498,7 +494,6 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         if (with_pointers && removed.empty())
             for (const auto& [w, t] : pointers_)
                 if (!table_words_.count(w)) changed |= add(t, Found::pointer);
-        // Unreached code after a function, else the next frame setup after a flow end.
         for (auto it = extents.begin(); it != extents.end(); ++it) {
             const Extent& e = it->second;
             if (!e.complete || !e.valid || suspect.count(it->first)) continue;

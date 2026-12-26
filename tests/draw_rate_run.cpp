@@ -22,7 +22,6 @@ void bp(std::uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8) byte(value >> shift & 0xFF);
 }
 void display_copy() { bp(0x52004000u); }
-// Since the last call. NOPs fill up the last 32-byte burst.
 unsigned drawn() {
     static std::uint64_t before = 0;
     for (int i = 0; i < 32; ++i) byte(0);
@@ -40,7 +39,6 @@ int main() {
     const std::unique_ptr<gcrt::GxBackend> every_frame(gcrt::starlet_backend(nullptr, {}));
     check(gcrt::begin_draw_pass() && gcrt::begin_draw_pass(), "without a rate every pass runs");
 
-    // No gap to wait for: only the rule against two frames in a row holds frames back.
     gcrt::StarletOptions options;
     options.draw_rate = 1000000000;
     const std::unique_ptr<gcrt::GxBackend> backend(gcrt::starlet_backend(nullptr, options));
@@ -58,7 +56,6 @@ int main() {
     cp_pair(0x38, 0x00100000u);
     gcrt::write16(0xCC000002u, 0x11);   // GP read and link enabled
 
-    // 640x480, unscaled and unfiltered.
     for (std::uint32_t value : {0x43000000u, 0x49000000u, 0x4A077E7Fu, 0x4D000028u, 0x4E000100u, 0x53595000u, 0x54000015u})
         bp(value);
 

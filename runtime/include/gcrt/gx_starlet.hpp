@@ -1,4 +1,3 @@
-// Decodes the GP command stream with Starlet. Without a renderer, interrupts and display copies still work.
 #pragma once
 
 #include "gcrt/gx.hpp"
@@ -38,24 +37,20 @@ struct GxStats {
 struct StarletOptions {
     int efb_height = 480;
     bool merge_primitives = false;
-    // Decodes without drawing, to measure the cost of the draws; copies and presentation still run.
     bool skip_draws = false;
-    // Most frames drawn per second, never two in a row; 0 draws all, for a game that runs at this rate itself. Skipped
-    // frames make no copies, so texture copies and EFB peeks are one frame old.
+    // Most frames drawn per second, never two in a row. Skipped frames make no copies, so texture copies and EFB peeks
+    // are one frame old.
     unsigned draw_rate = 0;
 };
 
-// The renderer may be null.
 GxBackend* starlet_backend(GxRenderer*, StarletOptions);
 const GxStats& gx_stats();
-// Guest thread, where the game's draw pass begins: whether to run it. With a draw rate, the answer also decides whether
-// the frame up to the next display copy draws.
+// Guest thread. With a draw rate, the answer also decides whether the frame up to the next display copy draws.
 bool begin_draw_pass();
 // Guest thread: the next draw pass runs whatever the draw rate, for a copy the game makes only once.
 void request_draw_pass();
-// The XFB a display copy last wrote at this physical address, or false.
 bool xfb_info(std::uint32_t address, int& width, int& height, std::size_t& stride);
-// GX thread: the XFB to show for the one being scanned out; with a draw rate, the last drawn.
+// GX thread. With a draw rate, the last drawn XFB.
 std::uint32_t shown_xfb(std::uint32_t address);
 
 } // namespace gcrt

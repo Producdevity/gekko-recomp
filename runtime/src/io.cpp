@@ -48,7 +48,6 @@ struct ProcessorInterface final : Device {
     }
 };
 
-// Protection ranges and their interrupt are stored, not enforced.
 struct MemoryInterface final : Device {
     std::uint16_t regs[0x80] = {};
     const char* name() const override { return "MI"; }

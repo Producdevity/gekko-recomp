@@ -23,7 +23,6 @@ add_library(gcbe_loader STATIC ${gcbe_root}/backend/loader.cpp)
 target_include_directories(gcbe_loader PUBLIC ${gcbe_root}/backend/include)
 target_link_libraries(gcbe_loader PUBLIC gcrt ${CMAKE_DL_LIBS})
 
-# For REL modules, which a game links at run time.
 add_library(gcbe_modules STATIC ${gcbe_root}/backend/modules.cpp)
 target_link_libraries(gcbe_modules PUBLIC gcbe_loader gcbe_translator)
 
@@ -32,7 +31,6 @@ target_link_libraries(gc-headless-gcbe PRIVATE gcbe_modules)
 target_compile_definitions(gc-headless-gcbe PRIVATE GCRT_TRANSLATED)
 set_target_properties(gc-headless-gcbe PROPERTIES ENABLE_EXPORTS ON)
 
-# PREFIX.gcbe and PREFIX-base.gcbe, one for each guest memory layout.
 function(gcbe_test_images prefix target dol symbols)
     foreach(layout "" "-base")
         add_custom_command(OUTPUT "${prefix}${layout}.gcbe"
@@ -63,7 +61,6 @@ if(GC_TESTS AND TARGET gc-ppc-gen)
     target_link_libraries(gc-ppc-tests-gcbe PRIVATE gcbe_loader)
     target_compile_definitions(gc-ppc-tests-gcbe PRIVATE GCRT_TRANSLATED)
     add_dependencies(gc-ppc-tests-gcbe gcbe_ppc_image)
-    # The loader must refuse the second image, made for the other layout.
     gcbe_add_layout_tests(ppc_instructions_gcbe
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests.gcbe;${gcbe_ppc}/tests-base.gcbe"
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests-base.gcbe;${gcbe_ppc}/tests.gcbe")

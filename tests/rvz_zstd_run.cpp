@@ -1,4 +1,3 @@
-// Checks the test RVZ writer with Starlet's reader.
 #include "rvz_writer.hpp"
 #include "starlet/disc/image.hpp"
 
@@ -16,7 +15,6 @@ void check(bool ok, const std::string& what) {
     }
 }
 
-// In uneven pieces that cross group boundaries; a read past the end must fail.
 bool same(const std::string& path, const std::vector<std::uint8_t>& iso, std::string& error) {
     std::unique_ptr<starlet::disc::DiscImage> disc;
     std::vector<std::uint8_t> got(iso.size());
@@ -56,11 +54,10 @@ int main(int argc, char** argv) {
     std::vector<std::uint8_t> iso(3 * 0x100000 + 0x1234, 0);
     std::memcpy(iso.data(), "GLME01", 6);
     std::uint32_t x = 12345;
-    for (std::size_t i = 0x80; i < 0x100000; ++i) {   // incompressible
+    for (std::size_t i = 0x80; i < 0x100000; ++i) {
         x = x * 1103515245u + 12345u;
         iso[i] = std::uint8_t(x >> 24);
     }
-    // 0x100000-0x200000 stays zero; the rest compresses well.
     for (std::size_t i = 0x200000; i < iso.size(); ++i) iso[i] = std::uint8_t("gekko-recomp RVZ test "[i % 22]);
 
     std::string error;

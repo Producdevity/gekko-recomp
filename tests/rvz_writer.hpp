@@ -1,5 +1,4 @@
-// GameCube RVZ images for tests, after Dolphin's docs/WiaAndRvz.md. Groups that compression does not shrink are stored
-// plain; all-zero groups are stored empty.
+// After Dolphin's docs/WiaAndRvz.md.
 #pragma once
 
 #include "starlet/disc/sha1.hpp"
@@ -29,7 +28,7 @@ inline void put64(std::uint8_t* p, std::uint64_t v) {
 
 struct Group {
     std::vector<std::uint8_t> data;
-    std::uint32_t packed = 0;         // rvz_packed_size: 0 if unpacked
+    std::uint32_t packed = 0;
     bool compressed = false;
 };
 
@@ -121,7 +120,6 @@ inline bool write(const std::string& path, std::uint64_t iso_size, const std::ui
     return std::fclose(f) == 0;
 }
 
-// One raw-data entry from 0x80 to the end, covering `groups` groups from index 0.
 inline std::vector<std::uint8_t> single_raw_entry(std::uint64_t iso_size, std::size_t groups) {
     std::vector<std::uint8_t> raw(24, 0);
     put64(&raw[0], 0x80);

@@ -1,6 +1,5 @@
-// Fiber switch for guest threads.
 // void gcrt_fiber_switch(void** save_sp, void* load_sp)
-// void gcrt_fiber_start(void)   first frame of a new fiber: calls gcrt_fiber_main(x19)
+// void gcrt_fiber_start(void)   calls gcrt_fiber_main(x19)
 
 #ifdef __APPLE__
 #define SYM(name) _##name

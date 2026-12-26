@@ -1,5 +1,3 @@
-// A timer thread signals the guest thread, whose handler records the recompiled functions (f_XXXXXXXX) on its host
-// stack.
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
@@ -34,10 +32,10 @@ constexpr std::uint32_t kCurrentThread = 0x800000E4;   // __OSCurrentThread
 struct Sample {
     void* frames[kDepth];
     void* pc;
-    void* lr;   // the caller of a leaf function
+    void* lr;
     int count;
-    std::uint32_t thread;   // the guest's OSThread
-    std::uint64_t cpu_ns;   // the sampled thread's; against wall-clock samples it separates running from waiting
+    std::uint32_t thread;
+    std::uint64_t cpu_ns;
 };
 Sample* samples = nullptr;
 std::atomic<std::size_t> taken{0};
@@ -45,7 +43,6 @@ pthread_t guest;
 std::atomic<bool> running{false};
 std::thread ticker;
 
-// For frame-pointer walks outside fibers.
 std::uintptr_t thread_low = 0, thread_high = 0;
 
 // glibc's backtrace() crashes on frames interrupted in their prologue, so this walks the frame-pointer chain within the
@@ -84,7 +81,6 @@ void handler(int, siginfo_t*, void* context) {
     s.count = count;
 }
 
-// Host entry points of translated code, sorted, with their guest addresses.
 std::vector<std::pair<std::uintptr_t, std::uint32_t>> translated;
 
 } // namespace
@@ -149,7 +145,7 @@ void sampler_report(unsigned top) {
     std::map<void*, std::string> host_names;
     std::map<std::uint32_t, unsigned> self, inclusive;
     std::map<std::vector<std::uint32_t>, unsigned> stacks;
-    std::map<std::string, unsigned> host;   // innermost function, outside guest code
+    std::map<std::string, unsigned> host;
     unsigned guest_samples = 0, host_samples = 0;
     for (std::size_t i = 0; i < n; ++i) {
         if (!guest_of(samples[i].pc)) {

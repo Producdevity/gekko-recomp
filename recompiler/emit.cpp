@@ -34,7 +34,6 @@ public:
     Regs used, written;
 
 private:
-    // Reading and writing a register both record its use.
     std::string g(unsigned n) { used.gpr |= 1u << n; return fmt("r%u", n); }
     std::string wg(unsigned n) { used.gpr |= 1u << n; written.gpr |= 1u << n; return fmt("r%u", n); }
     std::string g0(unsigned n) { return n ? g(n) : std::string("0u"); }
@@ -453,7 +452,6 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     };
     auto dbl = [&](const std::string& expr) { line(fmt("%s = %s;", wfr(d).c_str(), expr.c_str())); };
     std::string A = fr(a), B = fr(b), C = fr(cc);
-    // This may mark operands the instruction doesn't read, which is harmless.
     switch (op) {
     case Op::fdivs: single(A + " / " + B); break;
     case Op::fsubs: single(A + " - " + B); break;
@@ -612,7 +610,7 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         record(g(a));
         return;
     case Op::ori:
-        if (!d && !a && !i.uimm()) return;  // nop
+        if (!d && !a && !i.uimm()) return;
         line(fmt("%s = %s | 0x%04Xu;", wg(a).c_str(), g(d).c_str(), i.uimm()));
         return;
     case Op::oris: line(fmt("%s = %s | 0x%08Xu;", wg(a).c_str(), g(d).c_str(), i.uimm() << 16)); return;
@@ -989,7 +987,6 @@ std::string emit_function(const Program& program, const Function& function, Emit
     Emitter first(program, function, scratch, nullptr, nullptr);
     first.body();
     Regs used = first.used, written = first.written;
-    // Values flushed or reloaded around calls must exist as locals.
     used.lr = used.lr || written.lr;
     Emitter second(program, function, stats, &used, &written);
     std::string body = second.body();

@@ -1,5 +1,4 @@
-// Runs the differential test program through the linked C code and through IMAGE from gcbe, and compares registers,
-// memory and the write-gather pipe.
+// Compares the linked C code with IMAGE from gcbe: registers, memory and the write-gather pipe.
 // Usage: gc-gcbe-fuzz IMAGE SEED [STATES]
 #include "gcbe_fuzz.hpp"
 
@@ -150,7 +149,6 @@ bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint
         auto be32 = [](const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; };
         std::uint32_t x = be32(&a[o]), y = be32(&b[o]);
         if (is_nan32(x) && is_nan32(y)) continue;
-        // The differing word may be either half of a double NaN.
         auto nan64_at = [&](const std::vector<std::uint8_t>& m, std::size_t at) {
             return is_nan64((std::uint64_t(be32(&m[at])) << 32) | be32(&m[at + 4]));
         };
@@ -235,7 +233,7 @@ int main(int argc, char** argv) {
     gcrt::set_gather_pipe(&pipe);
     unsigned failures = 0, runs = 0, undecided = 0;
     std::size_t piped = 0;
-    // GCBE_FUZZ_ONLY=N[:S] runs one function (and state) and prints its input state.
+    // GCBE_FUZZ_ONLY=N[:S] runs one function (and state).
     long only = -1, only_state = -1;
     if (const char* o = std::getenv("GCBE_FUZZ_ONLY")) {
         only = std::strtol(o, nullptr, 0);
@@ -268,7 +266,7 @@ int main(int argc, char** argv) {
             init.fpscr = static_cast<std::uint32_t>(rng());
             for (unsigned g = 1; g < 8; ++g) init.gqr[g] = gqr_value();   // GQR0 stays zero (EABI)
             if (s & 1)
-                for (unsigned g = 2; g < 6; ++g) init.gqr[g] = (g + 2) * 0x10001u;   // the SDK's integer casts
+                for (unsigned g = 2; g < 6; ++g) init.gqr[g] = (g + 2) * 0x10001u;
             randomize_memory();
             if (only >= 0 && (static_cast<long>(n) != only || (only_state >= 0 && static_cast<long>(s) != only_state))) continue;
             if (only >= 0) {
@@ -290,7 +288,6 @@ int main(int argc, char** argv) {
             };
             auto run_backend = [&](gc_ctx& c) {
                 restore(before);
-                // Calls through pointers go to the backend's functions too.
                 if (!fns[n].leaf) gcrt::register_functions(gcbe_functions(p), gcbe_function_count(p));
                 bf(&c);
                 if (!fns[n].leaf) gcrt::register_functions(gc_func_table, gc_func_count);

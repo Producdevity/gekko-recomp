@@ -34,7 +34,6 @@ void set_fifo(std::uint32_t base, std::uint32_t last, bool linked) {
     if (linked) gcrt::write16(0xCC000002u, 0x11);
 }
 
-// Writes bursts one at a time where a console puts them: after the one at `last` comes the one at `base`.
 void run(std::uint32_t base, unsigned bursts, bool linked) {
     const std::uint32_t last = base + 32 * (bursts - 1);
     std::memset(gcrt::phys(base) - 32, 0xEE, 32 * (bursts + 2));

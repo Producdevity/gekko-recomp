@@ -1,5 +1,5 @@
-// The guest OS's thread list, as Dolphin OS and Revolution OS lay out OSThread. Guest thread only. The list may be
-// caught mid-update, so reads are checked and walks bounded.
+// As Dolphin OS and Revolution OS lay out OSThread. Guest thread only. The list may be caught mid-update, so reads are
+// checked and walks bounded.
 #pragma once
 
 #include "gcrt/runtime.hpp"
@@ -12,7 +12,7 @@ constexpr std::uint32_t kActiveQueueHead = 0x800000DCu;   // __OSActiveThreadQue
 constexpr std::uint32_t kContextR1 = 0x004;               // OSContext.gpr[1]
 constexpr std::uint32_t kState = 0x2C8;
 constexpr std::uint32_t kPriority = 0x2D0;
-constexpr std::uint32_t kQueue = 0x2DC;                   // the queue it waits on
+constexpr std::uint32_t kQueue = 0x2DC;
 constexpr std::uint32_t kActiveNext = 0x2FC;              // linkActive.next
 constexpr std::uint32_t kSize = 0x318;
 constexpr std::uint16_t kWaiting = 4;                     // OS_THREAD_STATE_WAITING
@@ -29,7 +29,6 @@ void each_waiting(Fn&& fn) {
         if (read16(t + kState) == kWaiting) fn(t);
 }
 
-// The return address `depth` back-chain links above the thread's saved stack pointer, or 0.
 inline std::uint32_t return_address(std::uint32_t thread, int depth) {
     std::uint32_t sp = read32(thread + kContextR1);
     for (int d = 0; d < depth; ++d) {

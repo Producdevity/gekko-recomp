@@ -34,8 +34,6 @@ namespace {
 constexpr std::uint64_t kDspHz = 81000000;   // CPU clock / 6
 constexpr std::uint64_t kSliceNs = 250000;
 
-// Pairs mails in order, interrupts per render command, and DMAed words by address, in order. The CPU's mails are split
-// into commands as Luigi's Mansion's microcode reads them.
 class Comparison {
 public:
     explicit Comparison(std::FILE* out) : out_(out) {}
@@ -48,7 +46,6 @@ public:
             command();
             return;
         }
-        // Inside a frame command every mail starts the next sub-frame.
         if (syncs_left_) {
             --syncs_left_;
             ++frame(current_).syncs;
@@ -372,7 +369,6 @@ public:
         const u64 target = (now_ns() - origin_) * kDspHz / 1000000000ull;
         if (target <= cycles_) return;
         if (probing_) {
-            // One instruction per cycle, holding at a probe point the model has not reached.
             while (!hold_ && cycles_ < target) {
                 step();
                 if (probe_[core_.DSPState().pc] && ++lle_points_ > model_points_) hold_ = true;
@@ -440,7 +436,6 @@ public:
     }
     void model_interrupt() override { compare_->model_interrupt(); }
     void model_dma(u32 address, const u16* words, u32 count) override { compare_->model_dma(address, words, count); }
-    // Steps the LLE to the model's probe point, past guest time if needed; the model continues from its data memory.
     void model_checkpoint(u16* dram) override {
         if (!probing_) return;
         ++model_points_;

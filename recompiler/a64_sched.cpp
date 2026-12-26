@@ -1,5 +1,4 @@
-// List scheduling for the Cortex-A53, a two-wide in-order core. Latencies and issue resources follow LLVM's machine
-// model (AArch64SchedA53.td).
+// Latencies and issue resources follow LLVM's AArch64SchedA53.td.
 #include "a64_sched.hpp"
 
 #include <algorithm>
@@ -11,7 +10,7 @@ namespace {
 
 enum Unit : std::uint8_t { U_ALU, U_MAC, U_DIV, U_LDST, U_BR, U_FPALU, U_FPMDS, U_COUNT };
 constexpr std::uint8_t kUnitWidth[U_COUNT] = {2, 1, 1, 1, 1, 1, 1};
-// M_OTHER may alias every class but M_LIT; the others don't alias each other.
+// M_OTHER may alias every class but M_LIT.
 enum Cls : std::uint8_t { M_NONE, M_CTX, M_STACK, M_GUEST, M_LIT, M_OTHER };
 
 // X0-X30, 31 SP, 32-63 V0-V31, 64 NZCV
@@ -26,13 +25,12 @@ struct Info {
     bool int_result = false;    // forwarded early to ALU operands
     bool alu_read = false;
     bool term = false, barrier = false;
-    std::uint8_t mem = 0;       // 1 load, 2 store
+    std::uint8_t mem = 0;
     Cls cls = M_NONE;
     std::int32_t off = 0;
     std::int32_t size = 0;
     std::uint8_t base = 0;
-    std::uint8_t ref = 0;       // RefKind
-    // Bit position of each register field, and which of them name SIMD&FP registers.
+    std::uint8_t ref = 0;
     std::uint8_t nf = 0, fv = 0;
     std::array<std::uint8_t, 4> fs{};
 };
@@ -360,7 +358,6 @@ bool conflict(const Info& a, const Info& b) {
     return a.off < b.off + b.size && b.off < a.off + a.size;
 }
 
-// Cycle in which each register's value is complete, from the start of the next block.
 struct State {
     std::array<int, kRegs> ready{};
     std::array<bool, kRegs> int_result{};
@@ -371,7 +368,6 @@ template <typename F> void each_x(std::uint32_t m, F f) {
     while (m) { unsigned r = static_cast<unsigned>(__builtin_ctz(m)); m &= m - 1; f(r); }
 }
 
-// Cycles from p's issue until c, which reads reg, can issue.
 int latency(const Info& p, const Info& c, unsigned reg) {
     int l = p.lat;
     if (reg < kV && p.int_result) {
@@ -397,7 +393,6 @@ constexpr std::size_t kWindow = 256;
 
 class Block {
 public:
-    // st: register state before the block, then after it. order: original indices in their new order.
     void run(const Info* info, std::size_t n, State& st, std::vector<std::uint32_t>& order) {
         n_ = n;
         edges_.clear();
@@ -452,7 +447,6 @@ private:
             each_x(c.rv, [&](unsigned r) { read(kV + r); });
             if (c.rf) read(kNZCV);
             if (c.mem) {
-                // Accesses at disjoint offsets from the same host address are independent.
                 const int base = c.ref & kHostRef ? last[c.base] : -1;
                 for (const Mem& m : mems_) {
                     const Info& o = info[m.at];
@@ -492,7 +486,7 @@ private:
             if (!npred_[j]) add(j);
         std::array<int, U_COUNT> used{}, free_at{};
         int cycle = 0, slots = 2;
-        const std::size_t pinned = info[n_ - 1].term ? n_ - 1 : n_;   // a branch issues last
+        const std::size_t pinned = info[n_ - 1].term ? n_ - 1 : n_;
         while (order.size() < n_) {
             std::size_t best = n_, at = 0;
             for (std::size_t k = 0; k < avail.size(); ++k) {
@@ -584,14 +578,12 @@ constexpr Mask kAll = range(0, 30) | range(32, 63);
 constexpr Mask kCallUses = range(0, 8) | range(27, 30) | range(32, 39) | range(48, 55);
 constexpr Mask kCallClobbers = range(0, 18) | range(30, 30) | range(32, 39) | range(48, 63);
 constexpr Mask kExitUses = range(0, 8) | range(19, 30) | range(32, 55);
-// Registers whose block-local values may move, and the caller-saved ones they may move to.
 constexpr Mask kRenamed = range(12, 17) | range(60, 63);
 constexpr Mask kFree = range(0, 17) | range(32, 39) | range(48, 63);
 
 Mask reads(const Info& c) { return (c.rx & 0x7FFFFFFFull) | (Mask(c.rv) << 32); }
 Mask writes(const Info& c) { return (c.wx & 0x7FFFFFFFull) | (Mask(c.wv) << 32); }
 
-// With has_target, `after` includes the registers live at the branch's target.
 Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
     if (c.barrier) return kAll;
     if (is_call(w)) return (after & ~kCallClobbers & ~writes(c)) | kCallUses | reads(c);
@@ -599,7 +591,7 @@ Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
         if (((w >> 21) & 15) == 2) return kExitUses | reads(c);   // ret
         return kAll;                                               // br: tail jumps and tables
     }
-    if (c.term && !has_target) return (w & 0xFC000000u) == 0x14000000u ? kExitUses : kAll;   // tail branch
+    if (c.term && !has_target) return (w & 0xFC000000u) == 0x14000000u ? kExitUses : kAll;
     return (after & ~writes(c)) | reads(c);
 }
 
@@ -612,10 +604,8 @@ std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to
     return w;
 }
 
-// Reusing a temporary serialises independent instructions, so its value moves to a free register.
 void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after,
                   bool zero_mem) {
-    // Only a temporary written again after an earlier use can gain.
     Mask seen = 0;
     bool any = false;
     for (std::size_t j = 0; j < n && !any; ++j) {
@@ -638,7 +628,6 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
             m &= m - 1;
             const Mask bit = 1ull << r;
             if (last_ref[r] < 0) continue;
-            // The value lives until the next instruction that writes r without reading it.
             std::size_t last = j, k = j + 1;
             for (; k < n; ++k) {
                 const Mask rd = reads(info[k]), wr = writes(info[k]);
@@ -683,7 +672,7 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
 }
 
 struct Flow {
-    std::vector<std::size_t> start;   // each block's first instruction, then the code's end
+    std::vector<std::size_t> start;
     std::vector<std::uint32_t> block_of;
     std::vector<Mask> live_in, live_out;
     Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end, const std::vector<bool>& leader, const std::vector<int>& target);
@@ -703,7 +692,6 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
     for (std::size_t b = 0; b < blocks; ++b) {
         Mask k0 = 0, g0 = 0;
         for (std::size_t k = start[b + 1]; k-- > start[b];) {
-            // live_before is (after & ~K) | G for each instruction; K and G follow from two probes.
             const Mask g = live_before(code[k], info[k], 0, target[k] >= 0);
             const Mask keep = live_before(code[k], info[k], kAll, target[k] >= 0) & ~g;
             k0 |= ~keep & kAll;
@@ -730,8 +718,7 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
     }
 }
 
-// The producer writes the copy's register itself. MOV W and FMOV D clear the upper bits, so wider results don't
-// qualify.
+// MOV W and FMOV D clear the upper bits, so wider results don't qualify.
 bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::size_t start,
                std::size_t k, Mask live, bool zero_mem) {
     const auto w = code[k];
@@ -740,7 +727,7 @@ bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::s
     const unsigned dst = w & 31, src = (w >> (fp ? 5 : 16)) & 31;
     if (!fp && (src >= 27 || dst >= 27)) return false;
     const Mask from = reads(info[k]), to = writes(info[k]);
-    if (!(live & to)) return true;    // the copy itself is dead
+    if (!(live & to)) return true;
     if ((live & from) || from == to) return false;
     for (std::size_t j = k; j-- > start && k - j <= 12;) {
         const Info& p = info[j];
@@ -801,7 +788,6 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             const unsigned t = code[j] & 31, src = zero_mem ? ((code[j] >> 5) & 31) : ((code[j] >> 16) & 31);
             const std::uint32_t far = len == 2 ? code[j + 1] : 0;
             const Mask tbit = 1ull << t, sbit = 1ull << src;
-            // Returns end when the address is modified or leaves the region.
             auto last_use = [&](std::size_t k) {
                 std::size_t last = k + len - 1;
                 for (std::size_t q = k + len; q < e; ++q) {

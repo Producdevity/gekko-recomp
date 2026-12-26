@@ -1,4 +1,3 @@
-// Translates a Program into one relocatable AArch64 code image (gcbe/blob.h).
 #pragma once
 
 #include "emit.hpp"
@@ -12,15 +11,14 @@
 namespace gcbe {
 
 struct Options {
-    bool virtual_time = false;   // count loop back-edges as guest time
-    // An access that reaches a hardware register faults and is patched (gcbe_io_access). Off: each access that could is
-    // checked.
+    bool virtual_time = false;
+    // Hardware register accesses fault and are patched (gcbe_io_access). Off: each one is checked.
     bool io_faults = true;
-    bool discovered = false;     // functions found in the DOL
+    bool discovered = false;
     // Guest addresses are host addresses. Off: x28 holds the guest memory base.
     bool zero_mem = true;
-    // Sorted addresses a REL module's link rewrites. Their words are read from guest memory at run time, so the
-    // translation survives a new link.
+    // Addresses a REL module's link rewrites, sorted. Their words are read at run time, so the translation survives a
+    // new link.
     std::vector<std::uint32_t> sites;
 };
 

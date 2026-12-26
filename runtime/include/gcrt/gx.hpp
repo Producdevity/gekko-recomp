@@ -6,20 +6,18 @@
 
 namespace gcrt {
 
-// Takes the GP command stream: big-endian GX bytes in submission order.
+// Takes big-endian GX bytes in submission order.
 class GxBackend {
 public:
     virtual ~GxBackend() = default;
     virtual void feed(const std::uint8_t* bytes, std::size_t size) = 0;
     // The first call on the GX thread, when there is one.
     virtual void attach() {}
-    // x and y are EFB pixels.
     virtual std::uint32_t peek(bool depth, int x, int y) { (void)depth; (void)x; (void)y; return 0; }
     virtual void poke(bool depth, int x, int y, std::uint32_t value) { (void)depth; (void)x; (void)y; (void)value; }
     // EFB snapshots as of a draw-sync token (gx_token); -1 when none is available. On the backend's thread unless
     // noted.
     virtual int snapshot() { return -1; }
-    // Only the rectangle is read back ahead; reads elsewhere wait for the backend.
     virtual int snapshot(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; return snapshot(); }
     virtual void release_snapshot(int) {}
     // Any thread.
@@ -39,17 +37,14 @@ struct GxSyncStats {
 };
 const GxSyncStats& gx_sync_stats();
 
-// threaded: the backend runs on its own thread instead of the guest's.
 void gx_init(GxBackend*, bool threaded = false);
 void gx_draw_done();
 void gx_token(std::uint16_t token, bool interrupt);
 void gx_flush();
-// Waits until the backend has consumed everything.
 void gx_drain();
 bool gx_busy();
 // Runs a task on the backend's thread after the commands so far, without waiting for it.
 void gx_post(std::function<void()> task);
-// Waits for the task.
 void gx_call(const std::function<void()>& task);
 // Call before host DMA (disc, ARAM, audio, EXI) reads or writes guest RAM.
 void gx_before_dma(std::uint32_t physical, std::uint32_t size, bool write);

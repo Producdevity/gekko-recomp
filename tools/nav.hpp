@@ -44,7 +44,7 @@ inline float as_float(std::uint32_t w) {
 
 struct Expr {
     std::uint32_t base = 0;
-    std::vector<std::uint32_t> offsets;   // after each dereference
+    std::vector<std::uint32_t> offsets;
     int derefs = 0;
     char type = 'w';
     std::string text;
@@ -57,7 +57,6 @@ struct Expr {
             type = body[colon + 1];
             body = body.substr(0, colon);
         }
-        // [[A]+o1]+o2 has two dereferences.
         std::size_t i = 0;
         while (i < body.size() && body[i] == '[') ++derefs, ++i;
         char* end = nullptr;
@@ -77,7 +76,6 @@ struct Expr {
         }
         return *p == 0 && std::strchr("whbfsxt", type);
     }
-    // 0 when a pointer on the way is not in RAM.
     std::uint32_t address() const {
         std::uint32_t a = base;
         for (int d = 0; d < derefs; ++d) {
@@ -92,7 +90,7 @@ struct Expr {
         if (!ram_address(a, size())) return 0;
         return type == 'h' ? gcrt::read16(a) : type == 'b' ? gcrt::read8(a) : gcrt::read32(a);
     }
-    // v is a float's bits for type f. False when the address is not in RAM.
+    // v is a float's bits for type f.
     bool store(std::uint32_t v) const {
         std::uint32_t a = address();
         if (!ram_address(a, size())) return false;
@@ -109,7 +107,6 @@ struct Expr {
         default: return r;
         }
     }
-    // Up to 32 characters; line breaks become spaces.
     std::string read_text() const {
         std::string t;
         std::uint32_t a = address();
@@ -273,7 +270,6 @@ public:
     }
     void on_exit(Exit e) { exit_ = std::move(e); }
 
-    // For each controller read of port 1, at guest time `seconds`.
     void apply(double seconds, gcrt::PadState& pad) {
         if (seconds < last_call_) seconds = last_call_;
         Output out = decide(seconds);
@@ -299,22 +295,21 @@ private:
         std::string name;
         std::string op;
         double value = 0;
-        std::string text;   // for has / !has
+        std::string text;
     };
     struct Step {
         std::string kind, text, input_text;
-        Expr target;          // poke, setbits, clearbits
+        Expr target;
         std::uint32_t value = 0;
-        Output input, with;   // with: held for the whole step (goto, mash, tap)
+        Output input, with;
         std::vector<Term> cond;
         double seconds = 0, timeout = 0, every = 0.3, x = 0, z = 0, radius = 40;
         int times = 1;
         int line = 0;
         bool soft = false;   // limit: the step ends at the timeout instead of failing
-        std::vector<Term> unless;   // skipped when this holds as the step starts
+        std::vector<Term> unless;
     };
 
-    // Named as in gcrt::InputScript.
     struct ButtonName {
         const char* name;
         std::uint16_t bit;
@@ -551,7 +546,6 @@ private:
             std::printf("nav: step %zu %s %s\n", index_ + 1, steps_[index_].text.c_str(), state(seconds).c_str());
     }
 
-    // Stick direction k (0 = up, clockwise in eighths) as an input.
     static Output direction(int k) {
         static const std::uint8_t xs[8] = {128, 228, 228, 228, 128, 28, 28, 28};
         static const std::uint8_t ys[8] = {228, 228, 128, 28, 28, 28, 128, 228};
@@ -569,8 +563,6 @@ private:
     Output steer(const Step& s, double seconds) {
         double x = var(px_, seconds), z = var(pz_, seconds), facing = var(pa_, seconds);
         double dx = s.x - x, dz = s.z - z;
-        // Facing follows the stick through the camera: learn the camera's turn while the stick is held in one
-        // direction.
         if (held_ >= 0 && seconds - held_since_ > 0.25) {
             double expect = 32768 - held_ * 8192;
             double off = wrap(facing - expect);
@@ -613,7 +605,6 @@ private:
             }
             started_ = true;
             if (s.kind == "goto" && !pause_.empty() && holds(pause_, seconds)) {
-                // The step's clock stands still while paused.
                 step_start_ += seconds - last_call_;
                 moved_at_ += seconds - last_call_;
                 held_ = -1;
@@ -685,7 +676,6 @@ private:
         return none;
     }
 
-    // The entry's time lies between the previous read and this one, so GCRT_INPUT replays it at the same reads.
     void emit(double seconds, const Output& out) {
         if (!record_ || (have_last_ && out == last_out_)) return;
         double at = have_last_ ? (last_call_ + seconds) / 2 : seconds;

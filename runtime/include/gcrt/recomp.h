@@ -12,7 +12,6 @@
 extern "C" {
 #endif
 
-/* One guest thread's registers. Recompiled functions keep them in locals and synchronise at calls and returns. */
 typedef struct gc_ctx {
     uint32_t r[32];
     double f[32];      /* ps0 */
@@ -39,12 +38,11 @@ extern const unsigned long long gc_dol_hash;
 
 /* Guest address A is at gc_mem + A. */
 extern uint8_t* gc_mem;
-/* Nonzero when an interrupt, timer or device event may need attention. */
 extern volatile uint32_t gc_attn;
 extern uint32_t gc_sr[16];
 
-/* The write-gather pipe: stores to 0xCC008000 append big-endian bytes. The runtime takes complete 32-byte bursts at
-   GC_GATHER_BATCH bytes and before any other hardware access. */
+/* Stores to 0xCC008000 append big-endian bytes. The runtime takes complete 32-byte bursts at GC_GATHER_BATCH bytes
+   and before any other hardware access. */
 #define GC_GATHER_BATCH 256u
 /* The most bytes translated code stores before it updates fill. */
 #define GC_GATHER_RUN 72u
@@ -78,7 +76,6 @@ void gc_trap(gc_ctx*, uint32_t pc);
 void gc_illegal(gc_ctx*, uint32_t pc, uint32_t word);
 /* A REL module's branch to another module, read from its word at run time; translated code has set LR for bl. */
 void gc_call_site(gc_ctx*, uint32_t pc);
-/* Replacements of SDK functions (recompiler/natives.hpp). */
 void hle_Nop(gc_ctx*);
 void hle_PSMTXConcat(gc_ctx*);
 void hle_PSVECAdd(gc_ctx*);
@@ -106,8 +103,7 @@ void hle_AuxFxEnter(gc_ctx*, uint32_t);
 void hle_DrawPass(gc_ctx*);
 void hle_MapCapture(gc_ctx*);
 void gc_bad_return(uint32_t pc, uint32_t lr, uint32_t expected);
-/* For OSSaveContext and gcsetjmp call sites: gcrt_setjmp returns 0, then the nonzero value given to gcrt_longjmp,
-   which the call site takes as r3. */
+/* gcrt_setjmp returns 0, then the nonzero value given to gcrt_longjmp, which the call site takes as r3. */
 typedef struct gc_jmp { uint64_t words[22]; } gc_jmp;
 int gcrt_setjmp(gc_jmp*) __attribute__((returns_twice));
 void gcrt_longjmp(gc_jmp*, int value) __attribute__((noreturn));
@@ -124,7 +120,6 @@ void gc_io_write64(uint32_t, uint64_t);
 
 #define GC_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
-/* Loop back-edges. With GC_VIRTUAL_TIME each is a step of guest time. */
 #ifdef GC_VIRTUAL_TIME
 #define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn | (++gc_steps >= gc_step_deadline))) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
 #else
@@ -153,7 +148,7 @@ void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
 static inline int gc_is_io(uint32_t ea) { return (ea & 0x08000000u) != 0; }
 
 void gc_gather_burst(void);
-/* False when ea is not the gather pipe. Bytes past a completed burst open the next one. */
+/* Bytes past a completed burst open the next one. */
 static inline int gc_gather_store(uint32_t ea, uint64_t v, unsigned size) {
     uint32_t f = gc_gp.fill;
     if (ea != 0xCC008000u) return 0;

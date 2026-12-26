@@ -1,5 +1,4 @@
-// Memory as the system menu, the apploader and IOS leave it, after WiiBrew's Memory Map page. IOS is starlet::ios,
-// reached through Hollywood's IPC registers.
+// After WiiBrew's Memory Map page.
 #include "wii/wii.hpp"
 
 #include "gcrt/bytes.hpp"

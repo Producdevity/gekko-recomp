@@ -22,7 +22,6 @@ public:
     virtual void advance() = 0;
     virtual void write_mail_high(std::uint16_t) = 0;
     virtual void write_mail_low(std::uint16_t) = 0;
-    // With the valid bit.
     virtual std::uint32_t cpu_mailbox() = 0;
     // Reading the low half takes the mail.
     virtual std::uint16_t read_mail_high() = 0;
@@ -38,7 +37,6 @@ public:
     virtual void finish() = 0;
 };
 
-// Bits of the CPU's DSP control register that belong to the DSP.
 constexpr std::uint16_t kDspLleControlMask = 0x0C07;
 
 // nullptr when the ROM is missing.

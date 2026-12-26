@@ -28,7 +28,6 @@ endif()
 
 add_subdirectory(runtime)
 
-# For targets with SDL2 and Starlet's GLES renderer.
 option(GC_FRONTEND "Build the SDL2/GLES frontend" OFF)
 if(GC_FRONTEND)
     find_path(SDL2_INCLUDE_DIR SDL.h PATH_SUFFIXES SDL2 REQUIRED)
@@ -77,7 +76,6 @@ if(GC_GAME_DOL)
     target_link_libraries(gc-headless PRIVATE gc_game)
 endif()
 include(cmake/gcbe.cmake)
-# Lets the frontend translate the player's disc at first launch.
 if(GC_FRONTEND AND TARGET gcbe_loader)
     target_link_libraries(gcrt_frontend PUBLIC gcbe_modules)
     target_compile_definitions(gcrt_frontend PUBLIC GCRT_WITH_GCBE)
