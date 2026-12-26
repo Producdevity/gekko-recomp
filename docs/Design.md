@@ -37,6 +37,8 @@ and hash match an entry in `recompiler/natives.hpp` is replaced by runtime code.
 
   `exact` in the configuration writes back everything for one function. `gcbe` also skips registers
   whose value hasn't changed.
+  A callee can therefore save an older r14-r31 or f14-f31 in its stack frame than the console does.
+  Only code that reads its stack uninitialised can see that.
 - Branches inside a function become `goto`s. `bctr` goes through a `switch` over the data words that
   point into the function, then through the global function table.
 - Interrupts are delivered at the end of each loop iteration, after testing one flag. A loop that only
