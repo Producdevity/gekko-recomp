@@ -4761,6 +4761,8 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         }
         return r;
     };
+    std::size_t batch = 0;
+    std::vector<std::size_t> changed_in(count, 0);
     auto update = [&](std::size_t n) {
         if (sums[n].fixed) return;
         Summary v = vote(n);
@@ -4768,6 +4770,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         if (i == sums[n].in && o == sums[n].out) return;
         sums[n].in = i;
         sums[n].out = o;
+        changed_in[n] = batch;
         requeue(n);
         for (std::size_t u : users[n]) requeue(u);
     };
@@ -4776,24 +4779,29 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) sums[n].in = sums[n].out = r1;
     std::mutex failure;
-    auto analyse = [&](std::size_t n, bool& moved) {
-        Summary s;
-        std::vector<Site> here;
+    struct Analysis {
+        Summary own;
+        std::vector<Site> sites;
+    };
+    auto analyse = [&](std::size_t n, Analysis& out) {
         try {
-            Compiler c(program, functions[n], options, sums);
-            s = c.summarize(here);
+            out.own = Compiler(program, functions[n], options, sums).summarize(out.sites);
+            return true;
         } catch (const std::exception& e) {
             const std::lock_guard lock(failure);
             function_error(functions[n], e, error);
             return false;
         }
-        own[n].in = own[n].in | s.in;
-        own[n].out = own[n].out | s.out;
-        own[n].reads = s.reads;
-        own[n].writes_sda = s.writes_sda;
-        moved = here != sites[n];
-        sites[n] = std::move(here);
-        return true;
+    };
+    // Returns whether n's call sites changed.
+    auto commit = [&](std::size_t n, Analysis& from) {
+        own[n].in = own[n].in | from.own.in;
+        own[n].out = own[n].out | from.own.out;
+        own[n].reads = from.own.reads;
+        own[n].writes_sda = from.own.writes_sda;
+        const bool moved = from.sites != sites[n];
+        sites[n] = std::move(from.sites);
+        return moved;
     };
     auto callees = [&](std::size_t n) {
         std::vector<std::size_t> list;
@@ -4806,21 +4814,39 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     std::vector<std::size_t> open;
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) open.push_back(n);
-    if (!parallel(open.size(), [&](std::size_t k) { bool changed; return analyse(open[k], changed); },
-                  [&](std::size_t done) { if (progress) progress(done, total); }))
-        return false;
+    auto analyse_first = [&](std::size_t k) {
+        Analysis first;
+        if (!analyse(open[k], first)) return false;
+        commit(open[k], first);
+        return true;
+    };
+    if (!parallel(open.size(), analyse_first, [&](std::size_t done) { if (progress) progress(done, total); })) return false;
     for (std::size_t n : open)
         for (std::size_t c : callees(n)) users[c].push_back(n);
     for (std::size_t n = 0; n < count; ++n) update(n);
+    auto stale = [&](std::size_t n, const std::vector<Site>& calls) {
+        return changed_in[n] == batch ||
+               std::any_of(calls.begin(), calls.end(), [&](const Site& site) { return changed_in[site.callee] == batch; });
+    };
+    // The queue's front is analysed ahead in parallel and committed in order. An analysis whose inputs changed
+    // meanwhile is repeated, so the result does not depend on the number of threads.
+    constexpr std::size_t kAhead = 1024;
+    std::vector<Analysis> ahead(kAhead);
     while (!work.empty()) {
-        std::size_t n = work.front();
-        work.pop_front();
-        queued[n] = 0;
-        bool moved = false;
-        if (!analyse(n, moved)) return false;
-        update(n);
-        if (moved)
-            for (std::size_t c : callees(n)) update(c);
+        ++batch;
+        const auto size = static_cast<std::ptrdiff_t>(std::min(work.size(), kAhead));
+        const std::vector<std::size_t> front(work.begin(), work.begin() + size);
+        if (!parallel(front.size(), [&](std::size_t k) { return analyse(front[k], ahead[k]); }, {})) return false;
+        for (std::size_t k = 0; k < front.size(); ++k) {
+            const std::size_t n = front[k];
+            work.pop_front();
+            queued[n] = 0;
+            if (stale(n, ahead[k].sites) && !analyse(n, ahead[k])) return false;
+            const bool moved = commit(n, ahead[k]);
+            update(n);
+            if (moved)
+                for (std::size_t c : callees(n)) update(c);
+        }
     }
     for (std::size_t n = 0; n < count; ++n)
         if (!sums[n].fixed) {
