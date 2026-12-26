@@ -18,11 +18,14 @@ constexpr W kData = 0x80100000u;
 constexpr W kDataSize = 0x4000u;
 constexpr W kStack = 0x80180000u;
 constexpr W kStackLow = kStack - 0x1000u;
+constexpr W kFrame = 128;       // of the functions from nonleaf()
+constexpr W kSaveArea = 64;     // its upper part, which holds saved registers
 
 struct Function {
     W address = 0;
     bool leaf = true;
     std::vector<W> code;
+    bool helper = false;   // _savegpr_N and the like, which need r11
 };
 
 class Gen {
@@ -32,12 +35,23 @@ public:
     std::vector<Function> program(unsigned leaves, unsigned others, unsigned pipes) {
         std::vector<Function> fns;
         W at = kText;
+        for (const bool load : {false, true})
+            for (W r = kFirstSaved; r < 32; ++r) {
+                Function f;
+                f.address = helpers_[load][r - kFirstSaved] = at;
+                f.helper = true;
+                for (W s = r; s < 32; ++s) f.code.push_back(d(load ? 32 : 36, s, 11, -4 * static_cast<std::int32_t>(32 - s)));
+                f.code.push_back(0x4E800020u);
+                at += static_cast<W>(f.code.size() * 4);
+                fns.push_back(f);
+            }
+        const std::size_t first = fns.size();
         for (unsigned n = 0; n < leaves + others; ++n) {
             Function f;
             f.address = at;
             f.leaf = n < leaves;
             leaf_addresses_.clear();
-            for (unsigned k = 0; k < std::min(n, leaves); ++k) leaf_addresses_.push_back(fns[k].address);
+            for (unsigned k = 0; k < std::min(n, leaves); ++k) leaf_addresses_.push_back(fns[first + k].address);
             f.code = f.leaf ? leaf() : nonleaf(at);
             at += static_cast<W>(f.code.size() * 4);
             fns.push_back(f);
@@ -45,7 +59,7 @@ public:
         auto append = [&](std::vector<W> code, bool leaf) {
             const W start = at;
             at += static_cast<W>(code.size() * 4);
-            fns.push_back({start, leaf, std::move(code)});
+            fns.push_back({start, leaf, std::move(code), false});
             return start;
         };
         const W indirect = append({d(36, 1, 10, 16), d(14, 3, 3, simm()), d(32, 4, 1, 0), 0x4E800020}, true);
@@ -97,6 +111,8 @@ private:
     std::mt19937 rng_;
     std::vector<W> leaf_addresses_;
     W pipe_ = 0;
+    static constexpr W kFirstSaved = 20;
+    W helpers_[2][32 - kFirstSaved] = {};
 
     unsigned pick(unsigned n) { return static_cast<unsigned>(rng_() % n); }
     bool chance(unsigned percent) { return pick(100) < percent; }
@@ -472,20 +488,71 @@ private:
 
     W call_base_ = 0;
 
+    // The register saves and restores of a compiled function; some also read a saved value.
     std::vector<W> nonleaf(W at) {
         std::vector<W> c;
         call_base_ = at;
-        c.push_back(spr(339, 0, 8));           // mflr r0
-        c.push_back(d(36, 0, 1, 4));           // stw r0, 4(r1)
-        c.push_back(d(37, 1, 1, -64));         // stwu r1, -64(r1)
+        const std::int32_t frame = static_cast<std::int32_t>(kFrame);
+        const bool link_first = chance(50);
+        if (link_first) {
+            c.push_back(spr(339, 0, 8));           // mflr r0
+            c.push_back(d(36, 0, 1, 4));           // stw r0, 4(r1)
+        }
+        c.push_back(d(37, 1, 1, -frame));          // stwu r1, -frame(r1)
+        if (!link_first) {
+            c.push_back(spr(339, 0, 8));
+            c.push_back(d(36, 0, 1, frame + 4));
+        }
+        enum { NONE, EACH, MULTIPLE, HELPER };
+        const unsigned kind = pick(4), floats = pick(3);
+        const W first = kFirstSaved + pick(32 - kFirstSaved);
+        const std::int32_t top = frame - 8 * static_cast<std::int32_t>(floats), low = top - 4 * static_cast<std::int32_t>(32 - first);
+        auto float_slot = [&](W f) { return frame - 8 * static_cast<std::int32_t>(32 - f); };
+        auto call_helper = [&](bool load) {
+            c.push_back(d(14, 11, 1, top));
+            const W here = at + static_cast<W>(c.size() * 4);
+            c.push_back((18u << 26) | ((helpers_[load][first - kFirstSaved] - here) & 0x03FFFFFC) | 1);
+            c.push_back(d(14, 11, 0, static_cast<std::int32_t>(pick(0x40) * 4)));
+        };
+        const bool paired = chance(50);
+        for (W f = 32 - floats; f < 32; ++f) c.push_back(paired ? psq(60, f, float_slot(f)) : d(54, f, 1, float_slot(f)));
+        if (kind == EACH)
+            for (W r = 32; r-- > first;) c.push_back(d(36, r, 1, top - 4 * static_cast<std::int32_t>(32 - r)));
+        else if (kind == MULTIPLE) c.push_back(d(47, first, 1, low));
+        else if (kind == HELPER) call_helper(false);
         c.push_back(d(14, 9, 10, 0x800));
-        body(c, false, 8 + pick(24));
-        c.push_back(d(32, 0, 1, 68));          // lwz r0, 68(r1)
-        c.push_back(d(14, 1, 1, 64));          // addi r1, r1, 64
-        c.push_back(spr(467, 0, 8));           // mtlr r0
+        const unsigned length = 8 + pick(24);
+        body(c, false, length / 2);
+        if (chance(30)) {
+            const std::int32_t slot = kind != NONE ? low + 4 * static_cast<std::int32_t>(pick(32 - first)) : floats ? top : frame + 4;
+            if (chance(50)) {
+                c.push_back(d(32, 3, 1, slot));
+            } else {
+                c.push_back(d(14, 4, 1, slot - 8));
+                c.push_back(d(32, 3, 4, 8));
+                c.push_back(d(14, 4, 1, slot));
+                c.push_back(d(32, 4, 4, 0));
+            }
+        }
+        body(c, false, length - length / 2);
+        if (kind == HELPER) call_helper(true);
+        const bool link_early = chance(50);
+        if (link_early) c.push_back(d(32, 0, 1, frame + 4));
+        for (W f = 32 - floats; f < 32; ++f) {
+            if (paired) c.push_back(psq(56, f, float_slot(f)));
+            if (!paired || chance(50)) c.push_back(d(50, f, 1, float_slot(f)));
+        }
+        if (kind == EACH)
+            for (W r = 32; r-- > first;) c.push_back(d(32, r, 1, top - 4 * static_cast<std::int32_t>(32 - r)));
+        else if (kind == MULTIPLE) c.push_back(d(46, first, 1, low));
+        if (!link_early) c.push_back(d(32, 0, 1, frame + 4));
+        if (chance(50)) std::swap(c[c.size() - 1], c[c.size() - 2]);
+        c.push_back(spr(467, 0, 8));               // mtlr r0
+        c.push_back(d(14, 1, 1, frame));           // addi r1, r1, frame
         c.push_back(0x4E800020u);
         return c;
     }
+    static W psq(W op, W f, std::int32_t disp) { return (op << 26) | (f << 21) | (1u << 16) | (W(disp) & 0xFFF); }
 };
 
 inline std::vector<Function> program(std::uint32_t seed) { return Gen(seed).program(120, 280, 120); }

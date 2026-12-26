@@ -143,7 +143,10 @@ struct Summary {
 struct Site {
     std::size_t callee;
     VSet modified, demanded;
-    bool operator==(const Site& o) const { return callee == o.callee && modified == o.modified && demanded == o.demanded; }
+    bool returns = false;
+    bool operator==(const Site& o) const {
+        return callee == o.callee && modified == o.modified && demanded == o.demanded && returns == o.returns;
+    }
     bool operator!=(const Site& o) const { return !(*this == o); }
 };
 
@@ -195,6 +198,7 @@ public:
 
 private:
     void decode();
+    void inline_save_helpers();
     void schedule();
     void analyze();
     void liveness();
@@ -542,7 +546,7 @@ Effects effects(Op op, Insn i) {
     case Op::mfcr: e.gw = g(i.rd()); break;
     case Op::mtcrf: e.gr = g(i.rs()); break;
     case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
-    case Op::crnor: case Op::creqv:
+    case Op::crnor: case Op::creqv: case Op::dcbt: case Op::dcbtst:
         break;
     case Op::mfspr: if (i.spr() == 8 || i.spr() == 9) e.gw = g(i.rd()); else e.barrier = true; break;
     case Op::mtspr: if (i.spr() == 8 || i.spr() == 9) e.gr = g(i.rs()); else e.barrier = true; break;
@@ -627,7 +631,67 @@ void Compiler::decode() {
         ended_ = (op == Op::b && !i.lk()) ||
                  ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) || op == Op::rfi;
     }
+    if (!f_.exact) inline_save_helpers();
     find_io_regs();
+}
+
+// _savegpr_N calls become stmw. _restgpr_N and _restfpr_N calls before a return go: callers keep those registers on the
+// host.
+void Compiler::inline_save_helpers() {
+    auto label = [&](std::size_t k) { return k && label_pcs_.count(pcs_[k]); };
+    auto branch = [&](std::size_t k) { return ops_[k] == Op::b || ops_[k] == Op::bc || ops_[k] == Op::bclr || ops_[k] == Op::bcctr; };
+    auto target_of = [&](std::size_t k) { return insns_[k].aa() ? static_cast<std::uint32_t>(insns_[k].li()) : pcs_[k] + insns_[k].li(); };
+    auto returns = [&](std::size_t k) { return ops_[k] == Op::bclr && !insns_[k].lk() && (insns_[k].bo() & 0x14) == 0x14; };
+    // These access rN to r31 or fN to f31 below r11.
+    struct Helper { unsigned first = 0; bool load = false, fp = false; };
+    auto helper = [&](std::size_t k) {
+        Helper h;
+        if (ops_[k] != Op::b || !insns_[k].lk() || site(pcs_[k])) return h;
+        const gcr::Function* f = p_.function_at(target_of(k));
+        if (!f || !f->hle.empty() || !f->wrap.empty() || !f->entry.empty()) return h;
+        const Insn first{p_.image->read32(f->start)};
+        const Op op = gcr::decode(first);
+        const bool fp = op == Op::stfd || op == Op::lfd;
+        if (!fp && op != Op::stw && op != Op::lwz) return h;
+        std::uint32_t at = f->start;
+        for (unsigned r = first.rd(); r < 32; ++r, at += 4) {
+            const Insn i{at < f->end ? p_.image->read32(at) : 0};
+            if (gcr::decode(i) != op || i.rd() != r || i.ra() != 11 || i.simm() != (fp ? -8 : -4) * static_cast<int>(32 - r)) return h;
+        }
+        if (at >= f->end || p_.image->read32(at) != 0x4E800020u || first.rd() < 14) return h;
+        return Helper{first.rd(), op == Op::lwz || op == Op::lfd, fp};
+    };
+
+    // A later mflr could read the address that a helper call leaves in LR.
+    bool started = false, reads_link = false;
+    for (std::size_t k = 0; k < n_; ++k) {
+        started |= label(k) || branch(k);
+        reads_link |= started && ops_[k] == Op::mfspr && insns_[k].spr() == 8;
+    }
+    for (std::size_t k = 0; k < n_ && !reads_link; ++k) {
+        const Helper h = helper(k);
+        if (!h.first) continue;
+        if (!h.load) {
+            if (h.fp || !k || label(k) || ops_[k - 1] != Op::addi || insns_[k - 1].rd() != 11 || insns_[k - 1].ra() != 1) continue;
+            const std::int32_t at = insns_[k - 1].simm() - 4 * static_cast<std::int32_t>(32 - h.first);
+            ops_[k] = Op::stmw;
+            insns_[k].w = 47u << 26 | h.first << 21 | 1u << 16 | (static_cast<std::uint32_t>(at) & 0xFFFF);
+            continue;
+        }
+        for (std::size_t j = k + 1; j < n_ && !label(j); ++j) {
+            if (returns(j)) {
+                ops_[k] = Op::dcbt;
+                insns_[k].w = 0;
+                break;
+            }
+            const Helper next = helper(j);
+            if (next.first && next.load) continue;
+            const Op op = ops_[j];
+            if ((op == Op::lmw || op == Op::psq_l) && insns_[j].ra() < 14) continue;
+            const Effects e = effects(op, insns_[j]);
+            if (branch(j) || e.barrier || (h.fp ? e.fr : e.gr) >> h.first) break;
+        }
+    }
 }
 
 void Compiler::path(int target, unsigned flags, VSet uses, VSet defs, int callee) {
@@ -648,6 +712,8 @@ std::vector<VSet> Compiler::observed(bool callers, bool callee_reads) const {
         return callee_reads ? (s.in | s.reads) : s.in;
     };
     const VSet ret = callers ? (out_regs_ | ret_) : out_regs_;
+    VSet lr;
+    lr.add_i(V_LR);
     std::vector<VSet> o(n_ + 1);
     if (!ended_) {
         const int next = callee_at(f_.end);
@@ -673,6 +739,7 @@ std::vector<VSet> Compiler::observed(bool callers, bool callee_reads) const {
                 } else if (p.flags & (P_FLUSH | P_FLUSH_ALL)) {
                     u = VSet::all();
                 }
+                if (p.flags & P_LR_IMM) u = u - (d & lr);   // the call sets LR before the callee can read it
                 l |= u | (t - d);
             }
             VSet live = in.uses | (l - in.defs);
@@ -863,7 +930,8 @@ void Compiler::analyze() {
             if (p.callee >= 0) {
                 const Summary& s = sums_[static_cast<std::size_t>(p.callee)];
                 const VSet wanted = (p.flags & P_RELOAD) ? demand_[k + 1] : out_regs_;
-                sites_.push_back({static_cast<std::size_t>(p.callee), out & written_ & pass, wanted & pass_set(true)});
+                sites_.push_back({static_cast<std::size_t>(p.callee), out & written_ & pass, wanted & pass_set(true),
+                                  (p.flags & P_RELOAD) != 0});
                 if (!f_.exact) {
                     if (p.flags & P_RELOAD) {
                         const VSet keep = s.reads | s.in | seen[k + 1];
@@ -917,7 +985,7 @@ void Compiler::analyze() {
     end_uses_ = info_[n_].flush;
     if (next >= 0) {
         const Summary& s = sums_[static_cast<std::size_t>(next)];
-        sites_.push_back({static_cast<std::size_t>(next), dirty[n_] & written_ & pass, out_regs_});
+        sites_.push_back({static_cast<std::size_t>(next), dirty[n_] & written_ & pass, out_regs_, false});
         if (!f_.exact) info_[n_].flush = info_[n_].flush - s.in;
         end_uses_ = info_[n_].flush | s.in;
         if (reached[n_]) {
@@ -4283,6 +4351,7 @@ bool Compiler::pure(Op op, Insn i) const {
     case Op::ps_rsqrte: case Op::ps_msub: case Op::ps_madd: case Op::ps_nmsub: case Op::ps_nmadd: case Op::ps_cmpu0:
     case Op::ps_cmpo0: case Op::ps_neg: case Op::ps_cmpu1: case Op::ps_mr: case Op::ps_cmpo1: case Op::ps_nabs:
     case Op::ps_abs: case Op::ps_merge00: case Op::ps_merge01: case Op::ps_merge10: case Op::ps_merge11:
+    case Op::dcbt: case Op::dcbtst:
         return true;
     case Op::mfspr:
         return i.spr() == 1 || i.spr() == 8 || i.spr() == 9 || (i.spr() >= 912 && i.spr() <= 919);
@@ -4758,6 +4827,8 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
             sums[n].reads = own[n].reads;
             sums[n].writes_sda = own[n].writes_sda;
         }
+    VSet lr;
+    lr.add_i(V_LR);
     for (bool changed = true; changed;) {
         changed = false;
         for (std::size_t n = 0; n < count; ++n) {
@@ -4765,7 +4836,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
             VSet r = sums[n].reads;
             std::uint8_t w = sums[n].writes_sda;
             for (const Site& site : sites[n]) {
-                r |= sums[site.callee].reads;
+                r |= site.returns ? sums[site.callee].reads - lr : sums[site.callee].reads;   // the call sets LR
                 w |= sums[site.callee].writes_sda;
             }
             if (r != sums[n].reads || w != sums[n].writes_sda) {

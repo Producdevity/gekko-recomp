@@ -245,6 +245,7 @@ int main(int argc, char** argv) {
             std::printf("function %zu (%08x) missing\n", n, fns[n].address);
             return 1;
         }
+        if (fns[n].helper) continue;
         for (unsigned s = 0; s < states; ++s) {
             gc_ctx init{};
             init.mem = gc_mem;
