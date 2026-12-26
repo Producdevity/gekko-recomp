@@ -213,8 +213,17 @@ struct Backend final : GxBackend {
         decoder = std::make_unique<sg::Decoder>(memory, sink, limits, layout);
         sink.decoder = decoder.get();
     }
+    static void hash_stream(std::FILE* out, const std::uint8_t* bytes, std::size_t size) {
+        static std::uint64_t hash = 14695981039346656037ull, total = 0;
+        for (std::size_t n = 0; n < size; ++n) {
+            hash = (hash ^ bytes[n]) * 1099511628211ull;
+            if (++total % (1u << 20) == 0) std::fprintf(out, "%016llx\n", static_cast<unsigned long long>(hash));
+        }
+    }
     void feed(const std::uint8_t* bytes, std::size_t size) override {
         if (!decoder) make_decoder();
+        static std::FILE* const hashes = std::getenv("GCRT_GX_HASH") ? std::fopen(std::getenv("GCRT_GX_HASH"), "w") : nullptr;
+        if (hashes) hash_stream(hashes, bytes, size);
         stats.bytes += size;
         static const bool fine = std::getenv("GCRT_GX_FINE") != nullptr;
         if (fine) {

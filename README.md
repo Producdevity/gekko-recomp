@@ -64,6 +64,25 @@ python3 -I tools/triage.py --bin build/host --work /tmp/triage --seconds 120 gam
 The work folder gets each disc's translated code, log and saves, and the results in `triage.md`.
 Wii discs must be RVZ or WIA images.
 
+## Compare two builds
+
+A change to translated code can pass every test and still change a game. `tools/compare_runs.py` runs
+a game in virtual time with an old and a new host build, and compares main memory, the graphics
+stream and the audio:
+
+```sh
+python3 -I tools/compare_runs.py --old build/old --new build/host --work /tmp/compare \
+    --seconds 200 --saves card-folder --plan route.plan game.iso
+```
+
+- `--seconds` must end before the plan does. Memory is compared one second before that.
+- The old build runs twice. Memory that differs between those two runs is left out.
+- Every run starts with its own copy of `--saves`, or with none. A leftover save changes the run.
+- Differences in the graphics stream or the audio mean that the game behaves differently.
+- Memory outside the thread stacks can also differ harmlessly: an interrupt saves every register,
+  including those that hold nothing of use. Find out what each listed address is.
+- A run covers only the code that it reaches, so use several routes.
+
 ## Profile-guided optimization
 
 1. Build an instrumented frontend with

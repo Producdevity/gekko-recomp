@@ -5,6 +5,7 @@
 // GCRT_INPUT=SCRIPT (gcrt/input.hpp) or GCRT_NAV=PLAN (nav.hpp) drives port 1. On a Wii that is remote 1, upright or held as
 // GCRT_REMOTE=sideways says.
 // GCRT_WAV=FILE writes the audio as 16-bit stereo WAV.
+// GCRT_GX_HASH=FILE writes a running hash of the graphics stream, one line per MiB.
 // GCRT_SLOW_MS=MS adds guest time to each field in virtual time, as on a slower CPU.
 // GCBE_BLOB names the image of translated code; GCBE_PERFMAP=1 writes a perf map.
 // A virtual-time run that passes no field for 10 s of host time stops with the sampler's report (GCRT_SAMPLE).

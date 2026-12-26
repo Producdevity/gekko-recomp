@@ -80,4 +80,6 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME triage COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/triage_test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/../tools/triage.py")
+    add_test(NAME compare_runs COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/compare_runs_test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/compare_runs.py")
 endif()
