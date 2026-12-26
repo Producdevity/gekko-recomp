@@ -90,7 +90,10 @@ private:
         bool valid = true;
         bool complete = true;
         bool cond_return = false;
-        std::size_t found_from = 0, found_to = 0;
+        std::uint32_t reach = 0;   // the last address where a start could change this result
+        std::vector<std::pair<std::uint32_t, Found>> found;
+        std::vector<std::uint32_t> labels, table_words, crossed;
+        unsigned jump_tables = 0, unresolved_jumps = 0;
     };
     struct Regs {
         std::array<Value, 32> gpr{};
@@ -127,10 +130,7 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pointers_;
     std::vector<std::uint32_t> module_calls_;
 
-    std::set<std::uint32_t> table_words_;
-    std::vector<std::pair<std::uint32_t, Found>> found_;
-    std::vector<std::uint32_t> new_labels_, new_table_words_, crossed_;
-    DiscoveryStats round_;
+    std::set<std::uint32_t> changed_;   // where a start came, went or became strong since the last round
 
     std::uint32_t start_ = 0, limit_ = 0, epoch_ = 0;
     Extent cur_;
@@ -171,18 +171,22 @@ bool Discovery::add(std::uint32_t address, Found found) {
     if ((address & 3) || !image_.in_text(address) || rejected_.count(address)) return false;
     auto it = starts_.find(address);
     if (it != starts_.end()) {
-        if (strong(found) && !strong(it->second)) it->second = found;
+        if (strong(found) && !strong(it->second)) {
+            it->second = found;
+            changed_.insert(address);
+        }
         return false;
     }
     if (strong(found) && found != Found::entry && !follows_end(address) && !is_call(word(address - 4)))
         return false;
     if (!strong(found) && (labels_.count(address) || !follows_end(address))) return false;
     starts_[address] = found;
+    changed_.insert(address);
     return true;
 }
 
 void Discovery::code_ref(std::uint32_t address) {
-    if (!(address & 3) && image_.in_text(address)) found_.push_back({address, Found::code_ref});
+    if (!(address & 3) && image_.in_text(address)) cur_.found.push_back({address, Found::code_ref});
 }
 
 void Discovery::track(Insn i, Op op, Regs& r) {
@@ -271,7 +275,7 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
         case Op::bc: {
             std::uint32_t t = branch_target(i, op, pc);
             if (i.lk()) {
-                if (t != pc + 4 && image_.in_text(t)) found_.push_back({t, Found::call});
+                if (t != pc + 4 && image_.in_text(t)) cur_.found.push_back({t, Found::call});
                 clobber(r);
                 continue;
             }
@@ -302,7 +306,7 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
             }
             if (r.frame) {
                 // A tail call would have released the stack frame.
-                ++round_.unresolved_jumps;
+                ++cur_.unresolved_jumps;
                 cur_.complete = false;
                 continue;
             }
@@ -329,14 +333,15 @@ void Discovery::branch(std::uint32_t t, const Regs& r) {
 
 void Discovery::leave(std::uint32_t t, bool frame) {
     if (!image_.in_text(t)) return;
+    cur_.reach = std::max(cur_.reach, t);
     if (t >= limit_ && (frame || !starts_.count(t))) {
         auto first = starts_.find(limit_), last = starts_.upper_bound(t);
         if (first != starts_.end() && std::none_of(first, last, [](const auto& s) { return strong(s.second); })) {
-            for (auto it = first; it != last; ++it) crossed_.push_back(it->first);
+            for (auto it = first; it != last; ++it) cur_.crossed.push_back(it->first);
             return;
         }
     }
-    found_.push_back({t, Found::tail});
+    cur_.found.push_back({t, Found::tail});
 }
 
 // A tail call may cross zero padding or go to a frame setup.
@@ -369,10 +374,10 @@ bool Discovery::jump_table(const Regs& r) {
         cases.push_back(t);
     }
     if (cases.empty()) return false;
-    ++round_.jump_tables;
+    ++cur_.jump_tables;
     for (std::size_t n = 0; n < cases.size(); ++n) {
-        new_table_words_.push_back(table + 4 * static_cast<std::uint32_t>(n));
-        new_labels_.push_back(cases[n]);
+        cur_.table_words.push_back(table + 4 * static_cast<std::uint32_t>(n));
+        cur_.labels.push_back(cases[n]);
         // Cases past a later start show that start to be one of this function's labels.
         if (cases[n] < limit_) work_.push_back({cases[n], r});
     }
@@ -387,6 +392,7 @@ Discovery::Extent Discovery::analyze(std::uint32_t start) {
     if (next != starts_.end()) limit_ = std::min(limit_, next->first);
     cur_ = {};
     cur_.end = start;
+    cur_.reach = limit_;
     if (++epoch_ == 0) {
         std::fill(stamp_.begin(), stamp_.end(), 0);
         epoch_ = 1;
@@ -405,7 +411,7 @@ Discovery::Extent Discovery::analyze(std::uint32_t start) {
         if (nearest == later_.end()) break;
         std::uint32_t t = *nearest;
         later_.erase(nearest);
-        if (t >= cur_.end && beyond_end_is_tail(t)) found_.push_back({t, Found::tail});
+        if (t >= cur_.end && beyond_end_is_tail(t)) cur_.found.push_back({t, Found::tail});
         else work_.push_back({t, Regs{}});
     }
     // MWCC can leave unreachable words at a function's end: a nop after rfi, a branch back into the function, and a blr
@@ -428,7 +434,7 @@ Discovery::Extent Discovery::analyze(std::uint32_t start) {
         cur_.end = limit_;
         while (cur_.end > start + 4 && is_padding(word(cur_.end - 4))) cur_.end -= 4;
     }
-    return cur_;
+    return std::move(cur_);
 }
 
 std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
@@ -444,26 +450,21 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
     std::map<std::uint32_t, Extent> extents;
     for (;;) {
         ++stats.rounds;
-        round_ = {};
+        std::map<std::uint32_t, Extent> before = std::move(extents);
         extents.clear();
-        table_words_.clear();
-        found_.clear();
-        crossed_.clear();
-        std::set<std::uint32_t> labels;
+        const std::set<std::uint32_t> changes = std::move(changed_);
+        changed_.clear();
+        std::set<std::uint32_t> labels, table_words;
         for (const auto& [s, how] : starts_) {
-            const std::size_t found_mark = found_.size();
-            new_labels_.clear();
-            new_table_words_.clear();
-            Extent e = analyze(s);
-            if (!strong(how) && !e.valid) found_.resize(found_mark);
-            e.found_from = found_mark;
-            e.found_to = found_.size();
-            extents[s] = e;
+            auto old = before.find(s);
+            auto change = changes.lower_bound(s);
+            const bool keep = old != before.end() && (change == changes.end() || *change > old->second.reach);
+            const Extent& e = extents[s] = keep ? std::move(old->second) : analyze(s);
+            labels.insert(e.crossed.begin(), e.crossed.end());
             if (!e.valid && !strong(how)) continue;
-            labels.insert(new_labels_.begin(), new_labels_.end());
-            table_words_.insert(new_table_words_.begin(), new_table_words_.end());
+            labels.insert(e.labels.begin(), e.labels.end());
+            table_words.insert(e.table_words.begin(), e.table_words.end());
         }
-        labels.insert(crossed_.begin(), crossed_.end());
 
         std::vector<std::uint32_t> removed;
         std::set<std::uint32_t> suspect;
@@ -483,6 +484,7 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         }
         for (std::uint32_t a : removed) {
             starts_.erase(a);
+            changed_.insert(a);
             extents.erase(a);
         }
         labels_.insert(labels.begin(), labels.end());
@@ -490,10 +492,10 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         bool changed = !removed.empty();
         for (const auto& [s, e] : extents)
             if (!suspect.count(s))
-                for (std::size_t n = e.found_from; n < e.found_to; ++n) changed |= add(found_[n].first, found_[n].second);
+                for (const auto& [target, how] : e.found) changed |= add(target, how);
         if (with_pointers && removed.empty())
             for (const auto& [w, t] : pointers_)
-                if (!table_words_.count(w)) changed |= add(t, Found::pointer);
+                if (!table_words.count(w)) changed |= add(t, Found::pointer);
         for (auto it = extents.begin(); it != extents.end(); ++it) {
             const Extent& e = it->second;
             if (!e.complete || !e.valid || suspect.count(it->first)) continue;
@@ -516,8 +518,10 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
         if (with_pointers) break;
         with_pointers = true;
     }
-    stats.jump_tables = round_.jump_tables;
-    stats.unresolved_jumps = round_.unresolved_jumps;
+    for (const auto& [s, e] : extents) {
+        stats.jump_tables += e.jump_tables;
+        stats.unresolved_jumps += e.unresolved_jumps;
+    }
 
     std::vector<Discovered> out;
     out.reserve(starts_.size());
