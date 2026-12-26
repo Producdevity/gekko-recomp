@@ -972,8 +972,10 @@ std::string declarations(const Regs& u) {
 } // namespace
 
 std::string emit_function(const Program& program, const Function& function, EmitStats& stats) {
-    if (!function.hle.empty())
-        return fmt("void f_%08X(gc_ctx* c) { hle_%s(c); }\n", function.start, function.hle.c_str());
+    if (!function.hle.empty()) {
+        const std::string start = function.hle_takes_start ? fmt(", 0x%08Xu", function.start) : "";
+        return fmt("void f_%08X(gc_ctx* c) { hle_%s(c%s); }\n", function.start, function.hle.c_str(), start.c_str());
+    }
     if (!function.wrap.empty()) {
         Function inner = function;
         inner.wrap.clear();

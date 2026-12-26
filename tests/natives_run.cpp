@@ -10,7 +10,6 @@
 #include <limits>
 #include <map>
 #include <random>
-#include <set>
 #include <string>
 #include <utility>
 
@@ -196,10 +195,10 @@ void hle_PSVECCrossProduct(gc_ctx*);
 void hle_PSVECMag(gc_ctx*);
 void hle_WriteMTXPS4x3(gc_ctx*);
 void hle_WriteMTXPS3x3from3x4(gc_ctx*);
-void hle_VecNormalizeSafe(gc_ctx*);
+void hle_VecNormalizeSafe(gc_ctx*, uint32_t);
 void hle_NameHashFind(gc_ctx*);
 void hle_NameParamGet(gc_ctx*);
-void hle_FindEntryByKey(gc_ctx*);
+void hle_FindEntryByKey(gc_ctx*, uint32_t);
 void hle_sinf(gc_ctx*);
 void hle_cosf(gc_ctx*);
 void hle_sqrt(gc_ctx*);
@@ -331,12 +330,13 @@ int main(int argc, char** argv) {
     gcrt::cpu_init({gcbe_functions(p), gcbe_function_count(p), gcbe_dol_hash(p)});
     gcrt::write32(0x804D7EC0u, 0);
     gcrt::write32(0x804D7EC4u, 0x3F800000u);
+    const auto with_start = [](void (*f)(gc_ctx*, std::uint32_t)) { return reinterpret_cast<void (*)(gc_ctx*)>(f); };
     const std::map<std::string, void (*)(gc_ctx*)> impl = {
         {"PSMTXConcat", hle_PSMTXConcat}, {"PSVECAdd", hle_PSVECAdd}, {"PSVECSubtract", hle_PSVECSubtract},
         {"PSVECScale", hle_PSVECScale}, {"PSVECNormalize", hle_PSVECNormalize}, {"PSVECSquareMag", hle_PSVECSquareMag},
         {"PSVECCrossProduct", hle_PSVECCrossProduct}, {"PSVECMag", hle_PSVECMag}, {"WriteMTXPS4x3", hle_WriteMTXPS4x3},
-        {"WriteMTXPS3x3from3x4", hle_WriteMTXPS3x3from3x4}, {"VecNormalizeSafe", hle_VecNormalizeSafe},
-        {"NameHashFind", hle_NameHashFind}, {"NameParamGet", hle_NameParamGet}, {"FindEntryByKey", hle_FindEntryByKey},
+        {"WriteMTXPS3x3from3x4", hle_WriteMTXPS3x3from3x4}, {"VecNormalizeSafe", with_start(hle_VecNormalizeSafe)},
+        {"NameHashFind", hle_NameHashFind}, {"NameParamGet", hle_NameParamGet}, {"FindEntryByKey", with_start(hle_FindEntryByKey)},
         {"sinf", hle_sinf}, {"cosf", hle_cosf}, {"sqrt", hle_sqrt}, {"ReverbHiExp", hle_ReverbHiExp}};
 #ifdef GCBE_NATIVES_SMS_DOL
     if (!load_sunshine_data()) {
@@ -352,9 +352,6 @@ int main(int argc, char** argv) {
 #else
     const bool wii = false;
 #endif
-    // These leave the stack below r1 as it was, unlike the guest's code.
-    const std::set<std::string> kNoFrame = {"PSVECMag", "VecNormalizeSafe", "NameParamGet", "FindEntryByKey",
-                                           "sinf", "cosf", "sqrt", "ReverbHiExp"};
     unsigned total_failures = 0;
     for (const auto& n : gcr::natives()) {
         if (!n.address || n.support || (n.sunshine && !sunshine) || (n.wii && !wii)) continue;
@@ -382,7 +379,6 @@ int main(int argc, char** argv) {
 #ifdef GCBE_NATIVES_SMS_DOL
                 guest.r[2] = kSunshineSda2;
 #endif
-                guest.lr = 0x80001234u + 4 * (r % 16);
                 guest.f[1] = guest.ps1[1] = pick_angle(r);
             } else if (root) {
                 guest.r[13] = kArea + 0x8000;
@@ -422,7 +418,11 @@ int main(int argc, char** argv) {
                 float scale = pick_float();
                 guest.f[1] = guest.ps1[1] = scale;
             }
-            for (unsigned k = 14; k < 32; ++k) guest.f[k] = guest.ps1[k] = pick_float();
+            for (unsigned k = 14; k < 32; ++k) {
+                guest.f[k] = guest.ps1[k] = pick_float();
+                guest.r[k] = rng();
+            }
+            guest.lr = 0x80001234u + 4 * (r % 16);
             const std::uint32_t fill_at = (rng() % 25) * 8 + rng() % 8;
             static std::uint8_t saved[kAreaSize], translated[kAreaSize], frame[kFrame];
             std::memset(gcrt::host(kStack - kFrame), 0, kFrame);
@@ -441,16 +441,16 @@ int main(int argc, char** argv) {
             std::memset(gcrt::host(kStack - kFrame), 0, kFrame);
             gc_gp.fill = fill_at;
             std::memset(gc_gp.bytes, 0, sizeof gc_gp.bytes);
-            it->second(&native);
+            reinterpret_cast<void (*)(gc_ctx*, std::uint32_t)>(it->second)(&native, address);
             const bool fifo_same = fifo_translated.fill == gc_gp.fill &&
                                    same_words(fifo_translated.bytes, gc_gp.bytes, (gc_gp.fill + 3) & ~3u);
             bool saved_same = guest.r[1] == native.r[1];
             for (unsigned k = 13; k < 32; ++k) saved_same = saved_same && guest.r[k] == native.r[k];
-            const bool frame_same = kNoFrame.count(name) || std::memcmp(frame, gcrt::host(kStack - kFrame), kFrame) == 0;
+            const bool frame_same = same_words(frame, gcrt::host(kStack - kFrame), kFrame) &&
+                                    lr_translated == gcrt::read32(kStack + 4);
             const bool same = !frame_same ? false
                             : reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
                             : trig || root ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
-                                         lr_translated == native.lr && gcrt::read32(kStack + 4) == native.lr &&
                                          same_words(translated, gcrt::host(kArea), kAreaSize)
                                    : same_words(translated, gcrt::host(kArea), kAreaSize) && fifo_same &&
                               guest.r[3] == native.r[3] && guest.r[4] == native.r[4] && guest.r[1] == native.r[1] &&
@@ -458,6 +458,12 @@ int main(int argc, char** argv) {
                               same_double(guest.f[2], native.f[2]) && same_double(guest.ps1[2], native.ps1[2]);
             if (!same && ++failures <= 3) {
                 std::printf("%s mismatch, run %u\n", n.name, r);
+                for (std::uint32_t o = 0; o < kFrame; o += 4)
+                    if (std::memcmp(frame + o, gcrt::host(kStack - kFrame + o), 4)) {
+                        std::uint32_t t;
+                        std::memcpy(&t, frame + o, 4);
+                        std::printf("  r1-%u: translated %08x native %08x\n", kFrame - o, __builtin_bswap32(t), gcrt::read32(kStack - kFrame + o));
+                    }
                 for (std::uint32_t o = 0; o < kAreaSize; o += 4)
                     if (std::memcmp(translated + o, gcrt::host(kArea) + o, 4)) {
                         std::uint32_t t, h;

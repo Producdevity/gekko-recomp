@@ -93,7 +93,7 @@ if(GC_TESTS AND GC_NATIVES_DOL)
     add_custom_command(OUTPUT "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt"
         COMMAND gc-natives-gen "${GC_NATIVES_DOL}" "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt" ${gcbe_nat_games}
         DEPENDS gc-natives-gen "${GC_NATIVES_DOL}" ${GC_NATIVES_SMS_DOL} ${GC_NATIVES_WII_DOL})
-    gcbe_test_images("${gcbe_nat}/natives" gcbe_natives_image "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt" --no-natives)
+    gcbe_test_images("${gcbe_nat}/natives" gcbe_natives_image "${gcbe_nat}/natives.dol" "${gcbe_nat}/symbols.txt" --no-natives --exact)
     add_executable(gc-natives-test ${gcbe_root}/tests/natives_run.cpp)
     target_link_libraries(gc-natives-test PRIVATE gcbe_loader)
     if(GC_NATIVES_SMS_DOL)

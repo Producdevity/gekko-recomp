@@ -4422,6 +4422,7 @@ void Compiler::generate() {
     }
     if (!f_.hle.empty()) {
         a_.movx(0, kXC);
+        if (f_.hle_takes_start) a_.mov32(1, f_.start);
         load_import(kT0, "hle_" + f_.hle);
         a_.br(kT0);
         return;

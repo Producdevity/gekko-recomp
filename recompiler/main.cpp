@@ -77,11 +77,12 @@ int main(int argc, char** argv) {
         }
         std::set<std::string> hle;
         for (const auto& f : program.functions)
-            if (!f.hle.empty()) hle.insert(f.hle);
+            if (!f.hle.empty() && !f.hle_takes_start) hle.insert(f.hle);
         for (const auto& name : hle) h << "void hle_" << name << "(gc_ctx*);\n";
         std::set<std::string> entries;
         for (const auto& f : program.functions)
             if (!f.entry.empty()) entries.insert(f.entry);
+            else if (f.hle_takes_start) entries.insert(f.hle);
         for (const auto& name : entries) h << "void hle_" << name << "(gc_ctx*, uint32_t);\n";
         std::set<std::string> wraps;
         for (const auto& f : program.functions)

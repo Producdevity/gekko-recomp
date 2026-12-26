@@ -64,13 +64,19 @@ float ldf(std::uint32_t ea) { return gc_u2f(gc_ld32(gc_mem, ea)); }
 void stf(std::uint32_t ea, float v) { gc_st32(gc_mem, ea, gc_f2u(v)); }
 std::uint32_t ldw(std::uint32_t ea) { return gc_ld32(gc_mem, ea); }
 void stw(std::uint32_t ea, std::uint32_t v) { gc_st32(gc_mem, ea, v); }
+// Callers read a returned function's stack frame as uninitialised locals, so each function writes the guest's.
+std::uint32_t push_frame(std::uint32_t sp, std::uint32_t size, std::uint32_t lr) {
+    stw(sp + 4, lr);
+    stw(sp - size, sp);
+    return sp - size;
+}
 std::uint32_t fctiwz(float v) {
     if (std::isnan(v) || v < -2147483648.0f) return 0x80000000u;
     if (v >= 2147483648.0f) return 0x7FFFFFFFu;
     return static_cast<std::uint32_t>(static_cast<std::int32_t>(v));
 }
 
-// MSL's sinf and cosf (trigf.c) as Super Mario Sunshine compiles them. Callers observe only f1 and the LR save word.
+// MSL's sinf and cosf (trigf.c) as Super Mario Sunshine compiles them. Callers observe only f1 and the stack frame.
 constexpr std::uint32_t kFourOverPiM1 = 0x803E67C8u, kSinCosOnQuadrant = 0x803AB2C4u, kSinCosPoly = 0x803AB2E4u;
 double madds(double a, double c, double b) { return gc_rs(std::fma(a, c, b)); }
 double poly(unsigned i) { return lfs(kSinCosPoly + 4 * i); }
@@ -78,11 +84,16 @@ double quadrant(unsigned n, unsigned i) { return lfs(kSinCosOnQuadrant + 8 * n +
 struct Reduced { double fraction, square; unsigned n; bool small; };
 // x minus the nearest multiple of pi/2, scaled to the polynomials' range, and its quadrant.
 Reduced trig_reduce(gc_ctx* c) {
-    gc_st32(gc_mem, c->r[1] + 4, c->lr);
     const float stored = static_cast<float>(c->f[1]);
     const double x = stored, z = gc_rs(lfs(c->r[2] + 2696) * x), half = lfs(c->r[2] + 2700);
     const std::uint32_t n = gc_saturate_s32((gc_f2u(stored) & 0x80000000u) ? gc_rs(z - half) : gc_rs(half + z));
-    const double twice = gc_u2d(0x4330000000000000ull | ((n << 1) ^ 0x80000000u)) - gc_u2d(gc_ld64(gc_mem, c->r[2] + 2712));
+    const std::uint64_t converted = 0x4330000000000000ull | ((n << 1) ^ 0x80000000u);
+    const std::uint32_t sp = push_frame(c->r[1], 40, c->lr);
+    stf(sp + 8, stored);
+    gc_st64(gc_mem, sp + 16, converted);
+    stw(sp + 28, c->r[31]);
+    gc_st64(gc_mem, sp + 32, gc_d2u(c->f[31]));
+    const double twice = gc_u2d(converted) - gc_u2d(gc_ld64(gc_mem, c->r[2] + 2712));
     double f = gc_rs(x - gc_rs(twice));
     for (unsigned k = 0; k < 4; ++k) f = madds(lfs(kFourOverPiM1 + 4 * k), x, f);
     const bool small = std::fabs(f) < lfs(c->r[2] + 2704);
@@ -124,7 +135,9 @@ constexpr std::uint32_t kEdom = 33;
 // MSL's e_sqrt.c rounds to nearest too.
 void hle_sqrt(gc_ctx* c) {
     const double x = c->f[1];
-    const std::uint32_t errno_at = c->r[13] - 18072;
+    const std::uint32_t errno_at = c->r[13] - 18072, sp = c->r[1] - 32;
+    stw(sp, c->r[1]);
+    gc_st64(gc_mem, sp + 8, gc_d2u(x));
     if (!std::isfinite(x)) {
         gcrt::write32(errno_at, kEdom);
         c->f[1] = x * x + x;
@@ -133,6 +146,7 @@ void hle_sqrt(gc_ctx* c) {
         set_f1(c, lfs(kFloatNan));
     } else {
         c->f[1] = std::sqrt(x);
+        if (x != 0) gc_st64(gc_mem, sp + 16, gc_d2u(c->f[1]));
     }
 }
 
@@ -168,7 +182,6 @@ void hle_PSMTXConcat(gc_ctx* c) {
     store(ab + 32, r4);
     r5 = madds<1>(unit, a5, r5);
     store(ab + 40, r5);
-    // Callers read these saves later as uninitialised locals.
     const std::uint32_t frame = c->r[1] - 64;
     stw(frame, c->r[1]);
     gc_st64(gc_mem, frame + 8, gc_d2u(c->f[14]));
@@ -261,7 +274,8 @@ void hle_PSVECCrossProduct(gc_ctx* c) {
 }
 
 // Three Newton steps on frsqrte. f2 keeps the last step's scaled estimate.
-void hle_PSVECMag(gc_ctx* c) {
+static void vec_mag(gc_ctx* c, std::uint32_t caller_sp, std::uint32_t lr) {
+    const std::uint32_t sp = push_frame(caller_sp, 16, lr);
     hle_PSVECSquareMag(c);
     const double x = c->f[1];
     if (!(x > lfs(c->r[2] - 16752))) return;
@@ -272,7 +286,9 @@ void hle_PSVECMag(gc_ctx* c) {
     t = e * e; e = half * e; t = x * t; t = three - t; t = e * t; t = x * t;
     c->f[1] = c->ps1[1] = rs1(t);
     c->f[2] = e;
+    stf(sp + 12, static_cast<float>(c->f[1]));
 }
+void hle_PSVECMag(gc_ctx* c) { vec_mag(c, c->r[1], c->lr); }
 
 // The store the translated psq_st or stfs makes, so gather-pipe bursts split at the same bytes.
 static inline void store_fifo(std::uint32_t dst, std::uint64_t v, unsigned size) {
@@ -328,9 +344,11 @@ void hle_WriteMTXPS3x3from3x4(gc_ctx* c) {
 }
 
 // Luigi's Mansion. Elements are read and written one by one in the guest's order.
-void hle_VecNormalizeSafe(gc_ctx* c) {
-    const std::uint32_t src = c->r[3], dst = c->r[4];
-    hle_PSVECMag(c);
+void hle_VecNormalizeSafe(gc_ctx* c, std::uint32_t start) {
+    const std::uint32_t src = c->r[3], dst = c->r[4], sp = push_frame(c->r[1], 24, c->lr);
+    stw(sp + 20, c->r[31]);
+    stw(sp + 16, c->r[30]);
+    vec_mag(c, sp, start + 0x20);
     const double mag = c->f[1];
     if (mag < lfs(c->r[2] - 28548)) {
         const double zero = lfs(c->r[2] - 28544);
@@ -412,7 +430,10 @@ void hle_NameHashFind(gc_ctx* c) { name_hash_find(c); }
 // r3 = 0 when the name is absent. The table header holds the data base (+8) and record size (+12); the entry holds the
 // mask (+4), field offset (+8, 16 bits) and shift (+10, 8 bits). r4 is left with the masked word.
 void hle_NameParamGet(gc_ctx* c) {
-    const std::uint32_t set = c->r[3], record = c->r[4], out = c->r[6];
+    const std::uint32_t set = c->r[3], record = c->r[4], out = c->r[6], sp = push_frame(c->r[1], 56, c->lr);
+    stw(sp + 52, c->r[31]);
+    stw(sp + 48, c->r[30]);
+    stw(sp + 44, c->r[29]);
     c->r[4] = c->r[5];
     name_hash_find(c);
     if (static_cast<std::int32_t>(c->r[3]) < 0) {
@@ -432,11 +453,18 @@ void hle_NameParamGet(gc_ctx* c) {
 }
 
 // Inlines EntryRange, EntryRangeFrom and EntryKey. r4 is left with the table base.
-void hle_FindEntryByKey(gc_ctx* c) {
+void hle_FindEntryByKey(gc_ctx* c, std::uint32_t start) {
     constexpr std::uint32_t kEntries = 128, kUsed = 2;
     const std::uint32_t key = c->r[3];
     const std::uint32_t base = gc_ld32(gc_mem, gc_ld32(gc_mem, c->r[13] + 0xD00) + 8);
     const std::uint32_t first = base + 4, last = first + 16 * kEntries - 1;
+    const std::uint32_t sp = push_frame(c->r[1], 88, c->lr), range_sp = push_frame(sp, 40, start + 0x24);
+    stw(sp + 84, c->r[31]);
+    stw(sp + 80, c->r[30]);
+    stw(range_sp + 36, key);
+    for (const std::uint32_t at : {44u, 48u}) stw(sp + at, key);
+    for (const std::uint32_t at : {52u, 68u}) stw(sp + at, first);
+    for (const std::uint32_t at : {56u, 72u}) stw(sp + at, last + 1);
     const bool in_ram = !gc_is_io(first) && (first >> 27) == (last >> 27);
     std::uint32_t found = 0;
     for (std::uint32_t k = 0; k < kEntries; ++k) {
@@ -471,6 +499,12 @@ struct Line {
     std::uint32_t at, length;
     std::uint8_t* here() const { return base + 4 * at; }
     void step() { if (!(++at < length)) at = 0; }
+};
+
+// The results of the last sample, which the guest leaves in its stack frame.
+struct Tail {
+    float in[3], mixed[3];
+    std::uint32_t converted[3];
 };
 
 // For when every region it touches is plain RAM, none it writes overlaps another, and every index lies inside its line.
@@ -553,7 +587,7 @@ bool overlap(const Plan& a, const Plan& b) {
                 return true;
     return false;
 }
-void run(Plan& p) {
+Tail run(Plan& p) {
     std::uint8_t* const st = p.st;
     const float f1 = p.f1, f3 = p.f3, f4 = p.f4, f5 = p.f5, f6 = p.f6;
     // The lines are cold by the next call; fetching them up front measured 28% faster on the A53.
@@ -639,6 +673,7 @@ void run(Plan& p) {
         wrw(st + 4 * ch + 212, final_.at);
         for (unsigned k = 0; k < 3; ++k) taps_after[k] = t[k];
     }
+    Tail tail;
     for (unsigned sample = 0; sample < 96; ++sample) {
         const float l = out[0][sample], r = out[1][sample], s = out[2][sample];
         const float ol = l + (r + s) * f6, orr = r + (l + s) * f6, os = s + (l + r) * f6;
@@ -651,11 +686,24 @@ void run(Plan& p) {
             wrw(host(p.out_at[1] + at), fctiwz(orr * p.bus_level));
             wrw(host(p.out_at[2] + at), fctiwz(os * p.bus_level));
         }
+        if (sample == 95) {
+            const float level = p.bus_out ? p.bus_level : p.level;
+            tail = {{l, r, s}, {ol, orr, os}, {fctiwz(ol * level), fctiwz(orr * level), fctiwz(os * level)}};
+        }
     }
     for (unsigned k = 0; k < 3; ++k) wrw(st + 12 + 4 * k, taps_after[k]);
     if (p.predelay_length) wrw(st + 56, p.predelay[0].at);
     for (unsigned k = 0; k < 3; ++k) wrw(st + 104 + 4 * k, p.comb[0][k].at);
     for (unsigned k = 0; k < 2; ++k) wrw(st + 176 + 4 * k, p.allpass[0][k].at);
+    return tail;
+}
+void leave(std::uint32_t sp, const Tail& tail, bool bus_out) {
+    static constexpr std::uint32_t kLevel[] = {64, 56, 72}, kBusLevel[] = {72, 64, 56};
+    for (unsigned k = 0; k < 3; ++k) {
+        stf(sp + 20 + 4 * k, tail.in[k]);
+        stf(sp + 32 + 4 * k, tail.mixed[k]);
+        gc_st64(gc_mem, sp + (bus_out ? kBusLevel : kLevel)[k], 0xFFF8000000000000ull | tail.converted[k]);
+    }
 }
 
 // Each loop is joined before anything else may touch its regions: the DSP microcode's next memory access, the next
@@ -754,11 +802,12 @@ bool last_on_bus(const gc_ctx* c, std::uint32_t rv) {
 } // namespace reverb
 
 // AXFX's high-quality reverb callback: r3 = the L, R and S sample pointers, r4 = the state. Most calls take
-// reverb::run. The loop below keeps the guest's load and store order, so buffers may alias. The stack frame stays on
-// the host, except the bus-input pointers, which the guest reads uninitialised when the bus appears mid-call.
+// reverb::run. The loop below keeps the guest's load and store order, so buffers may alias. The guest reads
+// the bus-input pointers in its frame uninitialised when the bus appears mid-call. A call on the worker leaves the last
+// sample's results out of the frame: the stack is in use again by then.
 void hle_ReverbHiExp(gc_ctx* c) {
-    const std::uint32_t upd = c->r[3], rv = c->r[4], sp = c->r[1] - 112, r2 = c->r[2];
-    stw(c->r[1] + 4, c->lr);
+    const std::uint32_t upd = c->r[3], rv = c->r[4], sp = push_frame(c->r[1], 112, c->lr), r2 = c->r[2];
+    for (unsigned k = 25; k < 32; ++k) stw(sp + 84 + 4 * (k - 25), c->r[k]);
     reverb::Worker& w = reverb::Worker::get();
     if (w.pending.load(std::memory_order_acquire) && w.conflicts(rv, rv + 328, nullptr)) w.join();
     if (const std::uint32_t flag = ldw(rv + 268)) {
@@ -787,11 +836,17 @@ void hle_ReverbHiExp(gc_ctx* c) {
     if (reverb::Plan plan; reverb::plan(plan, rv, r2, aux, in, out, f1, f3, f4, f5, f6, magic)) {
         const bool pending = w.pending.load(std::memory_order_acquire);
         if (pending && w.conflicts(0, 0, &plan)) w.join();
+        for (unsigned k = 0; k < 3; ++k) {
+            stw(sp + 44 + 4 * k, aux[k] + 4 * 96);
+            if (bus_in) stw(sp + 8 + 4 * k, in[k] + 4 * 96);
+        }
         if (w.mode != reverb::Mode::sync && !plan.bus_in && !plan.bus_out && reverb::last_on_bus(c, rv)) w.submit(plan);
-        else reverb::run(plan);
+        else reverb::leave(sp, reverb::run(plan), plan.bus_out);
         return;
     }
     w.join();
+    reverb::Tail tail;
+    bool to_bus = false;
     for (unsigned sample = 0; sample < 96; ++sample) {
         float out[3];
         for (unsigned ch = 0; ch < 3; ++ch) {
@@ -872,7 +927,10 @@ void hle_ReverbHiExp(gc_ctx* c) {
         stw(lp, fctiwz(ol * ldf(rv + 320)));
         stw(rp, fctiwz(orr * ldf(rv + 320)));
         stw(sp_, fctiwz(os * ldf(rv + 320)));
-        if (ldw(rv + 316)) {
+        to_bus = ldw(rv + 316);
+        const float level = ldf(rv + (to_bus ? 324 : 320));
+        tail = {{l, r, s}, {ol, orr, os}, {fctiwz(ol * level), fctiwz(orr * level), fctiwz(os * level)}};
+        if (to_bus) {
             stw(r3, fctiwz(ol * ldf(rv + 324)));
             r3 += 4;
             stw(r5, fctiwz(orr * ldf(rv + 324)));
@@ -899,6 +957,11 @@ void hle_ReverbHiExp(gc_ctx* c) {
         step(rv + 176, rv + 184);
         step(rv + 180, rv + 188);
     }
+    for (unsigned k = 0; k < 3; ++k) {
+        stw(sp + 8 + 4 * k, in[k]);
+        stw(sp + 44 + 4 * k, aux[k]);
+    }
+    reverb::leave(sp, tail, to_bus);
 }
 
 void hle_ReverbJoin(gc_ctx*, std::uint32_t) { reverb::Worker::get().join(); }

@@ -32,6 +32,8 @@ struct Native {
     bool wii = false;
     // Not replaced: hle_<name>(c, start) runs at its entry, then its own code.
     bool entry = false;
+    // hle_<name>(c, start), for return addresses inside the original.
+    bool takes_start = false;
 };
 inline const std::vector<Native>& natives() {
     static const std::vector<Native> table = {
@@ -61,11 +63,13 @@ inline const std::vector<Native>& natives() {
         {"WriteMTXPS4x3", 13, 0x1d8ae6deb52ce135ull, 0x801FA0D8u},
         {"WriteMTXPS3x3from3x4", 13, 0xd7ee603c6fc9a035ull, 0x801FA10Cu},
         // Luigi's Mansion, down to EntryKey
-        {"VecNormalizeSafe", 33, 0x1774485574e4b210ull, 0x800781F8u, {{"PSVECMag", 0x16A4D8}, {"PSVECSquareMag", 0x16A4BC}}},
+        {"VecNormalizeSafe", 33, 0x1774485574e4b210ull, 0x800781F8u, {{"PSVECMag", 0x16A4D8}, {"PSVECSquareMag", 0x16A4BC}},
+         false, false, false, false, false, 0, false, false, true},
         {"NameHashFind", 35, 0x0a89ae810df9e534ull, 0x800BCD5Cu},
         {"NameParamGet", 39, 0xbb5fb9ed494d050full, 0x800BCA88u, {{"NameHashFind", 0x2D4}}},
         {"FindEntryByKey", 43, 0xcbd07d63414578a4ull, 0x80097F00u,
-         {{"EntryRange", 0x519E0}, {"EntryRangeFrom", 0x4DB00}, {"EntryKey", 0x51D5C}}},
+         {{"EntryRange", 0x519E0}, {"EntryRangeFrom", 0x4DB00}, {"EntryKey", 0x51D5C}},
+         false, false, false, false, false, 0, false, false, true},
         {"EntryRange", 13, 0xe59fbdc0b398ce33ull, 0x800E98E0u, {}, true},
         {"EntryRangeFrom", 5, 0x3cb617eefc8a3b09ull, 0x800E5A00u, {}, true},
         {"EntryKey", 7, 0xd36f356ba97bc390ull, 0x800E9C5Cu, {}, true},

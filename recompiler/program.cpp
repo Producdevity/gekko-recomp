@@ -127,6 +127,7 @@ bool build_program(const Image& image, const std::vector<FunctionSymbol>& symbol
         if (auto h = config.hle.find(f.start); h != config.hle.end()) f.hle = h->second;
         else if (const Native* nat = options.natives ? native_for(image, f.start, f.end) : nullptr) {
             f.hle = nat->name;
+            f.hle_takes_start = nat->takes_start;
             if (nat->save_context) program.save_context.insert(f.start);
         }
         if (const Native* nat = options.natives && f.hle.empty() ? entry_for(image, f.start, f.end) : nullptr)
