@@ -49,7 +49,7 @@ inline const std::vector<Native>& natives() {
         {"Nop", 13, 0x93f4315b682f48c5ull},   // icbi, sync, isync
         // RealMode (OSInit)
         {"Nop", 6, 0xd627d276e5f441cdull},
-        {"PSMTXConcat", 51, 0xe1920cf46b2e6ba9ull, 0x801E1C00u},
+        {"PSMTXConcat", 51, 0xdb56846e3ee4c5f4ull, 0x801E1C00u, {}, false, false, true},
         {"PSVECAdd", 9, 0x4e12e953c55ebcc6ull, 0x801E2604u},
         {"PSVECSubtract", 9, 0xc512e4a523a86756ull, 0x801E2628u},
         {"PSVECScale", 8, 0x526a2ed552021b9dull, 0x801E264Cu},

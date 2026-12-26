@@ -168,6 +168,12 @@ void hle_PSMTXConcat(gc_ctx* c) {
     store(ab + 32, r4);
     r5 = madds<1>(unit, a5, r5);
     store(ab + 40, r5);
+    // Callers read these saves later as uninitialised locals.
+    const std::uint32_t frame = c->r[1] - 64;
+    stw(frame, c->r[1]);
+    gc_st64(gc_mem, frame + 8, gc_d2u(c->f[14]));
+    gc_st64(gc_mem, frame + 16, gc_d2u(c->f[15]));
+    gc_st64(gc_mem, frame + 40, gc_d2u(c->f[31]));
     c->f[1] = vgetq_lane_f64(a1, 0);
     c->ps1[1] = vgetq_lane_f64(a1, 1);
     c->f[2] = vgetq_lane_f64(r4, 0);

@@ -10,6 +10,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -72,7 +73,7 @@ bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size
 
 constexpr std::uint32_t kArea = 0x80300000u, kA = 0x80300000u, kB = 0x80300100u,
                         kOut = 0x80300200u, kTable = 0x80301000u, kName = 0x80302000u, kData = 0x80303000u,
-                        kSda2 = 0x80310000u, kStack = 0x80380000u;
+                        kSda2 = 0x80310000u, kStack = 0x80380000u, kFrame = 256;
 constexpr std::uint32_t kAreaSize = 0x10000;
 constexpr std::uint32_t kFifo = 0xCC008000u;
 
@@ -351,6 +352,9 @@ int main(int argc, char** argv) {
 #else
     const bool wii = false;
 #endif
+    // These leave the stack below r1 as it was, unlike the guest's code.
+    const std::set<std::string> kNoFrame = {"PSVECMag", "VecNormalizeSafe", "NameParamGet", "FindEntryByKey",
+                                           "sinf", "cosf", "sqrt", "ReverbHiExp"};
     unsigned total_failures = 0;
     for (const auto& n : gcr::natives()) {
         if (!n.address || n.support || (n.sunshine && !sunshine) || (n.wii && !wii)) continue;
@@ -418,8 +422,10 @@ int main(int argc, char** argv) {
                 float scale = pick_float();
                 guest.f[1] = guest.ps1[1] = scale;
             }
+            for (unsigned k = 14; k < 32; ++k) guest.f[k] = guest.ps1[k] = pick_float();
             const std::uint32_t fill_at = (rng() % 25) * 8 + rng() % 8;
-            static std::uint8_t saved[kAreaSize], translated[kAreaSize];
+            static std::uint8_t saved[kAreaSize], translated[kAreaSize], frame[kFrame];
+            std::memset(gcrt::host(kStack - kFrame), 0, kFrame);
             std::memcpy(saved, gcrt::host(kArea), kAreaSize);
             gc_ctx native = guest;
             gc_gp.fill = fill_at;
@@ -431,6 +437,8 @@ int main(int argc, char** argv) {
             gc_gather fifo_translated = gc_gp;
             std::memcpy(translated, gcrt::host(kArea), kAreaSize);
             std::memcpy(gcrt::host(kArea), saved, kAreaSize);
+            std::memcpy(frame, gcrt::host(kStack - kFrame), kFrame);
+            std::memset(gcrt::host(kStack - kFrame), 0, kFrame);
             gc_gp.fill = fill_at;
             std::memset(gc_gp.bytes, 0, sizeof gc_gp.bytes);
             it->second(&native);
@@ -438,7 +446,9 @@ int main(int argc, char** argv) {
                                    same_words(fifo_translated.bytes, gc_gp.bytes, (gc_gp.fill + 3) & ~3u);
             bool saved_same = guest.r[1] == native.r[1];
             for (unsigned k = 13; k < 32; ++k) saved_same = saved_same && guest.r[k] == native.r[k];
-            const bool same = reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
+            const bool frame_same = kNoFrame.count(name) || std::memcmp(frame, gcrt::host(kStack - kFrame), kFrame) == 0;
+            const bool same = !frame_same ? false
+                            : reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
                             : trig || root ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
                                          lr_translated == native.lr && gcrt::read32(kStack + 4) == native.lr &&
                                          same_words(translated, gcrt::host(kArea), kAreaSize)
