@@ -7,7 +7,7 @@
 #define GCBE_MAGIC 0x45424347u /* "GCBE" */
 #define GCBE_VERSION 1u
 /* Bump whenever generated code changes: images from another translator are translated again. */
-#define GCBE_TRANSLATOR 45u
+#define GCBE_TRANSLATOR 46u
 
 /* ZERO_MEM: guest addresses are host addresses (gcrt::memory_zero_based). */
 enum { GCBE_FLAG_VIRTUAL_TIME = 1u, GCBE_FLAG_DISCOVERED = 2u, GCBE_FLAG_ZERO_MEM = 4u };

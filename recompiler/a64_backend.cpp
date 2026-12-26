@@ -181,6 +181,7 @@ struct Info {
     bool store_lr = true;
     VSet so_copies;
     bool from_flags = false;
+    int cr_bit = -1;   // copied by an rlwinm through mfcr
     bool saves = false;
     bool falls = true;
     std::vector<Path> paths;
@@ -435,6 +436,7 @@ private:
         return !site_ && ra != 0 && constant(ra, base) && base + static_cast<std::uint32_t>(d) == 0xCC008000u;
     }
     void emit_arith(Insn i, Op op);
+    int copied_cr_bit(Insn i) const;
     void emit_rotate(Insn i, Op op);
     void emit_fp(std::uint32_t pc, Insn i, Op op);
     void emit_ps(Insn i, Op op);
@@ -2805,8 +2807,30 @@ void Compiler::emit_arith(Insn i, Op op) {
     if (i.rcbit()) { iscr_ = 0; record(ri(V_R + d)); }
 }
 
+int Compiler::copied_cr_bit(Insn i) const {
+    if (i.mb() != i.me() || i.rcbit()) return -1;
+    const unsigned bit = (i.me() + i.sh()) % 32;
+    for (std::size_t j = k_; j-- > 0;) {
+        if (label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(j + 1)) || !info_[j].paths.empty()) return -1;
+        if (ops_[j] == Op::mfcr && insns_[j].rd() == i.rs()) return static_cast<int>(bit);
+        if (info_[j].defs.has_i(V_R + i.rs()) || info_[j].defs.has_i(V_CR + bit)) return -1;
+    }
+    return -1;
+}
+
 void Compiler::emit_rotate(Insn i, Op op) {
     unsigned s = i.rs(), a = i.ra(), sh = i.sh(), mb = i.mb(), me = i.me();
+    if (op == Op::rlwinm) {
+        if (analyzing_) cur().cr_bit = copied_cr_bit(i);
+        if (cur().cr_bit >= 0) {
+            unsigned x = ri(V_CR + static_cast<unsigned>(cur().cr_bit));
+            unsigned r = wi(V_R + a);
+            if (me != 31) a_.lsl_imm(r, x, 31 - me);
+            else if (r != x) a_.mov(r, x);
+            ci(V_R + a, r);
+            return;
+        }
+    }
     std::uint32_t m = gcr::rotate_mask(mb, me);
     bool full = m == 0xFFFFFFFFu;
     bool flags = false;

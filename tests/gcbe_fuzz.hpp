@@ -434,6 +434,14 @@ private:
                 for (W f = 3; f <= 8; ++f) c.push_back((4u << 26) | (f << 21) | ((14 + pick(18)) << 11) | (72u << 1));
                 c.push_back(single_op(cs, cs, 1, 2));
                 fp_consume(c, cs, 1, leaf);
+            } else if (kind < 45) {
+                const W r = dreg(), bit = pick(32), shift = pick(32), field = (bit + shift) % 32 / 4;
+                auto compare = [&] { c.push_back(x(field << 2, sreg(), sreg(), chance(50) ? 0 : 32)); };
+                compare();
+                c.push_back(x(r, 0, 0, 19));                                            // mfcr
+                if (chance(30)) compare();
+                if (chance(30)) c.push_back(one(leaf));
+                c.push_back(m(21, r, chance(50) ? r : dreg(), shift, bit, bit, chance(20)));   // rlwinm keeping one bit
             } else {
                 c.push_back(one(leaf));
             }
