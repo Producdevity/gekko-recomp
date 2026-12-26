@@ -10,7 +10,6 @@ namespace gcrt {
 
 // Runs on the guest thread at each display interrupt: the top field's physical address and a running field count.
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
-// retrace_wait: BootOptions::retrace_wait.
 void vi_init(RetraceHook, std::uint32_t retrace_wait = 0);
 void vi_guest_idle();   // delivers a held retrace if the guest has come to wait for it
 
@@ -31,7 +30,6 @@ using RemoteSource = std::function<RemoteState(int remote)>;
 enum class RemoteHold { upright, sideways };
 RemoteState remote_from_pad(const PadState&, RemoteHold);
 
-// di_open opens the disc image, di_init maps the drive's registers.
 bool di_open(const std::string& image_path, std::string& error);
 void di_init();
 bool disc_read(std::uint64_t offset, void* destination, std::size_t size);

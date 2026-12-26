@@ -139,7 +139,6 @@ void arrived() {
     reap(f);
 }
 
-// Replaces the resume point at key.
 Resume& bind(std::uint32_t key) {
     Resume& r = resumes[key];
     Fiber* old = r.fiber;
@@ -245,7 +244,6 @@ __attribute__((noinline)) void deliver(gc_ctx* c, std::uint32_t exception) {
     }
 }
 
-// True if any interrupt was taken.
 bool deliver_pending(gc_ctx* c) {
     if (!(gc_msr & MSR_EE) || !interrupt_check.exchange(false, std::memory_order_acq_rel)) return false;
     bool any = false;
@@ -491,7 +489,6 @@ __attribute__((noinline)) void gc_safepoint(gc_ctx* c) {
 __attribute__((noinline)) void gc_spin(gc_ctx* c) {
     gc_attn = 0;
     c->attn = 0;
-    // Lets the GP catch up with everything submitted so far.
     gx_flush();
     run_events();
     vi_guest_idle();

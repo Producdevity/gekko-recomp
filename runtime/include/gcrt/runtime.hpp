@@ -62,7 +62,6 @@ std::uint8_t* aram();
 void log(const char* format, ...);
 extern int verbosity;
 
-// The host's monotonic clock, or virtual time.
 std::uint64_t now_ns();
 // Guest time counted in loop back-edges, for deterministic runs (GCRT_VIRTUAL_TIME).
 extern bool virtual_time;

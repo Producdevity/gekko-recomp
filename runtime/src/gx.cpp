@@ -79,7 +79,6 @@ bool has_draw_done(const std::uint8_t* bytes, std::size_t size) {
     return false;
 }
 
-// The GX thread.
 struct Worker {
     struct Item {
         std::vector<std::uint8_t> bytes;

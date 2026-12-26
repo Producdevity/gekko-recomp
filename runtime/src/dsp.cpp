@@ -78,7 +78,6 @@ std::thread::id mail_thread;
 struct ModelDsp {
     starlet::dsp::Host* out = nullptr;
     bool booted = false, running = false;
-    // Code the CPU had it load, instead of the boot ROM.
     bool loaded_code = false;
     std::vector<std::uint32_t> boot_mails;
     std::unique_ptr<Microcode> ucode;
@@ -166,7 +165,6 @@ struct DspInterface final : Device {
     bool from_dsp_valid = false;
     std::uint32_t from_dsp_current = 0;
     ModelDsp model;
-    // Off when the LLE runs without the comparison.
     bool model_enabled = true;
     EventId ai_event = 0;
     AudioSink sink;

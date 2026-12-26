@@ -79,7 +79,6 @@ std::uint64_t process_cpu_ns() {
     return std::uint64_t(t.tv_sec) * 1000000000ull + std::uint64_t(t.tv_nsec);
 }
 
-// CPU time in the GX backend, on whichever thread runs it.
 std::atomic<std::uint64_t> gx_cpu_ns{0};
 
 #ifdef GCRT_PROFILE_GENERATE
@@ -115,8 +114,7 @@ std::string exe_dir() {
 }
 
 #ifdef PORT_HAS_OVERLAY
-// The settings menu and performance overlay. The mutex serializes its calls: events arrive on the thread that pumps SDL,
-// frames on Starlet's GL thread.
+// Events arrive on the thread that pumps SDL, frames on Starlet's GL thread; the mutex serializes them.
 namespace overlay {
 
 std::timed_mutex mutex;
@@ -131,7 +129,6 @@ std::function<void()> open_controllers;
 
 void* resolve(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
-// The settings are saved once, after the frame that closed the menu.
 void paused(std::uint32_t visible, void*) {
     if (!visible) save_pending = true;
 }
@@ -179,7 +176,6 @@ void init(const char* title, void (*on_ready)()) {
         shutdown_requested = true;
         std::unique_lock<std::mutex> wait(done_mutex);
         if (done_cv.wait_for(wait, std::chrono::milliseconds(300), [] { return done; })) return;
-        // No frame came in time: save the settings and leave the rest to the process exit.
         std::unique_lock<std::timed_mutex> lock(mutex, std::chrono::milliseconds(100));
         if (lock.owns_lock() && ready && spo_config_dirty()) spo_config_save();
     });
@@ -478,7 +474,6 @@ struct Audio {
 
 struct Pads {
     InputScript script;
-    // --nav PLAN: port 0 follows a route plan (tools/nav.hpp).
     gcnav::Controller nav;
     bool navigating = false;
     void (*adjust)(PadState&) = nullptr;
@@ -537,7 +532,6 @@ struct Pads {
         p.connected = true;
         open_controllers();
 #ifdef PORT_HAS_OVERLAY
-        // The menu owns the controller and keyboard while it is open or draining held buttons.
         if (overlay::captured()) return p;
 #endif
         static const starlet::host::GameCubeMapping layout = mapping();
@@ -602,7 +596,6 @@ void draw_progress(SDL_Window* window, double fraction) {
     SDL_GL_SwapWindow(window);
 }
 
-// Empty when the port ships none.
 std::string shipped_program_list() {
     const std::string list = exe_dir() + "programs.list";
     return access(list.c_str(), R_OK) == 0 ? list : std::string();
@@ -729,7 +722,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     double profile_from = 0;   // seconds before sampling starts
     bool profile_gx = false;   // sample the GX thread instead of the guest
     bool profile_gl = false;   // sample Starlet's GL submission thread
-    bool no_draw = false;      // decode GX without drawing
+    bool no_draw = false;
     unsigned draw_rate = game.draw_rate;
     Pads pads;
     pads.adjust = game.pad;
@@ -748,7 +741,6 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             std::string error;
             if (!pads.script.parse(value(), error)) fatal("%s", error.c_str());
         } else if (a == "--env") {
-            // For device launchers that pass only arguments.
             const std::string kv = value();
             const auto eq = kv.find('=');
             if (eq == std::string::npos) fatal("--env needs NAME=VALUE");

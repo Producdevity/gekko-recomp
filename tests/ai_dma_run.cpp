@@ -36,7 +36,6 @@ void run(double ms) {
     }
 }
 
-// The sound a player holds, in milliseconds.
 double queued = 0, queued_most = 0;
 std::uint64_t played_to = 0;
 void play() {
@@ -128,7 +127,6 @@ int main() {
     // A long load is not made up for in full.
     const double lost = missing(500, 1);
     check(lost > 430 && lost < 450, "sound lost to a 500 ms stall", lost);
-    // The second stall comes after the first is caught up, or before.
     constexpr double kStartMs = 36, kMaxLagMs = 60;
     for (const double apart : {500.0, 10.0}) {
         play();
