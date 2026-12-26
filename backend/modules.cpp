@@ -44,7 +44,6 @@ void fnv(std::uint64_t& h, std::uint32_t v) {
 
 // Relocation types (OSRel.h).
 constexpr std::uint8_t kAddr24 = 2, kAddr16 = 3, kAddr16Ha = 6, kRel24 = 10;
-constexpr std::uint8_t kNop = 201, kSection = 202, kEnd = 203;
 
 // OSLink may cut the import table down to the relocations still to be applied.
 void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8_t* sections, std::uint32_t count,
@@ -58,8 +57,8 @@ void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8
         std::uint32_t base = 0, end = 0, pos = 0;
         bool exec = false;
         std::uint32_t at = be32(imports + i + 4);
-        for (const std::uint8_t* r; (r = guest(at, 8)) && r[2] != kEnd; at += 8) {
-            if (r[2] == kSection) {
+        for (const std::uint8_t* r; (r = guest(at, 8)) && r[2] != kRelocEnd; at += 8) {
+            if (r[2] == kRelocSection) {
                 exec = false;
                 pos = 0;
                 if (r[3] < count) {
@@ -72,7 +71,7 @@ void read_sites(const GuestBytes& guest, const std::uint8_t* h, const std::uint8
             }
             pos += std::uint32_t(r[0]) << 8 | r[1];
             const std::uint32_t site = (base + pos) & ~3u;
-            if (r[2] == kNop || !exec || site + 4 > end) continue;
+            if (r[2] == kRelocNop || !exec || site + 4 > end) continue;
             if (r[2] == kRel24 || r[2] == kAddr24) module.sites.push_back({site, true});
             else if (r[2] >= kAddr16 && r[2] <= kAddr16Ha) module.sites.push_back({site, false});
         }
@@ -226,34 +225,39 @@ const std::uint8_t* guest_ram(std::uint32_t address, std::uint32_t size) {
     return gcrt::host(address);
 }
 
-gcbe_program* translate_module(const Module& module, std::uint64_t key) {
-    if (auto it = mapped.find(key); it != mapped.end()) return it->second;
-    std::string error;
+bool cache_module(const GuestBytes& guest, const Module& module, std::uint64_t key, const Progress& progress,
+                  std::string& path, std::string& error) {
     std::vector<std::uint8_t> dol;
-    if (!module_dol(guest_ram, module, dol, error)) gcrt::fatal("%s", error.c_str());
+    if (!module_dol(guest, module, dol, error)) return false;
     std::uint8_t sha[20];
     sha1(dol.data(), dol.size(), sha);
     char name[64];
     std::snprintf(name, sizeof name, "/module-%u-%016llx.gcbe", module.id, static_cast<unsigned long long>(key));
-    const std::string path = cache_dir + name;
+    path = cache_dir + name;
     const std::uint32_t flags = GCBE_FLAG_DISCOVERED | (gcrt::virtual_time ? GCBE_FLAG_VIRTUAL_TIME : 0);
-    if (!gcbe_cache_valid(path.c_str(), sha, flags)) {
-        Request request;
-        request.dol_bytes = std::move(dol);
-        request.out = path;
-        request.options.virtual_time = gcrt::virtual_time;
-        request.options.zero_mem = gcrt::memory_zero_based();
-        for (const auto& site : module.sites) request.options.sites.push_back(site.address);
-        for (std::uint32_t entry : {module.epilog, module.unresolved})
-            if (entry) request.module_entries.push_back({entry, true});
-        Stats stats;
-        const auto start = std::chrono::steady_clock::now();
-        if (!translate_files(request, stats, [](std::size_t, std::size_t) {}, error))
-            gcrt::fatal("module %u at %08x: %s", module.id, module.info, error.c_str());
-        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
-        gcrt::log("gcbe: module %u at %08x: translated %zu functions in %.2f s\n", module.id, module.info, stats.functions,
-                  took.count());
-    }
+    if (gcbe_cache_valid(path.c_str(), sha, flags)) return true;
+    Request request;
+    request.dol_bytes = std::move(dol);
+    request.out = path;
+    request.options.virtual_time = gcrt::virtual_time;
+    request.options.zero_mem = gcrt::memory_zero_based();
+    for (const auto& site : module.sites) request.options.sites.push_back(site.address);
+    for (std::uint32_t entry : {module.epilog, module.unresolved})
+        if (entry) request.module_entries.push_back({entry, true});
+    Stats stats;
+    const auto start = std::chrono::steady_clock::now();
+    if (!translate_files(request, stats, progress, error)) return false;
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    gcrt::log("gcbe: module %u at %08x: translated %zu functions in %.2f s\n", module.id, module.info, stats.functions,
+              took.count());
+    return true;
+}
+
+gcbe_program* translate_module(const Module& module, std::uint64_t key) {
+    if (auto it = mapped.find(key); it != mapped.end()) return it->second;
+    std::string path, error;
+    if (!cache_module(guest_ram, module, key, {}, path, error))
+        gcrt::fatal("module %u at %08x: %s", module.id, module.info, error.c_str());
     char message[256];
     gcbe_program* program = gcbe_load(path.c_str(), message, sizeof message);
     if (!program) gcrt::fatal("module %u at %08x: %s", module.id, module.info, message);
@@ -304,6 +308,24 @@ void enable_module_translation(const std::string& dir) {
     if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) gcrt::fatal("cannot create %s: %s", dir.c_str(), std::strerror(errno));
     cache_dir = dir;
     gcrt::set_module_sync(sync);
+}
+
+bool prepare_modules(const std::vector<PlacedModule>& modules, const std::function<void(double)>& progress,
+                     std::string& error) {
+    ModuleLinker linker;
+    const GuestBytes guest = [&](std::uint32_t address, std::uint32_t size) { return linker.bytes(address, size); };
+    for (std::size_t n = 0; n < modules.size(); ++n) {
+        Module module;
+        std::string path;
+        const auto report = [&](std::size_t done, std::size_t total) {
+            progress((double(n) + double(done) / double(std::max<std::size_t>(1, total))) / double(modules.size()));
+        };
+        if (!linker.link(modules[n].rel, modules[n].address, modules[n].bss, error) ||
+            !read_linked_module(guest, modules[n].address, module, error) ||
+            !cache_module(guest, module, module_code_key(guest, module), report, path, error))
+            return false;
+    }
+    return true;
 }
 
 } // namespace gcbe

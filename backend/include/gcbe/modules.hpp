@@ -30,6 +30,9 @@ struct Module {
 
 constexpr std::uint32_t kModuleList = 0x800030C8u;
 
+// Relocation types of OSRel.h that aren't an instruction or data format.
+constexpr std::uint8_t kRelocNop = 201, kRelocSection = 202, kRelocEnd = 203;
+
 std::vector<std::uint32_t> module_list(const GuestBytes&);
 
 // The module must be linked: OSLink turns section offsets into addresses and assigns the bss buffer.
@@ -45,7 +48,34 @@ bool module_dol(const GuestBytes&, const Module&, std::vector<std::uint8_t>& dol
 // Changes only when a link or unlink patches code outside the sites.
 std::uint64_t module_code_key(const GuestBytes&, const Module&);
 
+// Links REL files outside the guest as OSLink does in it. Link them in the game's order: a module's data holds
+// addresses of the modules linked before it.
+class ModuleLinker {
+public:
+    bool link(std::vector<std::uint8_t> rel, std::uint32_t address, std::uint32_t bss, std::string& error);
+    const std::uint8_t* bytes(std::uint32_t address, std::uint32_t size) const;
+
+private:
+    struct Placed {
+        std::vector<std::uint8_t> rel, zeros;
+        std::uint32_t address = 0, bss = 0;
+    };
+    std::uint32_t section(const Placed&, unsigned index) const;
+    bool relocate(const Placed* from, Placed& to);
+    std::vector<Placed> modules_;
+};
+
 // Code of unlinked modules stays mapped: a guest stack may still return into it.
 void enable_module_translation(const std::string& dir);
+
+struct PlacedModule {
+    std::vector<std::uint8_t> rel;
+    std::uint32_t address = 0, bss = 0;
+};
+
+// Fills the cache with the modules the game will link at these addresses, in its order. One that it links elsewhere is
+// translated then. Call after enable_module_translation and before the game runs.
+bool prepare_modules(const std::vector<PlacedModule>& modules, const std::function<void(double)>& progress,
+                     std::string& error);
 
 } // namespace gcbe

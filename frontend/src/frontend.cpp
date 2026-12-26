@@ -622,6 +622,23 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
     renderer.build_programs_in_background();
 }
 
+// Empty when one is missing or unreadable: the game's thread then translates each module when it links it.
+std::vector<gcbe::PlacedModule> read_placed_modules(starlet::disc::GameVolume& volume, const std::vector<gcr::ModuleFile>& files,
+                                                    const GameInfo& game) {
+    std::vector<gcbe::PlacedModule> modules;
+    for (const ModulePlace& place : game.modules) {
+        const auto file = std::find_if(files.begin(), files.end(), [&](const gcr::ModuleFile& f) { return f.path == place.file; });
+        std::string error = "not on the disc";
+        gcbe::PlacedModule module{{}, place.address, place.bss};
+        if (file == files.end() || !gcr::read_module(volume, *file, module.rel, error)) {
+            log("%s: modules not prepared: %s: %s\n", game.title, place.file, error.c_str());
+            return {};
+        }
+        modules.push_back(std::move(module));
+    }
+    return modules;
+}
+
 // Uses cache/<ID>.gcbe if this translator made it from this disc's executable; otherwise translates now.
 bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
                         const std::string& cache, Program& program, std::string& error) {
@@ -648,33 +665,45 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
     const std::string path = cache + "/" + std::string(reinterpret_cast<const char*>(header.data()), 6) + ".gcbe";
     const bool cached = gcbe_cache_valid(path.c_str(), sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED);
     log("%s: translation cache %s in %.0f ms\n", game.title, cached ? "valid" : "stale", (now_ns() - opened) / 1e6);
+    gcbe::enable_module_translation(path + ".modules");
     if (!cached) {
+        std::vector<gcbe::PlacedModule> modules;
         if (!module_files.empty()) {
             try {
                 auto image = starlet::disc::open_disc_image(disc_path);
                 starlet::disc::GameVolume volume(*image);
                 request.module_entries = gcr::module_entries(volume, module_files);
+                modules = read_placed_modules(volume, module_files, game);
             } catch (const starlet::disc::DiscError& e) {
                 error = e.what();
                 return false;
             }
         }
+        std::size_t module_bytes = 0;
+        for (const auto& module : modules) module_bytes += module.rel.size();
+        const double dol_share = double(dol.size()) / double(dol.size() + module_bytes);
         request.dol_bytes = std::move(dol);
         request.out = path;
         request.options.zero_mem = memory_zero_based();
-        std::atomic<std::size_t> done{0}, total{1};
+        std::atomic<double> progress{0};
         std::atomic<bool> finished{false};
         bool ok = false;
         std::string failure;
         gcbe::Stats stats;
         const std::uint64_t start = now_ns();
         std::thread worker([&] {
-            ok = gcbe::translate_files(request, stats, [&](std::size_t d, std::size_t t) { done = d; total = t; }, failure);
+            ok = gcbe::translate_files(
+                request, stats,
+                [&](std::size_t done, std::size_t total) { progress = dol_share * double(done) / double(std::max<std::size_t>(1, total)); },
+                failure);
+            std::string problem;
+            if (ok && !gcbe::prepare_modules(modules, [&](double f) { progress = dol_share + (1 - dol_share) * f; }, problem))
+                log("%s: modules not prepared: %s\n", game.title, problem.c_str());
             finished = true;
         });
         while (!finished) {
             poll_quit();
-            draw_progress(window, double(done) / double(std::max<std::size_t>(1, total)));
+            draw_progress(window, progress);
             SDL_Delay(16);
         }
         worker.join();
@@ -696,7 +725,6 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
     if (std::getenv("GCBE_PERFMAP")) gcbe_write_perf_map(loaded);
     program = {gcbe_functions(loaded), gcbe_function_count(loaded), gcbe_dol_hash(loaded)};
     sampler_add_functions(program.functions, program.count);
-    gcbe::enable_module_translation(path + ".modules");
     return true;
 }
 #endif

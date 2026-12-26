@@ -24,6 +24,8 @@ struct ModuleFile {
 };
 
 std::vector<ModuleFile> module_files(starlet::disc::GameVolume& volume);
+// Unpacked.
+bool read_module(starlet::disc::GameVolume& volume, const ModuleFile& file, std::vector<std::uint8_t>& rel, std::string& error);
 // Part of the translation cache's key.
 std::vector<std::uint8_t> module_key(const std::vector<ModuleFile>& files);
 

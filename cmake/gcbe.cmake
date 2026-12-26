@@ -23,7 +23,7 @@ add_library(gcbe_loader STATIC ${gcbe_root}/backend/loader.cpp)
 target_include_directories(gcbe_loader PUBLIC ${gcbe_root}/backend/include)
 target_link_libraries(gcbe_loader PUBLIC gcrt ${CMAKE_DL_LIBS})
 
-add_library(gcbe_modules STATIC ${gcbe_root}/backend/modules.cpp)
+add_library(gcbe_modules STATIC ${gcbe_root}/backend/modules.cpp ${gcbe_root}/backend/module_linker.cpp)
 target_link_libraries(gcbe_modules PUBLIC gcbe_loader gcbe_translator)
 
 add_executable(gc-headless-gcbe ${gcbe_root}/tools/headless.cpp)

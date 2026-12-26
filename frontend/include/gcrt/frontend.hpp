@@ -4,8 +4,15 @@
 #include "gcrt/program.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace gcrt {
+
+// A REL file on the disc, and where the game links it.
+struct ModulePlace {
+    const char* file;
+    std::uint32_t address, bss;
+};
 
 struct GameInfo {
     const char* title;
@@ -27,6 +34,8 @@ struct GameInfo {
     unsigned queued_tasks = 0;
     // Swaps don't block the GL thread, but frames may show late when the GPU is behind.
     bool present_thread = false;
+    // In the game's order. Translated at first launch with the executable instead of when the game links them.
+    std::vector<ModulePlace> modules = {};
 };
 
 // argv: DISC SAVES SHADER_CACHE [options].

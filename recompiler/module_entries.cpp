@@ -112,6 +112,27 @@ std::vector<ModuleFile> module_files(starlet::disc::GameVolume& volume) {
     return files;
 }
 
+bool read_module(starlet::disc::GameVolume& volume, const ModuleFile& file, std::vector<std::uint8_t>& rel, std::string& error) {
+    if (file.length > kMaxModuleBytes) {
+        error = "too large";
+        return false;
+    }
+    std::vector<std::uint8_t> bytes(file.length);
+    try {
+        volume.read(file.offset, bytes.data(), bytes.size());
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    if (!file.packed) {
+        rel = std::move(bytes);
+        return true;
+    }
+    if (lz_decompress(bytes.data(), bytes.size(), rel)) return true;
+    error = "bad LZ data";
+    return false;
+}
+
 std::vector<std::uint8_t> module_key(const std::vector<ModuleFile>& files) {
     std::vector<std::uint8_t> key;
     for (const ModuleFile& f : files) {
@@ -125,24 +146,11 @@ std::vector<std::uint8_t> module_key(const std::vector<ModuleFile>& files) {
 
 std::vector<ModuleEntry> module_entries(starlet::disc::GameVolume& volume, const std::vector<ModuleFile>& files) {
     std::vector<ModuleEntry> entries;
-    std::vector<std::uint8_t> bytes, plain;
+    std::vector<std::uint8_t> rel;
     for (const ModuleFile& f : files) {
-        const char* problem = nullptr;
-        try {
-            if (f.length > kMaxModuleBytes) {
-                problem = "too large";
-            } else {
-                bytes.resize(f.length);
-                volume.read(f.offset, bytes.data(), bytes.size());
-                if (f.packed && !lz_decompress(bytes.data(), bytes.size(), plain)) problem = "bad LZ data";
-                else if (!rel_module_entries(f.packed ? plain.data() : bytes.data(), f.packed ? plain.size() : bytes.size(), entries))
-                    problem = "not a REL";
-            }
-        } catch (const std::exception& e) {
-            std::fprintf(stderr, "modules: %s skipped: %s\n", f.path.c_str(), e.what());
-            continue;
-        }
-        if (problem) std::fprintf(stderr, "modules: %s skipped: %s\n", f.path.c_str(), problem);
+        std::string problem;
+        if (read_module(volume, f, rel, problem) && !rel_module_entries(rel.data(), rel.size(), entries)) problem = "not a REL";
+        if (!problem.empty()) std::fprintf(stderr, "modules: %s skipped: %s\n", f.path.c_str(), problem.c_str());
     }
     std::sort(entries.begin(), entries.end(), [](const ModuleEntry& a, const ModuleEntry& b) {
         return a.address != b.address ? a.address < b.address : a.call > b.call;

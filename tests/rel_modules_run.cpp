@@ -16,6 +16,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -199,6 +200,91 @@ void run_sites(const std::string& dir) {
     run(d1, 0x22222222u, out1, 0x66, "the same code after module 6 links elsewhere");
 }
 
+// A REL file of one text section at 0x60, a bss section and relocation lists per module.
+struct RelFile {
+    std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(0x60);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> imports;
+
+    void put(std::uint32_t at, std::uint32_t v) {
+        if (bytes.size() < at + 4) bytes.resize(at + 4);
+        for (int k = 0; k < 4; ++k) bytes[at + k] = std::uint8_t(v >> (24 - 8 * k));
+    }
+    RelFile(std::uint32_t id, std::initializer_list<std::uint32_t> code, std::uint32_t bss_size) {
+        put(0x00, id);
+        put(0x0C, 3);
+        put(0x10, 0x48);
+        put(0x1C, 3);
+        bytes[0x30] = 1;   // prolog at the start of the text
+        put(0x50, 0x60 | 1);
+        put(0x54, std::uint32_t(code.size() * 4));
+        put(0x5C, bss_size);
+        for (std::uint32_t word : code) put(std::uint32_t(bytes.size()), word);
+    }
+    struct Entry {
+        std::uint16_t offset;
+        std::uint8_t type, section;
+        std::uint32_t addend;
+    };
+    void relocations(std::uint32_t id, std::initializer_list<Entry> entries) {
+        imports.push_back({id, std::uint32_t(bytes.size())});
+        const auto add = [&](const Entry& e) {
+            const std::uint32_t at = std::uint32_t(bytes.size());
+            put(at, std::uint32_t(e.offset) << 16 | std::uint32_t(e.type) << 8 | e.section);
+            put(at + 4, e.addend);
+        };
+        add({0, gcbe::kRelocSection, 1, 0});
+        for (const Entry& e : entries) add(e);
+        add({0, gcbe::kRelocEnd, 0, 0});
+    }
+    std::vector<std::uint8_t> finish() {
+        put(0x28, std::uint32_t(bytes.size()));
+        put(0x2C, std::uint32_t(imports.size() * 8));
+        for (const auto& [id, list] : imports) {
+            const std::uint32_t at = std::uint32_t(bytes.size());
+            put(at, id);
+            put(at + 4, list);
+        }
+        return bytes;
+    }
+};
+
+void run_linker() {
+    const std::uint32_t a = 0x80100000u, a_bss = 0x80108000u, b = 0x80200000u, b_bss = 0x8020F000u;
+    RelFile first(1, {0x48000001u, 0x3C600000u, 0x38630000u, 0x48000001u, 0x4E800020u, 0}, 0x20);
+    first.relocations(2, {{0x0C, 10, 1, 4}});                        // bl module 2's text + 4
+    first.relocations(1, {{0x06, 6, 2, 0x10}, {0x04, 4, 2, 0x10}});  // lis/addi of its own bss + 0x10
+    first.relocations(0, {{0x00, 10, 0, 0x80004000u}, {0x14, 1, 0, 0x80005678u}});
+    RelFile second(2, {0x4E800020u, 0x4E800020u, 0, 0x3C80DEADu}, 0x10);
+    second.relocations(1, {{0x08, 1, 1, 8}, {0x06, 5, 2, 0}});       // a pointer into module 1's text, its bss@h
+
+    gcbe::ModuleLinker linker;
+    std::string error;
+    const auto word = [&](std::uint32_t address) {
+        const std::uint8_t* p = linker.bytes(address, 4);
+        return p ? std::uint32_t(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3] : 0;
+    };
+    const std::vector<std::uint8_t> rel = first.finish();
+    check(linker.link(rel, a, a_bss, error), "link the first REL");
+    check(word(a + 0x60) == bl(a + 0x60, 0x80004000u) && word(a + 0x74) == 0x80005678u, "relocations against the executable");
+    check(word(a + 0x64) == 0x3C608011u && word(a + 0x68) == 0x38638010u, "@ha and @l of its own bss");
+    check(word(a + 0x6C) == 0x48000001u, "a relocation waits for its module");
+    check(linker.link(second.finish(), b, b_bss, error), "link the second REL");
+    check(word(a + 0x6C) == bl(a + 0x6C, b + 0x64), "the first REL's call into the second");
+    check(word(b + 0x68) == a + 0x68 && word(b + 0x6C) == 0x3C808010u, "the second REL's addresses in the first");
+    check(linker.bytes(b_bss, 0x10) && !linker.bytes(b_bss, 0x11) && !linker.bytes(b - 4, 4), "linked ranges");
+
+    gcbe::Module m;
+    check(gcbe::read_linked_module([&](std::uint32_t at, std::uint32_t size) { return linker.bytes(at, size); }, a, m, error) &&
+              m.prolog == a + 0x60 && m.sections.size() == 2 && m.sections[1].bss && m.sections[1].address == a_bss &&
+              m.sites.size() == 1 && m.sites[0].address == a + 0x6C,
+          "a linked REL reads as a module");
+    for (std::size_t size = 0; size < rel.size(); ++size) {
+        gcbe::ModuleLinker cut;
+        check(!cut.link(std::vector<std::uint8_t>(rel.begin(), rel.begin() + std::ptrdiff_t(size)), a, a_bss, error),
+              "a cut REL is refused");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -317,6 +403,7 @@ int main(int argc, char** argv) {
     put32(b_sections + 12, 0x01000000u);
     check(!gcbe::read_linked_module(guest, b, m, error), "section outside memory rejected");
 
+    run_linker();
     run_sites(argv[1]);
 
     if (failures) return 1;

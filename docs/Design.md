@@ -67,6 +67,10 @@ call two empty SDK debugger hooks, OSNotifyLink and OSNotifyUnlink. From there t
 changed modules, translates them into a cache next to the game's code, and adds their functions to the
 dispatch table (`backend/modules.cpp`).
 
+A game that always links its modules at the same addresses can list them in `GameInfo::modules`. The first
+launch then links and translates them with the executable (`backend/module_linker.cpp`), so the game doesn't
+pause for it later. A wrong address only means that the module is translated when the game links it.
+
 A module is translated again when a later link changes its branches. Old code stays mapped, because a
 guest stack may still return into it.
 
