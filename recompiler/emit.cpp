@@ -472,7 +472,7 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     case Op::fmsub: dbl("fma(" + A + ", " + C + ", -" + B + ")"); break;
     case Op::fnmadd: dbl("gc_fnma(" + A + ", " + C + ", " + B + ")"); break;
     case Op::fnmsub: dbl("gc_fnma(" + A + ", " + C + ", -" + B + ")"); break;
-    case Op::fneg: dbl("-" + B); break;
+    case Op::fneg: dbl("gc_fneg(" + B + ")"); break;
     case Op::fabs: dbl("fabs(" + B + ")"); break;
     case Op::fnabs: dbl("-fabs(" + B + ")"); break;
     case Op::fmr: dbl(B); break;
@@ -540,7 +540,7 @@ void Emitter::emit_ps(Insn i, Op op) {
     case Op::ps_res: lanes("1.0 / b0", "1.0 / b1"); break;
     case Op::ps_rsqrte: lanes("1.0 / sqrt(b0)", "1.0 / sqrt(b1)"); break;
     case Op::ps_sel: lanes("a0 >= 0.0 ? c0 : b0", "a1 >= 0.0 ? c1 : b1"); break;
-    case Op::ps_neg: exact("-b0", "-b1"); break;
+    case Op::ps_neg: exact("gc_fneg(b0)", "gc_fneg(b1)"); break;
     case Op::ps_abs: exact("fabs(b0)", "fabs(b1)"); break;
     case Op::ps_nabs: exact("-fabs(b0)", "-fabs(b1)"); break;
     case Op::ps_mr: exact("b0", "b1"); break;

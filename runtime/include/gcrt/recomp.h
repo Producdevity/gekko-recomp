@@ -216,14 +216,14 @@ static inline uint64_t gc_d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return 
 static inline double gc_u2d(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 static inline double gc_rs(double x) { return (double)(float)x; }
 
-/* -(a * c + b), negated last: AArch64's FNMADD negates the operands and returns +0 where the PowerPC returns -0. */
-static inline double gc_fnma(double a, double c, double b) {
-    double r = __builtin_fma(a, c, b);
+/* Clang makes one FNMADD of a multiply-add and its negation, which returns +0 where the PowerPC returns -0. */
+static inline double gc_fneg(double x) {
 #if defined(__aarch64__)
-    __asm__("" : "+w"(r));
+    __asm__("" : "+w"(x));
 #endif
-    return -r;
+    return -x;
 }
+static inline double gc_fnma(double a, double c, double b) { return gc_fneg(__builtin_fma(a, c, b)); }
 
 #define LD32(ea) gc_ld32(M, (ea))
 #define LD16(ea) gc_ld16(M, (ea))

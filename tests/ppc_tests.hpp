@@ -213,6 +213,11 @@ inline std::vector<Test> tests() {
                  {{Check::fpr, 4, bits(-0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 7, bits(-0.0)},
                   {Check::ps1, 7, bits(-0.0)}, {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)},
                   {Check::fpr, 10, bits(-0.0)}}});
+    // fmsub and fmadd to +0, then fneg and ps_neg.
+    t.push_back({"zero_then_fneg", {fa(63, 4, 1, 3, 2, 28), fx(5, 0, 4, 40), fa(63, 6, 1, 7, 2, 29), fx(8, 0, 6, 40), psx(9, 0, 6, 40), blr},
+                 {}, {{1, 1.0}, {2, 1.5}, {3, 1.5}, {7, -1.5}}, {},
+                 {{Check::fpr, 4, bits(0.0)}, {Check::fpr, 5, bits(-0.0)}, {Check::fpr, 6, bits(0.0)},
+                  {Check::fpr, 8, bits(-0.0)}, {Check::fpr, 9, bits(-0.0)}}});
     t.push_back({"addressing",
                  {stw(3, 10, 0x5010), stw(4, 10, -0x40), stw(5, 10, -0x5000), stw(3, 10, -0x4FFC),
                   stw(4, 10, -0x101), stw(5, 10, -0x4E21), stw(3, 10, 0x4001), stw(4, 10, 0x4FFF),
