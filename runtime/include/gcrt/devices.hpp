@@ -20,7 +20,10 @@ struct PadState {
     std::uint8_t trigger_l = 0, trigger_r = 0;
 };
 using PadSource = std::function<PadState(int port)>;
+// On the guest thread; stop and hard stop both disable the host motor.
+using PadMotorSink = std::function<void(int port, bool enabled)>;
 void si_init(PadSource);
+void si_set_motor_sink(PadMotorSink);
 
 // A Wii Remote without an extension.
 namespace remote = starlet::ios::remote;

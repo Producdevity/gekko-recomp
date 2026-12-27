@@ -6,6 +6,7 @@
 namespace gcrt {
 namespace {
 
+constexpr std::uint32_t WR = 0x80000000u; // SI status register
 constexpr std::uint32_t TCINT = 0x80000000u, TCINTMSK = 0x40000000u, COMERR = 0x20000000u, RDSTINT = 0x10000000u,
                         RDSTINTMSK = 0x08000000u;
 
@@ -14,6 +15,8 @@ struct SerialInterface final : Device {
     std::uint32_t poll = 0, comcsr = 0, status = 0, exilk = 0;
     std::uint8_t buffer[128] = {};
     PadSource source;
+    PadMotorSink motor_sink;
+    bool motor_enabled[4] = {};
     EventId poller = 0;
 
     const char* name() const override { return "SI"; }
@@ -66,6 +69,7 @@ struct SerialInterface final : Device {
         case 0x38:
             // Error bits are cleared by writing ones.
             status &= ~(v & 0x0F0F0F0Fu);
+            if (v & WR) transfer_motor_commands();
             break;
         case 0x3C: exilk = v; break;
         default: break;
@@ -79,6 +83,20 @@ struct SerialInterface final : Device {
     }
 
     PadState pad(unsigned chan) { return source ? source(static_cast<int>(chan)) : PadState{}; }
+
+    void transfer_motor_commands() {
+        if (!motor_sink) return;
+        for (unsigned chan = 0; chan < 4; ++chan) {
+            const std::uint32_t command = outbuf[chan];
+            if (((command >> 16) & 0xFFu) != 0x40u) continue;
+            const unsigned motor = command & 3u;
+            if (motor == 3) continue; // reserved
+            const bool enabled = motor == 1;
+            if (enabled == motor_enabled[chan]) continue;
+            motor_enabled[chan] = enabled;
+            motor_sink(static_cast<int>(chan), enabled);
+        }
+    }
 
     void transfer() {
         unsigned chan = (comcsr >> 1) & 3;
@@ -154,6 +172,14 @@ struct SerialInterface final : Device {
 SerialInterface si;
 
 } // namespace
+
+void si_set_motor_sink(PadMotorSink sink) {
+    for (unsigned chan = 0; chan < 4; ++chan) {
+        if (si.motor_enabled[chan] && si.motor_sink) si.motor_sink(static_cast<int>(chan), false);
+        si.motor_enabled[chan] = false;
+    }
+    si.motor_sink = std::move(sink);
+}
 
 void si_init(PadSource source) {
     si.source = std::move(source);
