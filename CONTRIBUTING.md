@@ -24,6 +24,7 @@ name. Leave out what the code does, its history and how it was tested.
 
 ## Testing
 
+- Run `tools/lint.sh` before you push. `tools/lint.sh --fix` formats the code.
 - Run the host tests: `cmake --build build/host && ctest --test-dir build/host`.
 - Test runtime, backend and graphics changes on a handheld as well, or say what you couldn't test.
 
