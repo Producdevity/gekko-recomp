@@ -136,7 +136,7 @@ bool boot(const BootOptions& options, std::string& error) {
                 return n == 0 && pads ? remote_from_pad(pads(0), h) : RemoteState{};
             };
         }
-        if (!wii_boot(disc, options.saves, std::move(remotes), error)) return false;
+        if (!wii_boot(disc, options.saves, std::move(remotes), options.motor, error)) return false;
     }
 
     vi_init(options.retrace, options.retrace_wait);

@@ -30,6 +30,7 @@ constexpr std::uint32_t kDiscMagic = 0x80000018, kMem1Size = 0x80003100, kMem1Si
 class IosHost final : public starlet::ios::Host {
 public:
     RemoteSource remotes;
+    PadMotor remote_motor;
 
     std::uint8_t* memory(std::uint32_t physical, std::uint32_t size) override {
         return phys_ok(physical, size) ? phys(physical) : nullptr;
@@ -42,6 +43,9 @@ public:
     void schedule(std::uint64_t delay_ns, std::function<void()> run) override { schedule_in(delay_ns, std::move(run)); }
     void reply(std::uint32_t request) override { hollywood::reply(request); }
     starlet::ios::Remote remote(int n) override { return remotes ? remotes(n) : RemoteState{}; }
+    void motor(int n, bool on) override {
+        if (remote_motor) remote_motor(n, on);
+    }
     void log(const char* line) override { gcrt::log("%s\n", line); }
 };
 IosHost ios_host;
@@ -50,7 +54,8 @@ IosHost ios_host;
 
 constexpr std::uint64_t kSingleLayerSize = 0x118240000ull;
 
-bool wii_boot(const std::uint8_t* boot_bin, const std::string& saves, RemoteSource remotes, std::string& error) {
+bool wii_boot(const std::uint8_t* boot_bin, const std::string& saves, RemoteSource remotes, PadMotor motor,
+              std::string& error) {
     starlet::ios::Config config;
     try {
         config.title = starlet::ios::read_title(*disc_image());
@@ -98,6 +103,7 @@ bool wii_boot(const std::uint8_t* boot_bin, const std::string& saves, RemoteSour
     if (const char* v = std::getenv("GCRT_IOS_TRACE")) config.verbosity = std::atoi(v);
     config.trace_bluetooth = std::getenv("GCRT_BT_TRACE") != nullptr;
     ios_host.remotes = std::move(remotes);
+    ios_host.remote_motor = std::move(motor);
     try {
         starlet::ios::start(ios_host, std::move(config));
     } catch (const std::exception& e) {

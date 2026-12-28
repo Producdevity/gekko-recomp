@@ -20,7 +20,7 @@ struct BootOptions {
     // retrace slip behind a late frame.
     std::uint32_t retrace_wait = 0;
     PadSource pads;
-    PadMotor motor;
+    PadMotor motor; // of a controller or a Wii Remote
     RemoteSource remotes;
     AudioSink audio;
 };

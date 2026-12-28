@@ -955,6 +955,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         return audio.push(s, frames, rate);
     };
     options.pads = [&pads](int port) { return pads.read(port); };
+    options.motor = [&pads](int port, bool on) {
+        if (pads.controllers) pads.controllers->motor(static_cast<unsigned>(port), on);
+    };
 
     struct Stats {
         std::uint64_t wall = now_ns(), cpu = thread_cpu_ns(), gx = 0, copies = 0, drawn = 0, fields = 0,
