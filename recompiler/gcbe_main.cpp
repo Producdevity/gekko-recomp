@@ -44,7 +44,9 @@ int main(int argc, char** argv) {
         }
     }
     if (r.dol.empty() == disc.empty() || r.out.empty()) {
-        std::fprintf(stderr, "usage: gcbe (--dol DOL | --disc IMAGE) [--symbols SYMBOLS] [--config CFG] [--layout LIST] --out FILE [--virtual-time]\n");
+        std::fprintf(
+            stderr,
+            "usage: gcbe (--dol DOL | --disc IMAGE) [--symbols SYMBOLS] [--config CFG] [--layout LIST] --out FILE [--virtual-time]\n");
         return 2;
     }
     if (!disc.empty()) {

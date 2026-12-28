@@ -30,7 +30,7 @@ struct VideoInterface final : Device {
     static constexpr std::uint64_t kPollNs = 1000000;
     // One is too few: a drawn tick can take over two fields.
     static constexpr unsigned kHoldFields = 2;
-    static constexpr std::uint64_t kCatchUp = 14000000;   // below a field, so the next one is still to come
+    static constexpr std::uint64_t kCatchUp = 14000000; // below a field, so the next one is still to come
     static constexpr std::uint64_t kOwed = 20000000;
     std::uint64_t behind = 0;
     std::uint64_t owed = 0;
@@ -101,7 +101,8 @@ struct VideoInterface final : Device {
     // wait_site is two frames up from the thread's saved stack pointer: OSSleepThread's caller's caller.
     bool engine_waiting() const {
         bool found = false;
-        os_thread::each_waiting([&](std::uint32_t t) { found = found || os_thread::return_address(t, 2) == wait_site; });
+        os_thread::each_waiting(
+            [&](std::uint32_t t) { found = found || os_thread::return_address(t, 2) == wait_site; });
         return found;
     }
 
@@ -190,7 +191,8 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait) {
     if (site) retrace_wait = static_cast<std::uint32_t>(std::strtoul(site, nullptr, 16));
     if (retrace_wait && !virtual_time && !(mode && !std::strcmp(mode, "lock"))) {
         vi.wait_site = retrace_wait;
-        log("gcrt: VI retrace slips until the guest waits at %08x (GCRT_VI=lock keeps it on the clock)\n", retrace_wait);
+        log("gcrt: VI retrace slips until the guest waits at %08x (GCRT_VI=lock keeps it on the clock)\n",
+            retrace_wait);
     }
     vi.epoch = vi.checked = now_ns();
     vi.hook = std::move(hook);

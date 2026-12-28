@@ -59,7 +59,8 @@ int main(int argc, char** argv) {
             }
             word = image->read32(n.address + 4 * k);
         }
-        std::fprintf(symbols, "%s = .text:0x%08X; // type:function size:0x%X scope:global\n", n.name, n.address, n.length * 4);
+        std::fprintf(symbols, "%s = .text:0x%08X; // type:function size:0x%X scope:global\n", n.name, n.address,
+                     n.length * 4);
     }
     std::fclose(symbols);
     return dolw::save(argv[2], dolw::image(lo, placed, kUnit01, {0, 0, 0, 0, 0x3F, 0x80, 0, 0})) ? 0 : 1;

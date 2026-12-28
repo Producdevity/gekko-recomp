@@ -26,9 +26,24 @@ double fp_value() {
     std::uint64_t bits;
     switch (rng() % 6) {
     case 0: bits = specials[rng() % (sizeof specials / sizeof specials[0])]; break;
-    case 1: { double d = static_cast<double>(static_cast<int>(rng() % 64) - 32); std::memcpy(&bits, &d, 8); break; }
-    case 2: { std::uint32_t f = static_cast<std::uint32_t>(rng()); float x; std::memcpy(&x, &f, 4); double d = x; std::memcpy(&bits, &d, 8); break; }
-    case 3: { double d = static_cast<double>(static_cast<float>((rng() % 2000000) / 1000.0 - 1000.0)); std::memcpy(&bits, &d, 8); break; }
+    case 1: {
+        double d = static_cast<double>(static_cast<int>(rng() % 64) - 32);
+        std::memcpy(&bits, &d, 8);
+        break;
+    }
+    case 2: {
+        std::uint32_t f = static_cast<std::uint32_t>(rng());
+        float x;
+        std::memcpy(&x, &f, 4);
+        double d = x;
+        std::memcpy(&bits, &d, 8);
+        break;
+    }
+    case 3: {
+        double d = static_cast<double>(static_cast<float>((rng() % 2000000) / 1000.0 - 1000.0));
+        std::memcpy(&bits, &d, 8);
+        break;
+    }
     default: bits = rng(); break;
     }
     double d;
@@ -39,7 +54,10 @@ double fp_value() {
 std::uint32_t int_value() {
     switch (rng() % 5) {
     case 0: return static_cast<std::uint32_t>(rng() % 64);
-    case 1: { static const std::uint32_t s[] = {0, 1, 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0xFFFF, 0x10000, 31, 32, 33, 63}; return s[rng() % 11]; }
+    case 1: {
+        static const std::uint32_t s[] = {0, 1, 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0xFFFF, 0x10000, 31, 32, 33, 63};
+        return s[rng() % 11];
+    }
     default: return static_cast<std::uint32_t>(rng());
     }
 }
@@ -47,10 +65,13 @@ std::uint32_t int_value() {
 std::uint32_t gqr_value() {
     static const std::uint32_t types[] = {0, 4, 5, 6, 7};
     std::uint32_t ld = types[rng() % 5], st = types[rng() % 5];
-    return (static_cast<std::uint32_t>(rng() % 64) << 24) | (ld << 16) | (static_cast<std::uint32_t>(rng() % 64) << 8) | st;
+    return (static_cast<std::uint32_t>(rng() % 64) << 24) | (ld << 16) | (static_cast<std::uint32_t>(rng() % 64) << 8) |
+           st;
 }
 
-struct Region { std::uint32_t at, size; };
+struct Region {
+    std::uint32_t at, size;
+};
 const Region kRegions[] = {{gcbef::kData, 0x10000}, {gcbef::kStackLow, 0x1100}};
 
 void randomize_memory() {
@@ -96,7 +117,9 @@ void restore(const std::vector<std::uint8_t>& s) {
 }
 
 // NaN sign and payload depend on how the C compiler folded the expression (fma(1.0, c, -b) may become c - b).
-bool is_nan64(std::uint64_t v) { return (v & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (v & 0xFFFFFFFFFFFFFull); }
+bool is_nan64(std::uint64_t v) {
+    return (v & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (v & 0xFFFFFFFFFFFFFull);
+}
 bool is_nan32(std::uint32_t v) { return (v & 0x7F800000u) == 0x7F800000u && (v & 0x7FFFFFu); }
 bool same_fp(double x, double y) {
     std::uint64_t a = gc_d2u(x), b = gc_d2u(y);
@@ -146,13 +169,18 @@ bool same_ctx(const gc_ctx& a, const gc_ctx& b) {
 bool same_memory(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, std::size_t& mismatch) {
     for (std::size_t o = 0; o + 8 <= a.size(); o += 4) {
         if (!std::memcmp(&a[o], &b[o], 4)) continue;
-        auto be32 = [](const std::uint8_t* p) { return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3]; };
+        auto be32 = [](const std::uint8_t* p) {
+            return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
+        };
         std::uint32_t x = be32(&a[o]), y = be32(&b[o]);
         if (is_nan32(x) && is_nan32(y)) continue;
         auto nan64_at = [&](const std::vector<std::uint8_t>& m, std::size_t at) {
             return is_nan64((std::uint64_t(be32(&m[at])) << 32) | be32(&m[at + 4]));
         };
-        if (nan64_at(a, o) && nan64_at(b, o)) { o += 4; continue; }
+        if (nan64_at(a, o) && nan64_at(b, o)) {
+            o += 4;
+            continue;
+        }
         if (o >= 4 && nan64_at(a, o - 4) && nan64_at(b, o - 4)) continue;
         mismatch = o;
         return false;
@@ -184,7 +212,8 @@ bool same_pipe(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_
         if (a[o] == b[o]) continue;
         bool nan = false;
         for (std::size_t size : {4, 8})
-            for (std::size_t back = 0; back < size && back <= o; ++back) nan |= nan_at(a, o - back, size) && nan_at(b, o - back, size);
+            for (std::size_t back = 0; back < size && back <= o; ++back)
+                nan |= nan_at(a, o - back, size) && nan_at(b, o - back, size);
         if (!nan) return false;
     }
     return true;
@@ -196,15 +225,20 @@ void report(const gc_ctx& a, const gc_ctx& backend) {
     for (unsigned n = 0; n < 32; ++n)
         if (a.r[n] != b.r[n]) std::printf("    r%u: c %08x backend %08x\n", n, a.r[n], b.r[n]);
     for (unsigned n = 0; n < 32; ++n)
-        if (std::memcmp(&a.f[n], &b.f[n], 8)) std::printf("    f%u: c %016llx backend %016llx\n", n, (unsigned long long)gc_d2u(a.f[n]), (unsigned long long)gc_d2u(b.f[n]));
+        if (std::memcmp(&a.f[n], &b.f[n], 8))
+            std::printf("    f%u: c %016llx backend %016llx\n", n, (unsigned long long)gc_d2u(a.f[n]),
+                        (unsigned long long)gc_d2u(b.f[n]));
     for (unsigned n = 0; n < 32; ++n)
-        if (std::memcmp(&a.ps1[n], &b.ps1[n], 8)) std::printf("    ps1_%u: c %016llx backend %016llx\n", n, (unsigned long long)gc_d2u(a.ps1[n]), (unsigned long long)gc_d2u(b.ps1[n]));
+        if (std::memcmp(&a.ps1[n], &b.ps1[n], 8))
+            std::printf("    ps1_%u: c %016llx backend %016llx\n", n, (unsigned long long)gc_d2u(a.ps1[n]),
+                        (unsigned long long)gc_d2u(b.ps1[n]));
     for (unsigned n = 0; n < 32; ++n)
         if (a.cr[n] != b.cr[n]) std::printf("    cr bit %u: c %u backend %u\n", n, a.cr[n], b.cr[n]);
     if (a.lr != b.lr) std::printf("    lr: c %08x backend %08x\n", a.lr, b.lr);
     if (a.ctr != b.ctr) std::printf("    ctr: c %08x backend %08x\n", a.ctr, b.ctr);
     if (a.ca != b.ca || a.so != b.so || a.ov != b.ov || a.bc != b.bc)
-        std::printf("    xer: c ca %u so %u ov %u bc %u, backend ca %u so %u ov %u bc %u\n", a.ca, a.so, a.ov, a.bc, b.ca, b.so, b.ov, b.bc);
+        std::printf("    xer: c ca %u so %u ov %u bc %u, backend ca %u so %u ov %u bc %u\n", a.ca, a.so, a.ov, a.bc,
+                    b.ca, b.so, b.ov, b.bc);
     if (a.fpscr != b.fpscr) std::printf("    fpscr: c %08x backend %08x\n", a.fpscr, b.fpscr);
     for (unsigned n = 0; n < 8; ++n)
         if (a.gqr[n] != b.gqr[n]) std::printf("    gqr%u: c %08x backend %08x\n", n, a.gqr[n], b.gqr[n]);
@@ -229,7 +263,8 @@ int main(int argc, char** argv) {
     }
     std::map<std::uint32_t, gc_func> c_funcs, b_funcs;
     for (unsigned i = 0; i < gc_func_count; ++i) c_funcs[gc_func_table[i].start] = gc_func_table[i].func;
-    for (unsigned i = 0; i < gcbe_function_count(p); ++i) b_funcs[gcbe_functions(p)[i].start] = gcbe_functions(p)[i].func;
+    for (unsigned i = 0; i < gcbe_function_count(p); ++i)
+        b_funcs[gcbe_functions(p)[i].start] = gcbe_functions(p)[i].func;
     gcrt::set_gather_pipe(&pipe);
     unsigned failures = 0, runs = 0, undecided = 0;
     std::size_t piped = 0;
@@ -265,17 +300,20 @@ int main(int argc, char** argv) {
             init.ov = rng() & 1;
             init.bc = rng() & 0x7F;
             init.fpscr = static_cast<std::uint32_t>(rng());
-            for (unsigned g = 1; g < 8; ++g) init.gqr[g] = gqr_value();   // GQR0 stays zero (EABI)
+            for (unsigned g = 1; g < 8; ++g) init.gqr[g] = gqr_value(); // GQR0 stays zero (EABI)
             if (s & 1)
                 for (unsigned g = 2; g < 6; ++g) init.gqr[g] = (g + 2) * 0x10001u;
             randomize_memory();
-            if (only >= 0 && (static_cast<long>(n) != only || (only_state >= 0 && static_cast<long>(s) != only_state))) continue;
+            if (only >= 0 && (static_cast<long>(n) != only || (only_state >= 0 && static_cast<long>(s) != only_state)))
+                continue;
             if (only >= 0) {
                 std::printf("state %u:\n", s);
                 for (unsigned r = 0; r < 32; ++r)
                     std::printf("  r%u %08x f%u %016llx ps1_%u %016llx cr%u %u\n", r, init.r[r], r,
-                                (unsigned long long)gc_d2u(init.f[r]), r, (unsigned long long)gc_d2u(init.ps1[r]), r, init.cr[r]);
-                std::printf("  lr %08x ctr %08x ca %u so %u ov %u fpscr %08x\n", init.lr, init.ctr, init.ca, init.so, init.ov, init.fpscr);
+                                (unsigned long long)gc_d2u(init.f[r]), r, (unsigned long long)gc_d2u(init.ps1[r]), r,
+                                init.cr[r]);
+                std::printf("  lr %08x ctr %08x ca %u so %u ov %u fpscr %08x\n", init.lr, init.ctr, init.ca, init.so,
+                            init.ov, init.fpscr);
                 for (unsigned g = 0; g < 8; ++g) std::printf("  gqr%u %08x\n", g, init.gqr[g]);
             }
             auto before = snapshot();
@@ -316,18 +354,20 @@ int main(int argc, char** argv) {
             }
             same_memory(mem_c, mem_b, o);
             if (++failures <= 12) {
-                std::printf("MISMATCH function %zu at %08x, state %u%s%s\n", n, fns[n].address, s, mem_ok ? "" : " (memory)",
-                            pipe_ok ? "" : " (pipe)");
+                std::printf("MISMATCH function %zu at %08x, state %u%s%s\n", n, fns[n].address, s,
+                            mem_ok ? "" : " (memory)", pipe_ok ? "" : " (pipe)");
                 report(a, b);
                 if (!mem_ok) {
-                    std::uint32_t at = o < kRegions[0].size ? kRegions[0].at + o : kRegions[1].at + (o - kRegions[0].size);
-                    std::printf("    mem %08x: c %02x%02x%02x%02x backend %02x%02x%02x%02x\n", at, mem_c[o], mem_c[o + 1],
-                                mem_c[o + 2], mem_c[o + 3], mem_b[o], mem_b[o + 1], mem_b[o + 2], mem_b[o + 3]);
+                    std::uint32_t at =
+                        o < kRegions[0].size ? kRegions[0].at + o : kRegions[1].at + (o - kRegions[0].size);
+                    std::printf("    mem %08x: c %02x%02x%02x%02x backend %02x%02x%02x%02x\n", at, mem_c[o],
+                                mem_c[o + 1], mem_c[o + 2], mem_c[o + 3], mem_b[o], mem_b[o + 1], mem_b[o + 2],
+                                mem_b[o + 3]);
                 }
             }
         }
     }
-    std::printf("%u runs over %zu functions, %zu bytes piped, %u mismatches, %u undecided (%s)\n", runs, fns.size(), piped,
-                failures, undecided, gcrt::memory_zero_based() ? "zero-based" : "base-register");
+    std::printf("%u runs over %zu functions, %zu bytes piped, %u mismatches, %u undecided (%s)\n", runs, fns.size(),
+                piped, failures, undecided, gcrt::memory_zero_based() ? "zero-based" : "base-register");
     return failures ? 1 : 0;
 }

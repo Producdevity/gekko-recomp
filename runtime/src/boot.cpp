@@ -70,7 +70,7 @@ bool boot(const BootOptions& options, std::string& error) {
     if (!di_open(options.disc, error)) return false;
     console = disc_is_wii() ? Console::Wii : Console::GameCube;
     if (std::getenv("GCRT_VIRTUAL_TIME")) virtual_time = true;
-    if (const char* w = std::getenv("GCRT_WATCH")) {   // HEX-ADDR:HEX-SIZE, physical
+    if (const char* w = std::getenv("GCRT_WATCH")) { // HEX-ADDR:HEX-SIZE, physical
         gc_watch_lo = static_cast<std::uint32_t>(std::strtoul(w, nullptr, 16)) & 0x01FFFFFF;
         const char* colon = std::strchr(w, ':');
         gc_watch_hi = gc_watch_lo + (colon ? static_cast<std::uint32_t>(std::strtoul(colon + 1, nullptr, 16)) : 4);
@@ -113,7 +113,7 @@ bool boot(const BootOptions& options, std::string& error) {
     write32(kBootVersion, 1);
     write32(kMemorySize, kRamSize);
     write32(kConsoleType, kRetailGameCube);
-    write32(kArenaLow, 0);   // OSInit takes the linker's
+    write32(kArenaLow, 0); // OSInit takes the linker's
     write32(kArenaHigh, bi2);
     write32(kFstAddress, fst);
     write32(kFstMaxSize, fst_max);
@@ -130,7 +130,8 @@ bool boot(const BootOptions& options, std::string& error) {
         RemoteSource remotes = options.remotes;
         if (!remotes) {
             const char* hold = std::getenv("GCRT_REMOTE");
-            const RemoteHold h = hold && std::strcmp(hold, "sideways") == 0 ? RemoteHold::sideways : RemoteHold::upright;
+            const RemoteHold h =
+                hold && std::strcmp(hold, "sideways") == 0 ? RemoteHold::sideways : RemoteHold::upright;
             remotes = [pads = options.pads, h](int n) {
                 return n == 0 && pads ? remote_from_pad(pads(0), h) : RemoteState{};
             };
@@ -139,7 +140,7 @@ bool boot(const BootOptions& options, std::string& error) {
     }
 
     vi_init(options.retrace, options.retrace_wait);
-    si_init(options.pads);
+    si_init(options.pads, options.motor);
     exi_init(options.saves, static_cast<char>(disc[3]));
     dsp_init(options.audio);
     gx_init(options.gx, options.gx_thread);
@@ -149,7 +150,8 @@ bool boot(const BootOptions& options, std::string& error) {
     set_attention_context(c);
     c->r[1] = bi2 - 0x100;
     gc_msr = 0x00003032u;
-    log("gcrt: booting %.6s, entry %08x, %u functions\n", reinterpret_cast<const char*>(disc), entry, options.program.count);
+    log("gcrt: booting %.6s, entry %08x, %u functions\n", reinterpret_cast<const char*>(disc), entry,
+        options.program.count);
     gc_call(c, entry);
     error = "the game's entry point returned";
     return false;

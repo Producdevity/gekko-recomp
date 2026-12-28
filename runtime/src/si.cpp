@@ -6,7 +6,6 @@
 namespace gcrt {
 namespace {
 
-constexpr std::uint32_t WR = 0x80000000u; // SI status register
 constexpr std::uint32_t TCINT = 0x80000000u, TCINTMSK = 0x40000000u, COMERR = 0x20000000u, RDSTINT = 0x10000000u,
                         RDSTINTMSK = 0x08000000u;
 
@@ -15,8 +14,8 @@ struct SerialInterface final : Device {
     std::uint32_t poll = 0, comcsr = 0, status = 0, exilk = 0;
     std::uint8_t buffer[128] = {};
     PadSource source;
-    PadMotorSink motor_sink;
-    bool motor_enabled[4] = {};
+    PadMotor motor;
+    bool motor_on[4] = {};
     EventId poller = 0;
 
     const char* name() const override { return "SI"; }
@@ -30,7 +29,7 @@ struct SerialInterface final : Device {
             unsigned chan = o / 12, reg = o % 12;
             if (reg == 0) return outbuf[chan];
             if (reg == 4) {
-                status &= ~(0x20000000u >> (8 * chan));   // reading clears RDST
+                status &= ~(0x20000000u >> (8 * chan)); // reading clears RDST
                 interrupts_changed();
                 return inbuf_h[chan];
             }
@@ -51,7 +50,10 @@ struct SerialInterface final : Device {
     void write32(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x80 && o < 0x100) {
             std::uint8_t* b = buffer + (o - 0x80);
-            b[0] = v >> 24; b[1] = v >> 16; b[2] = v >> 8; b[3] = v;
+            b[0] = v >> 24;
+            b[1] = v >> 16;
+            b[2] = v >> 8;
+            b[3] = v;
             return;
         }
         if (o < 0x30) {
@@ -69,7 +71,7 @@ struct SerialInterface final : Device {
         case 0x38:
             // Error bits are cleared by writing ones.
             status &= ~(v & 0x0F0F0F0Fu);
-            if (v & WR) transfer_motor_commands();
+            if (v & 0x80000000u) send_commands();
             break;
         case 0x3C: exilk = v; break;
         default: break;
@@ -84,17 +86,14 @@ struct SerialInterface final : Device {
 
     PadState pad(unsigned chan) { return source ? source(static_cast<int>(chan)) : PadState{}; }
 
-    void transfer_motor_commands() {
-        if (!motor_sink) return;
+    // Command 0x40 sets the motor: 0 stops it, 1 starts it, 2 brakes it.
+    void send_commands() {
         for (unsigned chan = 0; chan < 4; ++chan) {
-            const std::uint32_t command = outbuf[chan];
-            if (((command >> 16) & 0xFFu) != 0x40u) continue;
-            const unsigned motor = command & 3u;
-            if (motor == 3) continue; // reserved
-            const bool enabled = motor == 1;
-            if (enabled == motor_enabled[chan]) continue;
-            motor_enabled[chan] = enabled;
-            motor_sink(static_cast<int>(chan), enabled);
+            const std::uint32_t mode = outbuf[chan] & 3;
+            if ((outbuf[chan] >> 16 & 0xFF) != 0x40 || mode == 3) continue;
+            const bool on = mode == 1;
+            if (motor && on != motor_on[chan]) motor(static_cast<int>(chan), on);
+            motor_on[chan] = on;
         }
     }
 
@@ -113,18 +112,18 @@ struct SerialInterface final : Device {
             switch (buffer[0]) {
             case 0x00:
             case 0xFF:
-                reply[0] = 0x09; reply[1] = 0x00; reply[2] = 0x00;
+                reply[0] = 0x09;
+                reply[1] = 0x00;
+                reply[2] = 0x00;
                 break;
             case 0x41:
             case 0x42:
-                reply[0] = 0x00; reply[1] = 0x80;
+                reply[0] = 0x00;
+                reply[1] = 0x80;
                 reply[2] = reply[3] = reply[4] = reply[5] = 0x80;
                 break;
-            case 0x40:
-                fill(p, buffer[1], reply);
-                break;
-            default:
-                break;
+            case 0x40: fill(p, buffer[1], reply); break;
+            default: break;
             }
             std::memcpy(buffer, reply, in);
         }
@@ -134,15 +133,30 @@ struct SerialInterface final : Device {
 
     // mode, the poll command's second byte: how the C stick, the triggers and analog A and B share the last four bytes.
     static void fill(const PadState& p, std::uint8_t mode, std::uint8_t* b) {
-        const auto packed = [](std::uint8_t high, std::uint8_t low) { return static_cast<std::uint8_t>((high & 0xF0) | low >> 4); };
+        const auto packed = [](std::uint8_t high, std::uint8_t low) {
+            return static_cast<std::uint8_t>((high & 0xF0) | low >> 4);
+        };
         b[0] = static_cast<std::uint8_t>((p.buttons >> 8) & 0x1F);
         b[1] = static_cast<std::uint8_t>(0x80 | (p.buttons & 0x7F));
-        b[2] = p.stick_x; b[3] = p.stick_y;
-        b[4] = p.cstick_x; b[5] = p.cstick_y; b[6] = b[7] = 0;
+        b[2] = p.stick_x;
+        b[3] = p.stick_y;
+        b[4] = p.cstick_x;
+        b[5] = p.cstick_y;
+        b[6] = b[7] = 0;
         switch (mode & 7) {
-        case 1: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = p.trigger_l; b[6] = p.trigger_r; break;
-        case 2: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = packed(p.trigger_l, p.trigger_r); break;
-        case 3: b[6] = p.trigger_l; b[7] = p.trigger_r; break;
+        case 1:
+            b[4] = packed(p.cstick_x, p.cstick_y);
+            b[5] = p.trigger_l;
+            b[6] = p.trigger_r;
+            break;
+        case 2:
+            b[4] = packed(p.cstick_x, p.cstick_y);
+            b[5] = packed(p.trigger_l, p.trigger_r);
+            break;
+        case 3:
+            b[6] = p.trigger_l;
+            b[7] = p.trigger_r;
+            break;
         case 4: break;
         default: b[6] = packed(p.trigger_l, p.trigger_r); break;
         }
@@ -160,8 +174,10 @@ struct SerialInterface final : Device {
             } else {
                 std::uint8_t b[8];
                 fill(p, static_cast<std::uint8_t>(outbuf[chan] >> 8), b);
-                inbuf_h[chan] = (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
-                inbuf_l[chan] = (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
+                inbuf_h[chan] =
+                    (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
+                inbuf_l[chan] =
+                    (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
             }
             status |= 0x20000000u >> (8 * chan);
         }
@@ -173,16 +189,9 @@ SerialInterface si;
 
 } // namespace
 
-void si_set_motor_sink(PadMotorSink sink) {
-    for (unsigned chan = 0; chan < 4; ++chan) {
-        if (si.motor_enabled[chan] && si.motor_sink) si.motor_sink(static_cast<int>(chan), false);
-        si.motor_enabled[chan] = false;
-    }
-    si.motor_sink = std::move(sink);
-}
-
-void si_init(PadSource source) {
+void si_init(PadSource source, PadMotor motor) {
     si.source = std::move(source);
+    si.motor = std::move(motor);
     register_device(0x6400, 0x100, &si);
     si.poll_pads();
 }

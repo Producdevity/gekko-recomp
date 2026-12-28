@@ -16,7 +16,7 @@ namespace gcbe {
 // ranges that did not run are placed away from the rest, so that fewer cache lines hold unused code.
 struct Layout {
     std::vector<std::uint32_t> order;
-    std::map<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> unused;   // by function start
+    std::map<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> unused; // by function start
 };
 
 struct Options {

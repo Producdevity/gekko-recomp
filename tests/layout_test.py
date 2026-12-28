@@ -2,6 +2,7 @@
 
 Usage: layout_test.py GCBE FUZZ_DIR
 """
+
 import subprocess
 import sys
 import tempfile
@@ -15,8 +16,11 @@ out = work / "out.gcbe"
 
 def translate(*options):
     out.unlink(missing_ok=True)
-    return subprocess.run([gcbe, "--dol", fuzz / "fuzz.dol", "--symbols", fuzz / "symbols.txt", "--out", out, *options],
-                          capture_output=True, text=True)
+    return subprocess.run(
+        [gcbe, "--dol", fuzz / "fuzz.dol", "--symbols", fuzz / "symbols.txt", "--out", out, *options],
+        capture_output=True,
+        text=True,
+    )
 
 
 def refused(text, reason):
@@ -57,6 +61,15 @@ start, end = int(hot[0], 16), int(hot[-1], 16)
 refused("", "not a layout file")
 refused(f"{hot[0]}\n", "not a layout file")
 refused(f"dol 1\n{hot[0]}\n", "another version of the game")
-for bad in (f"{start + 4:x}", "zz", f"{hot[0]}\n{hot[0]}", f"{hot[0]} {start:x}-{end + 4:x}", f"{hot[0]} {start - 4:x}-{end:x}",
-            f"{hot[0]} {end:x}-{start:x}", f"{hot[0]} {start + 2:x}-{end:x}", f"{hot[0]} 12", ""):
+for bad in (
+    f"{start + 4:x}",
+    "zz",
+    f"{hot[0]}\n{hot[0]}",
+    f"{hot[0]} {start:x}-{end + 4:x}",
+    f"{hot[0]} {start - 4:x}-{end:x}",
+    f"{hot[0]} {end:x}-{start:x}",
+    f"{hot[0]} {start + 2:x}-{end:x}",
+    f"{hot[0]} 12",
+    "",
+):
     refused(f"{' '.join(game)}\n{bad}\n", "does not match the game's functions")

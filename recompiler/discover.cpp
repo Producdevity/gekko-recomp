@@ -90,7 +90,7 @@ private:
         bool valid = true;
         bool complete = true;
         bool cond_return = false;
-        std::uint32_t reach = 0;   // the last address where a start could change this result
+        std::uint32_t reach = 0; // the last address where a start could change this result
         std::vector<std::pair<std::uint32_t, Found>> found;
         std::vector<std::uint32_t> labels, table_words, crossed;
         unsigned jump_tables = 0, unresolved_jumps = 0;
@@ -130,7 +130,7 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pointers_;
     std::vector<std::uint32_t> module_calls_;
 
-    std::set<std::uint32_t> changed_;   // where a start came, went or became strong since the last round
+    std::set<std::uint32_t> changed_; // where a start came, went or became strong since the last round
 
     std::uint32_t start_ = 0, limit_ = 0, epoch_ = 0;
     Extent cur_;
@@ -177,8 +177,7 @@ bool Discovery::add(std::uint32_t address, Found found) {
         }
         return false;
     }
-    if (strong(found) && found != Found::entry && !follows_end(address) && !is_call(word(address - 4)))
-        return false;
+    if (strong(found) && found != Found::entry && !follows_end(address) && !is_call(word(address - 4))) return false;
     if (!strong(found) && (labels_.count(address) || !follows_end(address))) return false;
     starts_[address] = found;
     changed_.insert(address);
@@ -312,11 +311,8 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
             }
             if (always(i)) return;
             continue;
-        case Op::rfi:
-            return;
-        default:
-            track(i, op, r);
-            continue;
+        case Op::rfi: return;
+        default: track(i, op, r); continue;
         }
     }
 }
@@ -507,7 +503,8 @@ std::vector<Discovered> Discovery::run(DiscoveryStats& stats) {
             if (a >= limit) continue;
             if (rejected_.count(a)) {
                 for (a += 4; a < limit; a += 4)
-                    if (is_prologue(word(a)) && ends_flow(word(a - 4)) && !rejected_.count(a) && !starts_.count(a)) break;
+                    if (is_prologue(word(a)) && ends_flow(word(a - 4)) && !rejected_.count(a) && !starts_.count(a))
+                        break;
                 if (a >= limit) continue;
             }
             if (!add(a, Found::gap)) continue;
@@ -546,7 +543,9 @@ std::vector<Entry> register_save_entries(const Image& image) {
             std::uint32_t first = a - 4;
             for (unsigned reg = 30; reg >= 14 && first - 4 >= s.address; --reg) {
                 Insn i{image.read32(first - 4)};
-                if (decode(i) != op || i.rd() != reg || i.ra() != kR11 || i.simm() != -size * static_cast<int>(32 - reg)) break;
+                if (decode(i) != op || i.rd() != reg || i.ra() != kR11 ||
+                    i.simm() != -size * static_cast<int>(32 - reg))
+                    break;
                 first -= 4;
             }
             if (first == a - 4) continue;

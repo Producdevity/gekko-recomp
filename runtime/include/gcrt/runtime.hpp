@@ -83,7 +83,10 @@ void wait_for_event(std::uint64_t max_ns);
 // Any thread.
 void wake_guest();
 // The calling thread's longest wait on host work since the last take_longest_stall.
-struct Stall { const char* what = nullptr; std::uint64_t ns = 0; };
+struct Stall {
+    const char* what = nullptr;
+    std::uint64_t ns = 0;
+};
 void note_stall(const char* what, std::uint64_t ns);
 Stall take_longest_stall();
 // A register that changes with time was read: the spin loop has to keep polling instead of sleeping.
@@ -109,9 +112,21 @@ void clear_decrementer();
 
 // Interrupt causes, as PI INTSR bits.
 enum : std::uint32_t {
-    PI_ERROR = 0x1, PI_RSW = 0x2, PI_DI = 0x4, PI_SI = 0x8, PI_EXI = 0x10, PI_AI = 0x20, PI_DSP = 0x40,
-    PI_MEM = 0x80, PI_VI = 0x100, PI_PE_TOKEN = 0x200, PI_PE_FINISH = 0x400, PI_CP = 0x800, PI_DEBUG = 0x1000,
-    PI_HSP = 0x2000, PI_HOLLYWOOD = 0x4000,
+    PI_ERROR = 0x1,
+    PI_RSW = 0x2,
+    PI_DI = 0x4,
+    PI_SI = 0x8,
+    PI_EXI = 0x10,
+    PI_AI = 0x20,
+    PI_DSP = 0x40,
+    PI_MEM = 0x80,
+    PI_VI = 0x100,
+    PI_PE_TOKEN = 0x200,
+    PI_PE_FINISH = 0x400,
+    PI_CP = 0x800,
+    PI_DEBUG = 0x1000,
+    PI_HSP = 0x2000,
+    PI_HOLLYWOOD = 0x4000,
 };
 // Devices call this when their interrupt output may have changed.
 void interrupts_changed();
@@ -125,19 +140,27 @@ std::uint64_t fiber_count();
 // False on the thread's own stack.
 bool fiber_stack_range(std::uintptr_t& low, std::uintptr_t& high);
 // Real time with no runnable guest thread, and the part of it with GX commands still to process.
-struct IdleTime { std::uint64_t total_ns, gx_busy_ns; };
+struct IdleTime {
+    std::uint64_t total_ns, gx_busy_ns;
+};
 IdleTime idle_time();
 
 struct Device {
     virtual ~Device() = default;
-    virtual std::uint32_t read16(std::uint32_t offset) { (void)offset; return 0; }
+    virtual std::uint32_t read16(std::uint32_t offset) {
+        (void)offset;
+        return 0;
+    }
     virtual std::uint32_t read32(std::uint32_t offset) { return (read16(offset) << 16) | read16(offset + 2); }
-    virtual void write16(std::uint32_t offset, std::uint32_t value) { (void)offset; (void)value; }
+    virtual void write16(std::uint32_t offset, std::uint32_t value) {
+        (void)offset;
+        (void)value;
+    }
     virtual void write32(std::uint32_t offset, std::uint32_t value) {
         write16(offset, value >> 16);
         write16(offset + 2, value & 0xFFFF);
     }
-    virtual std::uint32_t irq() { return 0; }   // PI cause bits
+    virtual std::uint32_t irq() { return 0; } // PI cause bits
     virtual const char* name() const = 0;
 };
 void register_device(std::uint32_t base, std::uint32_t size, Device*);

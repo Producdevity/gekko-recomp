@@ -7,6 +7,7 @@ Usage:
   python3 -I gcdisc.py ls IMAGE.iso
   python3 -I gcdisc.py extract IMAGE.iso DISC_PATH OUT
 """
+
 import struct
 import sys
 
@@ -38,7 +39,7 @@ def fst_entries(f):
     fst_off, fst_size = struct.unpack(">II", read(f, 0x424, 8))
     fst = read(f, fst_off, fst_size)
     n = struct.unpack_from(">I", fst, 8)[0]
-    names = fst[n * 12:]
+    names = fst[n * 12 :]
 
     def name(o):
         e = names.index(b"\0", o)
@@ -73,7 +74,11 @@ def main():
                 print("  %-4s file 0x%06x addr 0x%08x size 0x%06x" % s)
             print("  bss 0x%08x size 0x%x entry 0x%08x" % (ba, bs, ep))
             app = read(f, 0x2440, 0x20)
-            print("apploader", app[0:10].decode(errors="replace"), "entry 0x%08x size 0x%x" % struct.unpack_from(">II", app, 0x10))
+            print(
+                "apploader",
+                app[0:10].decode(errors="replace"),
+                "entry 0x%08x size 0x%x" % struct.unpack_from(">II", app, 0x10),
+            )
         elif cmd == "dol":
             h = read(f, dol_off, 0x100)
             data = read(f, dol_off, dol_size(h))

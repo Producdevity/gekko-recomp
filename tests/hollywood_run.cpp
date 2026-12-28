@@ -35,7 +35,9 @@ public:
         return gcrt::phys_ok(physical, size) ? gcrt::phys(physical) : nullptr;
     }
     void before_write(std::uint32_t, std::uint32_t) override {}
-    void schedule(std::uint64_t delay_ns, std::function<void()> run) override { gcrt::schedule_in(delay_ns, std::move(run)); }
+    void schedule(std::uint64_t delay_ns, std::function<void()> run) override {
+        gcrt::schedule_in(delay_ns, std::move(run));
+    }
     void reply(std::uint32_t request) override { gcrt::hollywood::reply(request); }
     void log(const char* line) override { std::printf("%s\n", line); }
 } host;
@@ -51,7 +53,8 @@ void phys_ranges() {
     using gcrt::phys_ok;
     check(phys_ok(0x017FFFFC, 4) && !phys_ok(0x017FFFFD, 4) && !phys_ok(0x01800000, 1), "MEM1 ends at 24 MiB");
     check(phys_ok(0x10000000, 4) && phys_ok(0x13FFFFFC, 4), "a Wii has MEM2");
-    check(!phys_ok(0x13FFFFFD, 4) && !phys_ok(0x14000000, 1) && !phys_ok(0x13FFFFFF, 0xFFFFFFFFu), "MEM2 ends at 64 MiB");
+    check(!phys_ok(0x13FFFFFD, 4) && !phys_ok(0x14000000, 1) && !phys_ok(0x13FFFFFF, 0xFFFFFFFFu),
+          "MEM2 ends at 64 MiB");
     check(phys_ok(0x90000000u, 4), "a cached MEM2 address is MEM2");
     gcrt::console = gcrt::Console::GameCube;
     check(!phys_ok(0x10000000, 4) && phys_ok(0x00000000, 4), "a GameCube has no MEM2");
@@ -62,7 +65,7 @@ void handshake() {
     constexpr std::uint32_t request = 0x10001000u, path = 0x10001100u;
     std::memset(gcrt::phys(request), 0, 0x40);
     std::strcpy(reinterpret_cast<char*>(gcrt::phys(path)), "/dev/es");
-    gcrt::write32(0x90001000u, 1);   // open
+    gcrt::write32(0x90001000u, 1); // open
     gcrt::write32(0x9000100Cu, path);
 
     gcrt::write32(kIrqMask, kIrqIpc);
@@ -113,8 +116,8 @@ void palettes() {
         for (std::uint32_t v : values) bytes.push_back(static_cast<std::uint8_t>(v));
     };
     constexpr std::uint32_t from = palette >> 5;
-    put({0x61, 0x64, from >> 16, from >> 8, from, 0x61, 0x65, 0, 1 << 2, 0});   // 32 bytes to entry 0
-    put({0x08, 0x50, 0, 0, 2, 0, 0x08, 0x70, 0, 0, 0, 9});                      // positions: direct, XYZ floats
+    put({0x61, 0x64, from >> 16, from >> 8, from, 0x61, 0x65, 0, 1 << 2, 0}); // 32 bytes to entry 0
+    put({0x08, 0x50, 0, 0, 2, 0, 0x08, 0x70, 0, 0, 0, 9});                    // positions: direct, XYZ floats
     put({0x90, 0, 3});
     bytes.resize(bytes.size() + 3 * 12);
     backend->feed(bytes.data(), bytes.size());

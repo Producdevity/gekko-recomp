@@ -18,13 +18,21 @@ constexpr W kText = 0x80003100u;
 struct Asm {
     std::vector<W> code;
     std::map<std::string, W> labels;
-    struct Fixup { std::size_t at; std::string to; W lk; bool conditional; };
+    struct Fixup {
+        std::size_t at;
+        std::string to;
+        W lk;
+        bool conditional;
+    };
     std::vector<Fixup> fixups;
 
     W here() const { return kText + static_cast<W>(code.size() * 4); }
     void label(const std::string& name) { labels[name] = here(); }
     void op(W w) { code.push_back(w); }
-    void b(const std::string& to, W lk = 0) { fixups.push_back({code.size(), to, lk, false}); code.push_back(0); }
+    void b(const std::string& to, W lk = 0) {
+        fixups.push_back({code.size(), to, lk, false});
+        code.push_back(0);
+    }
     void bc(W bo, W bi, const std::string& to) {
         fixups.push_back({code.size(), to, bo << 21 | bi << 16, true});
         code.push_back(0);
@@ -74,9 +82,9 @@ bool check_lz() {
         std::printf("FAIL lz11 reference before the start\n");
         return false;
     }
-    std::vector<std::uint8_t> huge = {0x11, 0, 0, 0, 0x01, 0x00, 0x00, 0x02, 0x00, 'A'};   // 32 MiB + 1
+    std::vector<std::uint8_t> huge = {0x11, 0, 0, 0, 0x01, 0x00, 0x00, 0x02, 0x00, 'A'}; // 32 MiB + 1
     huge.resize(0x1000);
-    const std::vector<std::uint8_t> ratio = {0x11, 0, 0, 0, 0x00, 0x10, 0x00, 0x01, 0x00, 'A'};   // 16 MiB from 10 bytes
+    const std::vector<std::uint8_t> ratio = {0x11, 0, 0, 0, 0x00, 0x10, 0x00, 0x01, 0x00, 'A'}; // 16 MiB from 10 bytes
     std::vector<std::uint8_t> truncated = lz11_long;
     truncated.pop_back();
     if (gcr::lz_decompress(huge.data(), huge.size(), out) || gcr::lz_decompress(ratio.data(), ratio.size(), out)) {
@@ -91,7 +99,12 @@ bool check_lz() {
 }
 
 enum Reloc : std::uint8_t {
-    R_PPC_ADDR32 = 1, R_PPC_ADDR16_HA = 6, R_PPC_REL24 = 10, R_PPC_REL14 = 11, R_DOLPHIN_SECTION = 202, R_DOLPHIN_END = 203,
+    R_PPC_ADDR32 = 1,
+    R_PPC_ADDR16_HA = 6,
+    R_PPC_REL24 = 10,
+    R_PPC_REL14 = 11,
+    R_DOLPHIN_SECTION = 202,
+    R_DOLPHIN_END = 203,
 };
 
 bool check_rel() {
@@ -101,9 +114,9 @@ bool check_rel() {
     put32(rel, 0x1C, 3);
     put32(rel, 0x28, 0x40);
     put32(rel, 0x2C, 16);
-    put32(rel, 0x40, 2);       // against itself, so ignored
+    put32(rel, 0x40, 2); // against itself, so ignored
     put32(rel, 0x44, 0x50);
-    put32(rel, 0x48, 0);       // against the DOL
+    put32(rel, 0x48, 0); // against the DOL
     put32(rel, 0x4C, 0x60);
     auto reloc = [&](std::size_t at, std::uint8_t type, W addend) {
         rel[at + 2] = type;
@@ -115,9 +128,9 @@ bool check_rel() {
     reloc(0x68, R_PPC_REL24, 0x80001000);
     reloc(0x70, R_PPC_ADDR32, 0x80002000);
     reloc(0x78, R_PPC_ADDR16_HA, 0x80003000);
-    reloc(0x80, R_PPC_REL14, 0x80004000);   // not used between modules, so ignored
+    reloc(0x80, R_PPC_REL14, 0x80004000); // not used between modules, so ignored
     reloc(0x88, R_DOLPHIN_END, 0);
-    reloc(0x90, R_PPC_REL24, 0x80005000);   // after the end
+    reloc(0x90, R_PPC_REL24, 0x80005000); // after the end
     std::vector<gcr::ModuleEntry> out;
     const bool read = gcr::rel_module_entries(rel.data(), rel.size(), out);
     const std::vector<std::pair<W, bool>> expected = {{0x80001000, true}, {0x80002000, false}, {0x80003000, false}};
@@ -162,54 +175,90 @@ int main() {
     Asm a;
     const W stwu = d(37, 1, 1, -16), pop = addi(1, 1, 16);
     a.label("E");
-    a.op(stwu); a.op(mflr(0)); a.op(stw(0, 1, 20));
-    a.b("A", 1); a.b("S2", 1); a.b("F", 1);
-    a.op(0); a.op(0);   // lis/addi of C, patched below
-    a.op(lwz(0, 1, 20)); a.op(mtlr(0)); a.op(pop);
+    a.op(stwu);
+    a.op(mflr(0));
+    a.op(stw(0, 1, 20));
+    a.b("A", 1);
+    a.b("S2", 1);
+    a.b("F", 1);
+    a.op(0);
+    a.op(0); // lis/addi of C, patched below
+    a.op(lwz(0, 1, 20));
+    a.op(mtlr(0));
+    a.op(pop);
     a.b("T");
-    a.label("A");   // switch on r3 through a table in data
-    a.op(cmplwi(0, 3, 2)); a.bc(12, 1, "A_default");
-    a.op(addis(4, 0, kData >> 16)); a.op(rlwinm(0, 3, 2, 0, 29)); a.op(addi(4, 4, kData & 0xFFFF));
-    a.op(x(0, 4, 0, 23)); a.op(mtctr(0)); a.op(bctr);
+    a.label("A"); // switch on r3 through a table in data
+    a.op(cmplwi(0, 3, 2));
+    a.bc(12, 1, "A_default");
+    a.op(addis(4, 0, kData >> 16));
+    a.op(rlwinm(0, 3, 2, 0, 29));
+    a.op(addi(4, 4, kData & 0xFFFF));
+    a.op(x(0, 4, 0, 23));
+    a.op(mtctr(0));
+    a.op(bctr);
     a.label("A_default");
-    a.op(li(3, -1)); a.op(blr);
+    a.op(li(3, -1));
+    a.op(blr);
     for (int n = 0; n < 3; ++n) {
         a.label("A_" + std::to_string(n));
-        a.op(li(3, 10 + n)); a.op(blr);
+        a.op(li(3, 10 + n));
+        a.op(blr);
     }
-    a.label("S");   // reached only at S2, which code runs into
+    a.label("S"); // reached only at S2, which code runs into
     a.op(stw(3, 4, 0));
     a.label("S2");
-    a.op(li(3, 1)); a.op(blr);
+    a.op(li(3, 1));
+    a.op(blr);
     a.label("T");
-    a.op(li(3, 0)); a.op(blr);
+    a.op(li(3, 0));
+    a.op(blr);
     a.label("C");
     a.op(blr);
-    a.label("F");   // a data word points at F_dead, which a branch from inside the frame jumps over
-    a.op(stwu); a.op(cmpwi(0, 3, 0)); a.bc(12, 2, "F_live"); a.b("F_out");
+    a.label("F"); // a data word points at F_dead, which a branch from inside the frame jumps over
+    a.op(stwu);
+    a.op(cmpwi(0, 3, 0));
+    a.bc(12, 2, "F_live");
+    a.b("F_out");
     a.label("F_dead");
     a.op(li(3, 5));
     a.label("F_live");
     a.op(li(3, 6));
     a.label("F_out");
-    a.op(pop); a.op(blr);
-    a.label("G");   // referenced by nothing; MWCC's dead branch and blr after the loop
+    a.op(pop);
+    a.op(blr);
+    a.label("G"); // referenced by nothing; MWCC's dead branch and blr after the loop
     a.op(stwu);
     a.label("G_loop");
-    a.op(addi(3, 3, 1)); a.op(cmpwi(0, 3, 10)); a.bc(12, 0, "G_loop"); a.op(pop); a.op(blr);
-    a.b("G_loop"); a.op(blr);
-    a.label("H");   // _savegpr_29: entered at every store
-    a.op(stw(29, 11, -12)); a.op(stw(30, 11, -8)); a.op(stw(31, 11, -4)); a.op(blr);
-    a.label("L");   // the same shape off r4 is a context load, not a helper
-    a.op(d(50, 30, 4, -16)); a.op(d(50, 31, 4, -8)); a.op(blr);
-    a.label("M");   // ends by jumping into N's tail, past N, which only a module calls
-    a.op(cmpwi(0, 3, 0)); a.bc(12, 2, "M_out"); a.b("N_tail");
+    a.op(addi(3, 3, 1));
+    a.op(cmpwi(0, 3, 10));
+    a.bc(12, 0, "G_loop");
+    a.op(pop);
+    a.op(blr);
+    a.b("G_loop");
+    a.op(blr);
+    a.label("H"); // _savegpr_29: entered at every store
+    a.op(stw(29, 11, -12));
+    a.op(stw(30, 11, -8));
+    a.op(stw(31, 11, -4));
+    a.op(blr);
+    a.label("L"); // the same shape off r4 is a context load, not a helper
+    a.op(d(50, 30, 4, -16));
+    a.op(d(50, 31, 4, -8));
+    a.op(blr);
+    a.label("M"); // ends by jumping into N's tail, past N, which only a module calls
+    a.op(cmpwi(0, 3, 0));
+    a.bc(12, 2, "M_out");
+    a.b("N_tail");
     a.label("M_out");
     a.op(blr);
     a.label("N");
-    a.op(cmpwi(0, 3, 0)); a.bc(12, 2, "N_tail"); a.op(li(4, 0)); a.op(blr);
+    a.op(cmpwi(0, 3, 0));
+    a.bc(12, 2, "N_tail");
+    a.op(li(4, 0));
+    a.op(blr);
     a.label("N_tail");
-    a.op(stw(4, 3, 0)); a.op(blr);
+    a.op(stw(4, 3, 0));
+    a.op(blr);
     a.label("end");
     a.resolve();
     const W c = a.at("C");
@@ -228,13 +277,34 @@ int main() {
         return 1;
     }
     const auto found = gcr::discover_functions(image);
-    if (!check_found(a, found, {{"E", "A"}, {"A", "S"}, {"S", "T"}, {"T", "C"}, {"C", "F"}, {"F", "G"}, {"G", "H"},
-                                {"H", "L"}, {"L", "M"}, {"M", "end"}}, "discover"))
+    if (!check_found(a, found,
+                     {{"E", "A"},
+                      {"A", "S"},
+                      {"S", "T"},
+                      {"T", "C"},
+                      {"C", "F"},
+                      {"F", "G"},
+                      {"G", "H"},
+                      {"H", "L"},
+                      {"L", "M"},
+                      {"M", "end"}},
+                     "discover"))
         return 1;
     const auto with_modules = gcr::discover_functions(image, nullptr, {{a.at("N"), true}});
-    if (!check_found(a, with_modules, {{"E", "A"}, {"A", "S"}, {"S", "T"}, {"T", "C"}, {"C", "F"}, {"F", "G"},
-                                       {"G", "H"}, {"H", "L"}, {"L", "M"}, {"M", "N"}, {"N", "N_tail"},
-                                       {"N_tail", "end"}}, "discover with a module call"))
+    if (!check_found(a, with_modules,
+                     {{"E", "A"},
+                      {"A", "S"},
+                      {"S", "T"},
+                      {"T", "C"},
+                      {"C", "F"},
+                      {"F", "G"},
+                      {"G", "H"},
+                      {"H", "L"},
+                      {"L", "M"},
+                      {"M", "N"},
+                      {"N", "N_tail"},
+                      {"N_tail", "end"}},
+                     "discover with a module call"))
         return 1;
     if (!check_lz() || !check_rel()) return 1;
     const auto entries = gcr::register_save_entries(image);

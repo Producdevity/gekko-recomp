@@ -42,17 +42,47 @@ constexpr unsigned V_F = 0, V_P = 32, NF = 64;
 
 struct VSet {
     std::uint64_t a = 0, b = 0, f = 0;
-    void add_i(unsigned v) { if (v < 64) a |= 1ull << v; else b |= 1ull << (v - 64); }
+    void add_i(unsigned v) {
+        if (v < 64) a |= 1ull << v;
+        else b |= 1ull << (v - 64);
+    }
     bool has_i(unsigned v) const { return v < 64 ? (a >> v) & 1 : (b >> (v - 64)) & 1; }
     void add_f(unsigned v) { f |= 1ull << v; }
     bool has_f(unsigned v) const { return (f >> v) & 1; }
-    VSet& operator|=(const VSet& o) { a |= o.a; b |= o.b; f |= o.f; return *this; }
-    VSet operator|(const VSet& o) const { VSet r = *this; r |= o; return r; }
-    VSet operator&(const VSet& o) const { VSet r; r.a = a & o.a; r.b = b & o.b; r.f = f & o.f; return r; }
-    VSet operator-(const VSet& o) const { VSet r; r.a = a & ~o.a; r.b = b & ~o.b; r.f = f & ~o.f; return r; }
+    VSet& operator|=(const VSet& o) {
+        a |= o.a;
+        b |= o.b;
+        f |= o.f;
+        return *this;
+    }
+    VSet operator|(const VSet& o) const {
+        VSet r = *this;
+        r |= o;
+        return r;
+    }
+    VSet operator&(const VSet& o) const {
+        VSet r;
+        r.a = a & o.a;
+        r.b = b & o.b;
+        r.f = f & o.f;
+        return r;
+    }
+    VSet operator-(const VSet& o) const {
+        VSet r;
+        r.a = a & ~o.a;
+        r.b = b & ~o.b;
+        r.f = f & ~o.f;
+        return r;
+    }
     bool operator==(const VSet& o) const { return a == o.a && b == o.b && f == o.f; }
     bool operator!=(const VSet& o) const { return !(*this == o); }
-    static VSet all() { VSet s; s.a = ~0ull; s.b = 0x1F; s.f = ~0ull; return s; }
+    static VSet all() {
+        VSet s;
+        s.a = ~0ull;
+        s.b = 0x1F;
+        s.f = ~0ull;
+        return s;
+    }
 };
 
 using namespace gcr::abi;
@@ -66,12 +96,12 @@ VSet sync_mask(bool exact, Sync kind = Sync::full) {
     VSet s;
     if (kind == Sync::ret) {
         s.a = kRetGpr;
-        s.b = 0x18u;   // SO, OV
+        s.b = 0x18u; // SO, OV
         s.f = kRetFpr | (std::uint64_t(kRetFpr) << 32);
         return s;
     }
     s.a = (kVolatileGpr | kSharedGpr) | (std::uint64_t(kind == Sync::call ? kAbiCr : kVolatileCr) << 32);
-    s.b = kind == Sync::call ? 0x1Bu : 0x1Fu;   // LR, CTR, CA, SO, OV
+    s.b = kind == Sync::call ? 0x1Bu : 0x1Fu; // LR, CTR, CA, SO, OV
     s.f = kVolatileFpr | (std::uint64_t(kVolatileFpr) << 32);
     return s;
 }
@@ -109,7 +139,7 @@ bool ctx_word_i(unsigned v) { return v < V_CR || v == V_LR || v == V_CTR; }
 unsigned ctx_off_f(unsigned v) { return v < V_P ? offsetof(gc_ctx, f) + 8 * v : offsetof(gc_ctx, ps1) + 8 * (v - V_P); }
 
 // Set by the external entry and never changed behind it.
-constexpr unsigned kXC = 27, kXM = 28;      // gc_ctx*, guest memory base or &gc_hot (callee-saved)
+constexpr unsigned kXC = 27, kXM = 28; // gc_ctx*, guest memory base or &gc_hot (callee-saved)
 constexpr unsigned kT0 = 16, kT1 = 17;
 constexpr unsigned kScrI[4] = {12, 13, 14, 15};
 constexpr unsigned kScrF[4] = {28, 29, 30, 31};
@@ -121,23 +151,56 @@ bool caller_i(int r) { return r >= 0 && r <= 11; }
 bool caller_f(int r) { return (r >= 0 && r <= 7) || (r >= 16 && r <= 27); }
 
 enum Import : unsigned {
-    I_MEM, I_ATTN, I_STEPS, I_DEADLINE, I_MSR, I_SR, I_SAFEPOINT, I_SPIN, I_CALL, I_JUMP, I_MTMSR, I_MFSPR, I_MTSPR,
-    I_MFTB, I_SC, I_RFI, I_TRAP, I_ILLEGAL, I_SETJMP, I_RESUME_SLOT, I_MTFSF, I_FCTIW, I_IO_R8, I_IO_R16, I_IO_R32,
-    I_IO_R64, I_IO_W8, I_IO_W16, I_IO_W32, I_IO_W64, I_PSQ_L, I_PSQ_ST, I_CALL_SITE, I_HOT, I_COUNT
+    I_MEM,
+    I_ATTN,
+    I_STEPS,
+    I_DEADLINE,
+    I_MSR,
+    I_SR,
+    I_SAFEPOINT,
+    I_SPIN,
+    I_CALL,
+    I_JUMP,
+    I_MTMSR,
+    I_MFSPR,
+    I_MTSPR,
+    I_MFTB,
+    I_SC,
+    I_RFI,
+    I_TRAP,
+    I_ILLEGAL,
+    I_SETJMP,
+    I_RESUME_SLOT,
+    I_MTFSF,
+    I_FCTIW,
+    I_IO_R8,
+    I_IO_R16,
+    I_IO_R32,
+    I_IO_R64,
+    I_IO_W8,
+    I_IO_W16,
+    I_IO_W32,
+    I_IO_W64,
+    I_PSQ_L,
+    I_PSQ_ST,
+    I_CALL_SITE,
+    I_HOT,
+    I_COUNT
 };
 const char* const kImportNames[I_COUNT] = {
-    "gc_mem", "gc_attn", "gc_steps", "gc_step_deadline", "gc_msr", "gc_sr", "gc_safepoint", "gc_spin", "gc_call",
-    "gc_jump", "gc_mtmsr", "gc_mfspr", "gc_mtspr", "gc_mftb", "gc_sc", "gc_rfi", "gc_trap", "gc_illegal",
-    "gcrt_setjmp", "gc_resume_slot", "gc_mtfsf", "gc_fctiw", "gc_io_read8", "gc_io_read16", "gc_io_read32",
-    "gcbe_io_read64", "gc_io_write8", "gc_io_write16", "gc_io_write32", "gc_io_write64", "gcbe_psq_l", "gcbe_psq_st",
-    "gc_call_site", "gc_hot",
+    "gc_mem",       "gc_attn",        "gc_steps",     "gc_step_deadline", "gc_msr",        "gc_sr",
+    "gc_safepoint", "gc_spin",        "gc_call",      "gc_jump",          "gc_mtmsr",      "gc_mfspr",
+    "gc_mtspr",     "gc_mftb",        "gc_sc",        "gc_rfi",           "gc_trap",       "gc_illegal",
+    "gcrt_setjmp",  "gc_resume_slot", "gc_mtfsf",     "gc_fctiw",         "gc_io_read8",   "gc_io_read16",
+    "gc_io_read32", "gcbe_io_read64", "gc_io_write8", "gc_io_write16",    "gc_io_write32", "gc_io_write64",
+    "gcbe_psq_l",   "gcbe_psq_st",    "gc_call_site", "gc_hot",
 };
 
 struct Summary {
     VSet in, out;
     // Values whose context copy the function or its callees may read before writing.
     VSet reads = VSet::all();
-    std::uint8_t writes_sda = 3;   // bit 0 r2, bit 1 r13; callees included
+    std::uint8_t writes_sda = 3; // bit 0 r2, bit 1 r13; callees included
     bool fixed = false;
 };
 
@@ -156,13 +219,17 @@ enum FixKind { F_IMM26, F_IMM19, F_IMM14, F_ADR, F_WORD };
 bool branches(Op op) { return op == Op::b || op == Op::bc || op == Op::bclr || op == Op::bcctr; }
 
 struct FunctionCode {
-    struct Jump { std::size_t at, target; FixKind kind; std::size_t base; };
+    struct Jump {
+        std::size_t at, target;
+        FixKind kind;
+        std::size_t base;
+    };
     std::vector<std::uint32_t> code;
     std::size_t split = 0;   // words from here on are placed apart; 0: none
-    std::vector<Jump> jumps;     // of a split function: linked once both parts are placed
+    std::vector<Jump> jumps; // of a split function: linked once both parts are placed
     std::vector<std::uint32_t> entries;
     std::vector<std::pair<std::uint32_t, std::string>> relocs;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> calls;  // word index of b/bl, guest target
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> calls; // word index of b/bl, guest target
     std::vector<std::pair<std::uint32_t, std::uint32_t>> external_calls;
     std::map<std::string, std::vector<std::uint32_t>> loads;
     std::uint32_t entry = 0;
@@ -170,11 +237,19 @@ struct FunctionCode {
     std::size_t spilled = 0, instructions = 0, invalid = 0, spin_loops = 0;
 };
 
-enum PathFlags : unsigned { P_FLUSH = 1, P_FLUSH_ALL = 2, P_RELOAD = 4, P_RELOAD_ALL = 8, P_LR_IMM = 16, P_ABI = 32, P_RET = 64 };
+enum PathFlags : unsigned {
+    P_FLUSH = 1,
+    P_FLUSH_ALL = 2,
+    P_RELOAD = 4,
+    P_RELOAD_ALL = 8,
+    P_LR_IMM = 16,
+    P_ABI = 32,
+    P_RET = 64
+};
 constexpr int kFall = -2, kExit = -1;
 
 struct Path {
-    int target = kFall;   // instruction index, kFall or kExit
+    int target = kFall; // instruction index, kFall or kExit
     unsigned flags = 0;
     VSet uses, defs;
     int callee = -1;
@@ -184,13 +259,13 @@ struct Info {
     VSet uses, defs;
     VSet flush;
     VSet flush_live;
-    VSet seen_after;   // context copy may be read after this call returns
-    VSet from_context;   // only in the context: loaded from it into their registers
-    VSet context_after;   // read by a later from_context
+    VSet seen_after;    // context copy may be read after this call returns
+    VSet from_context;  // only in the context: loaded from it into their registers
+    VSet context_after; // read by a later from_context
     bool store_lr = true;
     VSet so_copies;
     bool from_flags = false;
-    int cr_bit = -1;   // copied by an rlwinm through mfcr
+    int cr_bit = -1; // copied by an rlwinm through mfcr
     bool saves = false;
     bool falls = true;
     std::vector<Path> paths;
@@ -201,7 +276,8 @@ struct Info {
 class Compiler {
 public:
     Compiler(const gcr::Program& p, const gcr::Function& f, const Options& o, const std::vector<Summary>& sums)
-        : p_(p), f_(f), opt_(o), sums_(sums), in_(sums[p.by_start.at(f.start)].in), out_regs_(sums[p.by_start.at(f.start)].out) {}
+        : p_(p), f_(f), opt_(o), sums_(sums), in_(sums[p.by_start.at(f.start)].in),
+          out_regs_(sums[p.by_start.at(f.start)].out) {}
     FunctionCode run();
     // in: passable values live at the entry; out: results modified on every path to every exit.
     Summary summarize(std::vector<Site>& sites);
@@ -219,18 +295,38 @@ private:
     bool finish();
     void schedule_code();
 
-    int new_label() { label_pos_.push_back(-1); return static_cast<int>(label_pos_.size() - 1); }
+    int new_label() {
+        label_pos_.push_back(-1);
+        return static_cast<int>(label_pos_.size() - 1);
+    }
     void bind(int l) { label_pos_[l] = static_cast<int>(a_.pos()); }
-    struct Fix { std::size_t at; int label; FixKind kind; std::size_t base; };
+    struct Fix {
+        std::size_t at;
+        int label;
+        FixKind kind;
+        std::size_t base;
+    };
     void fix(int label, FixKind k, std::size_t base = 0) { fixes_.push_back({a_.pos(), label, k, base}); }
-    void jmp(int l) { fix(l, F_IMM26); a_.b(0); }
-    void jcc(Cond c, int l) { fix(l, F_IMM19); a_.bcond(c, 0); }
-    void jz(unsigned r, int l, bool nz) { fix(l, F_IMM19); a_.cbz(r, 0, nz); }
+    void jmp(int l) {
+        fix(l, F_IMM26);
+        a_.b(0);
+    }
+    void jcc(Cond c, int l) {
+        fix(l, F_IMM19);
+        a_.bcond(c, 0);
+    }
+    void jz(unsigned r, int l, bool nz) {
+        fix(l, F_IMM19);
+        a_.cbz(r, 0, nz);
+    }
     int guest_label(std::uint32_t pc) { return labels_.at(pc); }
 
     void load_import(unsigned xd, const std::string& name);
     void load_import(unsigned xd, Import i) { load_import(xd, kImportNames[i]); }
-    void call_import(const std::string& name) { load_import(kT0, name); a_.blr(kT0); }
+    void call_import(const std::string& name) {
+        load_import(kT0, name);
+        a_.blr(kT0);
+    }
     void call_import(Import i) { call_import(kImportNames[i]); }
 
     unsigned ri(unsigned v, int into = -1);
@@ -259,10 +355,16 @@ private:
     bool cold_mode_ = false;
     void swap_value(unsigned rd, unsigned rn, unsigned kind) {
         if (kind == 1) a_.rev(rd, rn);
-        else { a_.rev16(rd, rn); if (kind == 3) a_.sxth(rd, rd); }
+        else {
+            a_.rev16(rd, rn);
+            if (kind == 3) a_.sxth(rd, rd);
+        }
     }
     void to_raw(unsigned r, unsigned kind) {
-        if (kind == 1) { a_.rev(r, r); return; }
+        if (kind == 1) {
+            a_.rev(r, r);
+            return;
+        }
         a_.ubfx(r, r, 0, 16);
         a_.rev16(r, r);
     }
@@ -280,10 +382,20 @@ private:
         }
     }
     bool keeps_pending(Op op, Insn i) const;
-    void set_f(unsigned v, unsigned src) { unsigned d = wf(v, static_cast<int>(src)); a_.fmov(d, src); cf(v, d); }
-    void note_use_i(unsigned v) { if (analyzing_ && !cur().defs.has_i(v)) cur().uses.add_i(v); }
-    void note_def_i(unsigned v) { if (analyzing_) cur().defs.add_i(v); }
-    void note_use_f(unsigned v) { if (analyzing_ && !cur().defs.has_f(v)) cur().uses.add_f(v); }
+    void set_f(unsigned v, unsigned src) {
+        unsigned d = wf(v, static_cast<int>(src));
+        a_.fmov(d, src);
+        cf(v, d);
+    }
+    void note_use_i(unsigned v) {
+        if (analyzing_ && !cur().defs.has_i(v)) cur().uses.add_i(v);
+    }
+    void note_def_i(unsigned v) {
+        if (analyzing_) cur().defs.add_i(v);
+    }
+    void note_use_f(unsigned v) {
+        if (analyzing_ && !cur().defs.has_f(v)) cur().uses.add_f(v);
+    }
     Info& cur() { return info_[k_]; }
     [[noreturn]] void fail(const char* what) const {
         char b[160];
@@ -336,7 +448,12 @@ private:
         load_context(info_[k_].from_context, arg_reg_i, arg_reg_f);
     }
     template <class I, class F> void load_context(const VSet& s, I reg_i, F reg_f);
-    struct ContextRun { int reg = -1; unsigned off = 0; unsigned size = 0; bool load = false, fp = false; } run_;
+    struct ContextRun {
+        int reg = -1;
+        unsigned off = 0;
+        unsigned size = 0;
+        bool load = false, fp = false;
+    } run_;
     void context_access(bool load, bool fp, unsigned reg, unsigned off);
     void context_end();
     void return_after_call(const VSet& got);
@@ -358,12 +475,22 @@ private:
     bool refills(std::size_t k) const;
     void find_io_regs();
     // unknown: unchecked, and might reach a hardware register.
-    struct Ref { unsigned reg; bool host; std::int32_t off; bool unknown; };
+    struct Ref {
+        unsigned reg;
+        bool host;
+        std::int32_t off;
+        bool unknown;
+    };
     Ref ref_d(unsigned ra, std::int32_t d, unsigned size, bool update, bool check);
-    Ref ref_x(unsigned ra, unsigned rb, bool update, bool check) { return {ea_x(ra, rb, update), opt_.zero_mem, 0, !check}; }
+    Ref ref_x(unsigned ra, unsigned rb, bool update, bool check) {
+        return {ea_x(ra, rb, update), opt_.zero_mem, 0, !check};
+    }
     void access(const Ref& r, unsigned code, bool load, bool fp, unsigned rt);
     std::vector<std::pair<std::size_t, std::uint8_t>> refs_;
-    struct Known { bool known = false; std::uint32_t value = 0; };
+    struct Known {
+        bool known = false;
+        std::uint32_t value = 0;
+    };
     Known known_[32];
     bool known_reg(unsigned r, std::uint32_t& v) const {
         if (!known_[r].known) return false;
@@ -371,10 +498,15 @@ private:
         return true;
     }
     bool constant(unsigned ra, std::uint32_t& v) const {
-        if (ra == 0) { v = 0; return true; }
+        if (ra == 0) {
+            v = 0;
+            return true;
+        }
         return known_reg(ra, v);
     }
-    void forget_all() { for (auto& k : known_) k.known = false; }
+    void forget_all() {
+        for (auto& k : known_) k.known = false;
+    }
     void track(std::size_t k);
     void track_defs(std::size_t k);
     std::map<std::size_t, std::vector<std::pair<unsigned, std::uint32_t>>> carried_;
@@ -407,7 +539,11 @@ private:
     void cold(std::function<void()> fn);
     void logic_imm32(unsigned opc, unsigned rd, unsigned rn, std::uint32_t imm);
 
-    struct Flags { std::size_t branch = 0; unsigned bit = 32; Cond cond = a64::EQ; };
+    struct Flags {
+        std::size_t branch = 0;
+        unsigned bit = 32;
+        Cond cond = a64::EQ;
+    };
     unsigned branch_bit(std::size_t k) const;
     void set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, bool fp);
     void record(unsigned reg);
@@ -474,8 +610,8 @@ private:
     const Options& opt_;
     const std::vector<Summary>& sums_;
     const VSet in_, out_regs_;
-    VSet crossing_;              // live across a call without a reload: never in caller-saved registers
-    VSet ret_must_;              // results modified on every path to every return and tail branch
+    VSet crossing_; // live across a call without a reload: never in caller-saved registers
+    VSet ret_must_; // results modified on every path to every return and tail branch
     bool exits_ = false;
     std::vector<Site> sites_;
     std::vector<VSet> demand_;
@@ -510,10 +646,16 @@ private:
 
     std::vector<int> label_pos_;
     std::vector<Fix> fixes_;
-    struct ColdPath { bool apart; std::function<void()> emit; };
+    struct ColdPath {
+        bool apart;
+        std::function<void()> emit;
+    };
     std::vector<ColdPath> cold_;
     // Where the code changes between the part that runs and the part that does not.
-    struct Mark { int label; bool apart; };
+    struct Mark {
+        int label;
+        bool apart;
+    };
     std::vector<Mark> marks_;
     bool apart_ = false;
     bool unused(std::uint32_t pc) const;
@@ -521,7 +663,11 @@ private:
     void split_code();
     void log_block(std::uint32_t pc);
     void move_code(const std::vector<std::uint32_t>& moved);
-    struct Table { int label; int fallback; std::vector<int> entries; };
+    struct Table {
+        int label;
+        int fallback;
+        std::vector<int> entries;
+    };
     std::vector<Table> tables_;
     Flags flags_;
 };
@@ -548,54 +694,222 @@ Effects effects(Op op, Insn i) {
         e.size = size;
     };
     switch (op) {
-    case Op::addi: case Op::addis: e.gr = ga(); e.gw = g(i.rd()); break;
-    case Op::addic: case Op::addic_rc: case Op::subfic: case Op::mulli: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
-    case Op::ori: case Op::oris: case Op::xori: case Op::xoris: case Op::andi_rc: case Op::andis_rc: case Op::rlwinm:
-    case Op::srawi: case Op::extsb: case Op::extsh: case Op::cntlzw:
-        e.gr = g(i.rs()); e.gw = g(i.ra()); break;
-    case Op::rlwimi: e.gr = g(i.rs()) | g(i.ra()); e.gw = g(i.ra()); break;
-    case Op::rlwnm: case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor:
-    case Op::eqv: case Op::slw: case Op::srw: case Op::sraw:
-        e.gr = g(i.rs()) | g(i.rb()); e.gw = g(i.ra()); break;
-    case Op::cmpi: case Op::cmpli: e.gr = g(i.ra()); break;
-    case Op::cmp: case Op::cmpl: e.gr = g(i.ra()) | g(i.rb()); break;
-    case Op::add: case Op::addc: case Op::adde: case Op::subf: case Op::subfc: case Op::subfe: case Op::mullw:
-    case Op::mulhw: case Op::mulhwu: case Op::divw: case Op::divwu:
-        e.gr = g(i.ra()) | g(i.rb()); e.gw = g(i.rd()); break;
-    case Op::addze: case Op::addme: case Op::subfze: case Op::subfme: case Op::neg: e.gr = g(i.ra()); e.gw = g(i.rd()); break;
+    case Op::addi:
+    case Op::addis:
+        e.gr = ga();
+        e.gw = g(i.rd());
+        break;
+    case Op::addic:
+    case Op::addic_rc:
+    case Op::subfic:
+    case Op::mulli:
+        e.gr = g(i.ra());
+        e.gw = g(i.rd());
+        break;
+    case Op::ori:
+    case Op::oris:
+    case Op::xori:
+    case Op::xoris:
+    case Op::andi_rc:
+    case Op::andis_rc:
+    case Op::rlwinm:
+    case Op::srawi:
+    case Op::extsb:
+    case Op::extsh:
+    case Op::cntlzw:
+        e.gr = g(i.rs());
+        e.gw = g(i.ra());
+        break;
+    case Op::rlwimi:
+        e.gr = g(i.rs()) | g(i.ra());
+        e.gw = g(i.ra());
+        break;
+    case Op::rlwnm:
+    case Op::and_:
+    case Op::andc:
+    case Op::or_:
+    case Op::orc:
+    case Op::xor_:
+    case Op::nand:
+    case Op::nor:
+    case Op::eqv:
+    case Op::slw:
+    case Op::srw:
+    case Op::sraw:
+        e.gr = g(i.rs()) | g(i.rb());
+        e.gw = g(i.ra());
+        break;
+    case Op::cmpi:
+    case Op::cmpli: e.gr = g(i.ra()); break;
+    case Op::cmp:
+    case Op::cmpl: e.gr = g(i.ra()) | g(i.rb()); break;
+    case Op::add:
+    case Op::addc:
+    case Op::adde:
+    case Op::subf:
+    case Op::subfc:
+    case Op::subfe:
+    case Op::mullw:
+    case Op::mulhw:
+    case Op::mulhwu:
+    case Op::divw:
+    case Op::divwu:
+        e.gr = g(i.ra()) | g(i.rb());
+        e.gw = g(i.rd());
+        break;
+    case Op::addze:
+    case Op::addme:
+    case Op::subfze:
+    case Op::subfme:
+    case Op::neg:
+        e.gr = g(i.ra());
+        e.gw = g(i.rd());
+        break;
     case Op::mfcr: e.gw = g(i.rd()); break;
     case Op::mtcrf: e.gr = g(i.rs()); break;
-    case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
-    case Op::crnor: case Op::creqv: case Op::dcbt: case Op::dcbtst:
+    case Op::mcrf:
+    case Op::crand:
+    case Op::crandc:
+    case Op::cror:
+    case Op::crorc:
+    case Op::crxor:
+    case Op::crnand:
+    case Op::crnor:
+    case Op::creqv:
+    case Op::dcbt:
+    case Op::dcbtst: break;
+    case Op::mfspr:
+        if (i.spr() == 8 || i.spr() == 9) e.gw = g(i.rd());
+        else e.barrier = true;
         break;
-    case Op::mfspr: if (i.spr() == 8 || i.spr() == 9) e.gw = g(i.rd()); else e.barrier = true; break;
-    case Op::mtspr: if (i.spr() == 8 || i.spr() == 9) e.gr = g(i.rs()); else e.barrier = true; break;
-    case Op::lwz: mem(1, 4, false); e.gw = g(i.rd()); break;
-    case Op::lhz: case Op::lha: mem(1, 2, false); e.gw = g(i.rd()); break;
-    case Op::lbz: mem(1, 1, false); e.gw = g(i.rd()); break;
-    case Op::lwzx: case Op::lhzx: case Op::lhax: case Op::lbzx: mem(1, 4, true); e.gw = g(i.rd()); break;
-    case Op::lfs: mem(1, 4, false); e.fw = g(i.rd()); break;
-    case Op::lfd: mem(1, 8, false); e.fw = g(i.rd()); break;
-    case Op::lfsx: case Op::lfdx: mem(1, 8, true); e.fw = g(i.rd()); break;
-    case Op::stw: mem(2, 4, false); e.gr |= g(i.rs()); break;
-    case Op::sth: mem(2, 2, false); e.gr |= g(i.rs()); break;
-    case Op::stb: mem(2, 1, false); e.gr |= g(i.rs()); break;
-    case Op::stwx: case Op::sthx: case Op::stbx: mem(2, 4, true); e.gr |= g(i.rs()); break;
-    case Op::stfs: mem(2, 4, false); e.fr = g(i.rs()); break;
-    case Op::stfd: mem(2, 8, false); e.fr = g(i.rs()); break;
-    case Op::stfsx: case Op::stfdx: case Op::stfiwx: mem(2, 8, true); e.fr = g(i.rs()); break;
-    case Op::fcmpu: case Op::fcmpo: case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1:
-        e.fr = g(i.ra()) | g(i.rb()); break;
-    case Op::fdivs: case Op::fsubs: case Op::fadds: case Op::fres: case Op::fmuls: case Op::fmsubs: case Op::fmadds:
-    case Op::fnmsubs: case Op::fnmadds: case Op::fdiv: case Op::fsub: case Op::fadd: case Op::fsel: case Op::fmul:
-    case Op::frsqrte: case Op::fmsub: case Op::fmadd: case Op::fnmsub: case Op::fnmadd: case Op::frsp: case Op::fctiwz:
-    case Op::fneg: case Op::fmr: case Op::fnabs: case Op::fabs:
-    case Op::ps_sum0: case Op::ps_sum1: case Op::ps_muls0: case Op::ps_muls1: case Op::ps_madds0: case Op::ps_madds1:
-    case Op::ps_div: case Op::ps_sub: case Op::ps_add: case Op::ps_sel: case Op::ps_res: case Op::ps_mul:
-    case Op::ps_rsqrte: case Op::ps_msub: case Op::ps_madd: case Op::ps_nmsub: case Op::ps_nmadd: case Op::ps_neg:
-    case Op::ps_mr: case Op::ps_nabs: case Op::ps_abs: case Op::ps_merge00: case Op::ps_merge01: case Op::ps_merge10:
+    case Op::mtspr:
+        if (i.spr() == 8 || i.spr() == 9) e.gr = g(i.rs());
+        else e.barrier = true;
+        break;
+    case Op::lwz:
+        mem(1, 4, false);
+        e.gw = g(i.rd());
+        break;
+    case Op::lhz:
+    case Op::lha:
+        mem(1, 2, false);
+        e.gw = g(i.rd());
+        break;
+    case Op::lbz:
+        mem(1, 1, false);
+        e.gw = g(i.rd());
+        break;
+    case Op::lwzx:
+    case Op::lhzx:
+    case Op::lhax:
+    case Op::lbzx:
+        mem(1, 4, true);
+        e.gw = g(i.rd());
+        break;
+    case Op::lfs:
+        mem(1, 4, false);
+        e.fw = g(i.rd());
+        break;
+    case Op::lfd:
+        mem(1, 8, false);
+        e.fw = g(i.rd());
+        break;
+    case Op::lfsx:
+    case Op::lfdx:
+        mem(1, 8, true);
+        e.fw = g(i.rd());
+        break;
+    case Op::stw:
+        mem(2, 4, false);
+        e.gr |= g(i.rs());
+        break;
+    case Op::sth:
+        mem(2, 2, false);
+        e.gr |= g(i.rs());
+        break;
+    case Op::stb:
+        mem(2, 1, false);
+        e.gr |= g(i.rs());
+        break;
+    case Op::stwx:
+    case Op::sthx:
+    case Op::stbx:
+        mem(2, 4, true);
+        e.gr |= g(i.rs());
+        break;
+    case Op::stfs:
+        mem(2, 4, false);
+        e.fr = g(i.rs());
+        break;
+    case Op::stfd:
+        mem(2, 8, false);
+        e.fr = g(i.rs());
+        break;
+    case Op::stfsx:
+    case Op::stfdx:
+    case Op::stfiwx:
+        mem(2, 8, true);
+        e.fr = g(i.rs());
+        break;
+    case Op::fcmpu:
+    case Op::fcmpo:
+    case Op::ps_cmpu0:
+    case Op::ps_cmpo0:
+    case Op::ps_cmpu1:
+    case Op::ps_cmpo1: e.fr = g(i.ra()) | g(i.rb()); break;
+    case Op::fdivs:
+    case Op::fsubs:
+    case Op::fadds:
+    case Op::fres:
+    case Op::fmuls:
+    case Op::fmsubs:
+    case Op::fmadds:
+    case Op::fnmsubs:
+    case Op::fnmadds:
+    case Op::fdiv:
+    case Op::fsub:
+    case Op::fadd:
+    case Op::fsel:
+    case Op::fmul:
+    case Op::frsqrte:
+    case Op::fmsub:
+    case Op::fmadd:
+    case Op::fnmsub:
+    case Op::fnmadd:
+    case Op::frsp:
+    case Op::fctiwz:
+    case Op::fneg:
+    case Op::fmr:
+    case Op::fnabs:
+    case Op::fabs:
+    case Op::ps_sum0:
+    case Op::ps_sum1:
+    case Op::ps_muls0:
+    case Op::ps_muls1:
+    case Op::ps_madds0:
+    case Op::ps_madds1:
+    case Op::ps_div:
+    case Op::ps_sub:
+    case Op::ps_add:
+    case Op::ps_sel:
+    case Op::ps_res:
+    case Op::ps_mul:
+    case Op::ps_rsqrte:
+    case Op::ps_msub:
+    case Op::ps_madd:
+    case Op::ps_nmsub:
+    case Op::ps_nmadd:
+    case Op::ps_neg:
+    case Op::ps_mr:
+    case Op::ps_nabs:
+    case Op::ps_abs:
+    case Op::ps_merge00:
+    case Op::ps_merge01:
+    case Op::ps_merge10:
     case Op::ps_merge11:
-        e.fr = g(i.ra()) | g(i.rb()) | g(i.rc()); e.fw = g(i.rd()); break;
+        e.fr = g(i.ra()) | g(i.rb()) | g(i.rc());
+        e.fw = g(i.rd());
+        break;
     default: e.barrier = true; break;
     }
     return e;
@@ -606,7 +920,8 @@ bool may_pass(const Effects& x, const Effects& y) {
     if ((y.gw & x.gr) || (y.fw & x.fr) || (x.gw & (y.gr | y.gw)) || (x.fw & (y.fr | y.fw))) return false;
     if (y.mem == 2) {
         if (!(x.dform && y.dform && x.base == 1 && y.base == 1)) return false;
-        return x.disp + static_cast<std::int32_t>(x.size) <= y.disp || y.disp + static_cast<std::int32_t>(y.size) <= x.disp;
+        return x.disp + static_cast<std::int32_t>(x.size) <= y.disp ||
+               y.disp + static_cast<std::int32_t>(y.size) <= x.disp;
     }
     if (y.mem == 1) return plain_base(x) || plain_base(y);
     return true;
@@ -649,7 +964,8 @@ void Compiler::decode() {
         Insn i = insns_[n_ - 1];
         Op op = ops_[n_ - 1];
         ended_ = (op == Op::b && !i.lk()) ||
-                 ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) || op == Op::rfi;
+                 ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) ||
+                 op == Op::rfi;
     }
     if (!f_.exact) inline_save_helpers();
     find_io_regs();
@@ -659,11 +975,20 @@ void Compiler::decode() {
 // host.
 void Compiler::inline_save_helpers() {
     auto label = [&](std::size_t k) { return k && label_pcs_.count(pcs_[k]); };
-    auto branch = [&](std::size_t k) { return ops_[k] == Op::b || ops_[k] == Op::bc || ops_[k] == Op::bclr || ops_[k] == Op::bcctr; };
-    auto target_of = [&](std::size_t k) { return insns_[k].aa() ? static_cast<std::uint32_t>(insns_[k].li()) : pcs_[k] + insns_[k].li(); };
-    auto returns = [&](std::size_t k) { return ops_[k] == Op::bclr && !insns_[k].lk() && (insns_[k].bo() & 0x14) == 0x14; };
+    auto branch = [&](std::size_t k) {
+        return ops_[k] == Op::b || ops_[k] == Op::bc || ops_[k] == Op::bclr || ops_[k] == Op::bcctr;
+    };
+    auto target_of = [&](std::size_t k) {
+        return insns_[k].aa() ? static_cast<std::uint32_t>(insns_[k].li()) : pcs_[k] + insns_[k].li();
+    };
+    auto returns = [&](std::size_t k) {
+        return ops_[k] == Op::bclr && !insns_[k].lk() && (insns_[k].bo() & 0x14) == 0x14;
+    };
     // These access rN to r31 or fN to f31 below r11.
-    struct Helper { unsigned first = 0; bool load = false, fp = false; };
+    struct Helper {
+        unsigned first = 0;
+        bool load = false, fp = false;
+    };
     auto helper = [&](std::size_t k) {
         Helper h;
         if (ops_[k] != Op::b || !insns_[k].lk() || site(pcs_[k])) return h;
@@ -676,7 +1001,9 @@ void Compiler::inline_save_helpers() {
         std::uint32_t at = f->start;
         for (unsigned r = first.rd(); r < 32; ++r, at += 4) {
             const Insn i{at < f->end ? p_.image->read32(at) : 0};
-            if (gcr::decode(i) != op || i.rd() != r || i.ra() != 11 || i.simm() != (fp ? -8 : -4) * static_cast<int>(32 - r)) return h;
+            if (gcr::decode(i) != op || i.rd() != r || i.ra() != 11 ||
+                i.simm() != (fp ? -8 : -4) * static_cast<int>(32 - r))
+                return h;
         }
         if (at >= f->end || p_.image->read32(at) != 0x4E800020u || first.rd() < 14) return h;
         return Helper{first.rd(), op == Op::lwz || op == Op::lfd, fp};
@@ -692,7 +1019,9 @@ void Compiler::inline_save_helpers() {
         const Helper h = helper(k);
         if (!h.first) continue;
         if (!h.load) {
-            if (h.fp || !k || label(k) || ops_[k - 1] != Op::addi || insns_[k - 1].rd() != 11 || insns_[k - 1].ra() != 1) continue;
+            if (h.fp || !k || label(k) || ops_[k - 1] != Op::addi || insns_[k - 1].rd() != 11 ||
+                insns_[k - 1].ra() != 1)
+                continue;
             const std::int32_t at = insns_[k - 1].simm() - 4 * static_cast<std::int32_t>(32 - h.first);
             ops_[k] = Op::stmw;
             insns_[k].w = 47u << 26 | h.first << 21 | 1u << 16 | (static_cast<std::uint32_t>(at) & 0xFFFF);
@@ -759,12 +1088,15 @@ std::vector<VSet> Compiler::observed(bool callers, bool callee_reads) const {
                 } else if (p.flags & (P_FLUSH | P_FLUSH_ALL)) {
                     u = VSet::all();
                 }
-                if (p.flags & P_LR_IMM) u = u - (d & lr);   // the call sets LR before the callee can read it
+                if (p.flags & P_LR_IMM) u = u - (d & lr); // the call sets LR before the callee can read it
                 l |= u | (t - d);
             }
             VSet live = in.uses | (l - in.defs);
             if ((l & in.so_copies) != VSet{}) live.add_i(V_SO);
-            if (live != o[k]) { o[k] = live; changed = true; }
+            if (live != o[k]) {
+                o[k] = live;
+                changed = true;
+            }
         }
     }
     return o;
@@ -789,7 +1121,9 @@ void Compiler::analyze_instructions() {
 
 void Compiler::carry_io_constants() {
     if (!io_regs_) return;
-    struct State { std::uint32_t known = 0, value[32] = {}; };
+    struct State {
+        std::uint32_t known = 0, value[32] = {};
+    };
     std::vector<State> in(n_ + 1);
     std::vector<char> reached(n_ + 1, 0);
     reached[0] = 1;
@@ -810,7 +1144,10 @@ void Compiler::carry_io_constants() {
             std::uint32_t both = in[at].known & s.known;
             for (unsigned r = 1; r < 32; ++r)
                 if (((both >> r) & 1) && in[at].value[r] != s.value[r]) both &= ~(1u << r);
-            if (both != in[at].known) { in[at].known = both; changed = true; }
+            if (both != in[at].known) {
+                in[at].known = both;
+                changed = true;
+            }
         };
         for (std::size_t k = 0; k < n_; ++k) {
             if (!reached[k]) continue;
@@ -875,7 +1212,10 @@ void Compiler::analyze() {
             }
             VSet live = in.uses | (l - in.defs);
             if ((l & in.so_copies) != VSet{}) live.add_i(V_SO);
-            if (live != demand_[k]) { demand_[k] = live; changed = true; }
+            if (live != demand_[k]) {
+                demand_[k] = live;
+                changed = true;
+            }
         }
     }
     auto returned = [&](std::size_t k, const Path& p) {
@@ -889,7 +1229,10 @@ void Compiler::analyze() {
         changed = false;
         auto send = [&](std::size_t t, const VSet& v) {
             VSet m = dirty[t] | v;
-            if (m != dirty[t]) { dirty[t] = m; changed = true; }
+            if (m != dirty[t]) {
+                dirty[t] = m;
+                changed = true;
+            }
         };
         for (std::size_t k = 0; k < n_; ++k) {
             VSet out = dirty[k] | info_[k].defs;
@@ -900,7 +1243,10 @@ void Compiler::analyze() {
                     po = out - sync(p);
                     po |= returned(k, p);
                 }
-                if (p.flags & P_RELOAD_ALL) { po = VSet{}; po.add_i(V_R + 3); }
+                if (p.flags & P_RELOAD_ALL) {
+                    po = VSet{};
+                    po.add_i(V_R + 3);
+                }
                 if (p.target == kFall) send(k + 1, po);
                 else if (p.target >= 0) send(static_cast<std::size_t>(p.target), po);
             }
@@ -915,7 +1261,11 @@ void Compiler::analyze() {
         changed = false;
         auto meet = [&](std::size_t t, const VSet& v) {
             VSet m = reached[t] ? (must[t] & v) : v;
-            if (!reached[t] || m != must[t]) { must[t] = m; reached[t] = 1; changed = true; }
+            if (!reached[t] || m != must[t]) {
+                must[t] = m;
+                reached[t] = 1;
+                changed = true;
+            }
         };
         for (std::size_t k = 0; k < n_; ++k) {
             if (!reached[k]) continue;
@@ -927,7 +1277,10 @@ void Compiler::analyze() {
                     po = out - sync(p);
                     po |= returned(k, p);
                 }
-                if (p.flags & P_RELOAD_ALL) { po = VSet{}; po.add_i(V_R + 3); }
+                if (p.flags & P_RELOAD_ALL) {
+                    po = VSet{};
+                    po.add_i(V_R + 3);
+                }
                 if (p.target == kFall) meet(k + 1, po);
                 else if (p.target >= 0) meet(static_cast<std::size_t>(p.target), po);
             }
@@ -994,11 +1347,16 @@ void Compiler::analyze() {
         for (std::size_t k = n_; k-- > 0;) {
             Info& in = info_[k];
             VSet l;
-            auto after = [&](std::size_t t) { if (t < n_) l |= info_[t].from_context | (info_[t].context_after - info_[t].defs); };
+            auto after = [&](std::size_t t) {
+                if (t < n_) l |= info_[t].from_context | (info_[t].context_after - info_[t].defs);
+            };
             if (in.falls) after(k + 1);
             for (auto& p : in.paths)
                 if (p.target != kExit) after(p.target == kFall ? k + 1 : static_cast<std::size_t>(p.target));
-            if (l != in.context_after) { in.context_after = l; changed = true; }
+            if (l != in.context_after) {
+                in.context_after = l;
+                changed = true;
+            }
         }
     }
     info_[n_].flush = ended_ ? VSet{} : (written_ & mask_ & dirty[n_]);
@@ -1065,12 +1423,18 @@ void Compiler::compute_fp_rep() {
     for (unsigned f = 0; f < 32; ++f)
         if (info_[0].live_in.has_f(V_F + f)) rep_in_[0][f] = REP_D;
     auto send = [&](std::size_t t, const std::array<std::uint8_t, 32>& state, bool& changed) {
-        if (!reached[t]) { reached[t] = 1; changed = true; }
+        if (!reached[t]) {
+            reached[t] = 1;
+            changed = true;
+        }
         const VSet& live = info_[t].live_in;
         for (unsigned f = 0; f < 32; ++f) {
             if (!live.has_f(V_F + f)) continue;
             std::uint8_t v = state[f] ? state[f] : static_cast<std::uint8_t>(REP_D);
-            if (v > rep_in_[t][f]) { rep_in_[t][f] = v; changed = true; }
+            if (v > rep_in_[t][f]) {
+                rep_in_[t][f] = v;
+                changed = true;
+            }
         }
     };
     for (bool changed = true; changed;) {
@@ -1084,19 +1448,35 @@ void Compiler::compute_fp_rep() {
             if (!dropped(k)) {
                 const unsigned d = i.rd();
                 switch (op) {
-                case Op::lfs: case Op::lfsu: case Op::lfsx: case Op::lfsux:
-                case Op::fadds: case Op::fsubs: case Op::fmuls: case Op::fdivs:
-                case Op::fres: case Op::frsp:
-                case Op::fmadds: case Op::fmsubs: case Op::fnmadds: case Op::fnmsubs:
+                case Op::lfs:
+                case Op::lfsu:
+                case Op::lfsx:
+                case Op::lfsux:
+                case Op::fadds:
+                case Op::fsubs:
+                case Op::fmuls:
+                case Op::fdivs:
+                case Op::fres:
+                case Op::frsp:
+                case Op::fmadds:
+                case Op::fmsubs:
+                case Op::fnmadds:
+                case Op::fnmsubs:
                     if (in.defs.has_f(V_F + d)) out[d] = REP_S;
                     break;
-                case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux: {
+                case Op::psq_l:
+                case Op::psq_lu:
+                case Op::psq_lx:
+                case Op::psq_lux: {
                     bool idx = op == Op::psq_lx || op == Op::psq_lux;
                     unsigned w = idx ? i.psqx_w() : i.psq_w();
                     if (in.defs.has_f(V_F + d)) out[d] = (w || !in.after.has_f(V_P + d)) ? REP_S : REP_D;
                     break;
                 }
-                case Op::fneg: case Op::fabs: case Op::fnabs: case Op::fmr:
+                case Op::fneg:
+                case Op::fabs:
+                case Op::fnabs:
+                case Op::fmr:
                     if (in.defs.has_f(V_F + d)) out[d] = rep_in_[k][i.rb()] == REP_S ? REP_S : REP_D;
                     break;
                 case Op::fsel:
@@ -1168,23 +1548,27 @@ void Compiler::allocate() {
     auto together = [&](const VSet& s) {
         if (s == last) return;
         last = s;
-        for (unsigned v = 0; v < NI; ++v) if (s.has_i(v)) near[v] |= s;
-        for (unsigned v = 0; v < NF; ++v) if (s.has_f(v)) near_f[v] |= s;
+        for (unsigned v = 0; v < NI; ++v)
+            if (s.has_i(v)) near[v] |= s;
+        for (unsigned v = 0; v < NF; ++v)
+            if (s.has_f(v)) near_f[v] |= s;
     };
     for (std::size_t k = 0; k < n_; ++k) {
         const Info& in = info_[k];
         together(dropped(k) ? in.after : in.live_in | live_defs(in) | in.after);
     }
     together(info_[n_].live_in);
-    auto run = [&](unsigned count, auto has, auto apart, auto crossing, int (*pref)(unsigned), const std::vector<std::uint64_t>& w,
-                   const std::vector<unsigned>& caller, const std::vector<unsigned>& callee, int* reg, int* slot) {
+    auto run = [&](unsigned count, auto has, auto apart, auto crossing, int (*pref)(unsigned),
+                   const std::vector<std::uint64_t>& w, const std::vector<unsigned>& caller,
+                   const std::vector<unsigned>& callee, int* reg, int* slot) {
         std::vector<unsigned> order;
         for (unsigned v = 0; v < count; ++v)
             if (has(v)) order.push_back(v);
         std::stable_sort(order.begin(), order.end(), [&](unsigned x, unsigned y) { return w[x] > w[y]; });
         std::vector<unsigned> held[32];
         auto take = [&](unsigned v, unsigned r) {
-            for (unsigned o : held[r]) if (apart(v, o)) return false;
+            for (unsigned o : held[r])
+                if (apart(v, o)) return false;
             held[r].push_back(v);
             reg[v] = static_cast<int>(r);
             return true;
@@ -1194,7 +1578,8 @@ void Compiler::allocate() {
             ++out_.spilled;
         };
         for (unsigned v : order)
-            if (crossing(v) && std::none_of(callee.begin(), callee.end(), [&](unsigned r) { return take(v, r); })) spill(v);
+            if (crossing(v) && std::none_of(callee.begin(), callee.end(), [&](unsigned r) { return take(v, r); }))
+                spill(v);
         bool wanted[32] = {}, pooled[32] = {};
         for (unsigned r : caller) pooled[r] = true;
         for (unsigned v : order)
@@ -1202,17 +1587,26 @@ void Compiler::allocate() {
         for (unsigned v : order)
             if (const int p = pref(v); !crossing(v) && p >= 0 && pooled[p]) take(v, static_cast<unsigned>(p));
         std::vector<unsigned> pool;
-        for (unsigned r : caller) if (!wanted[r]) pool.push_back(r);
-        for (unsigned r : caller) if (wanted[r]) pool.push_back(r);
+        for (unsigned r : caller)
+            if (!wanted[r]) pool.push_back(r);
+        for (unsigned r : caller)
+            if (wanted[r]) pool.push_back(r);
         pool.insert(pool.end(), callee.begin(), callee.end());
         for (unsigned v : order)
-            if (!crossing(v) && reg[v] < 0 && std::none_of(pool.begin(), pool.end(), [&](unsigned r) { return take(v, r); })) spill(v);
+            if (!crossing(v) && reg[v] < 0 &&
+                std::none_of(pool.begin(), pool.end(), [&](unsigned r) { return take(v, r); }))
+                spill(v);
     };
-    auto all = [&](const std::vector<unsigned>& caller_i, const std::vector<unsigned>& callee_i, const std::vector<unsigned>& callee_f) {
-        run(NI, [&](unsigned v) { return need.has_i(v); }, [&](unsigned v, unsigned o) { return near[v].has_i(o); },
-            [&](unsigned v) { return has_calls_ && crossing_.has_i(v); }, arg_reg_i, wi, caller_i, callee_i, ireg_, islot_);
-        run(NF, [&](unsigned v) { return need.has_f(v); }, [&](unsigned v, unsigned o) { return near_f[v].has_f(o); },
-            [&](unsigned v) { return has_calls_ && crossing_.has_f(v); }, arg_reg_f, wf, kCallerF, callee_f, freg_, fslot_);
+    auto all = [&](const std::vector<unsigned>& caller_i, const std::vector<unsigned>& callee_i,
+                   const std::vector<unsigned>& callee_f) {
+        run(
+            NI, [&](unsigned v) { return need.has_i(v); }, [&](unsigned v, unsigned o) { return near[v].has_i(o); },
+            [&](unsigned v) { return has_calls_ && crossing_.has_i(v); }, arg_reg_i, wi, caller_i, callee_i, ireg_,
+            islot_);
+        run(
+            NF, [&](unsigned v) { return need.has_f(v); }, [&](unsigned v, unsigned o) { return near_f[v].has_f(o); },
+            [&](unsigned v) { return has_calls_ && crossing_.has_f(v); }, arg_reg_f, wf, kCallerF, callee_f, freg_,
+            fslot_);
     };
     const std::size_t spilled = out_.spilled;
     if (leaf_) {
@@ -1236,19 +1630,26 @@ void Compiler::layout_frame() {
     callee_f_.assign(cf.begin(), cf.end());
     xc_ = kXC;
     xm_ = kXM;
-    unsigned off = 16;   // FP/LR; the C entry saves x27/x28
+    unsigned off = 16; // FP/LR; the C entry saves x27/x28
     off += 8 * static_cast<unsigned>((callee_i_.size() + 1) & ~std::size_t(1));
     off += 8 * static_cast<unsigned>((callee_f_.size() + 1) & ~std::size_t(1));
     for (unsigned v = 0; v < NF; ++v)
-        if (fslot_[v] >= 0) { fslot_[v] = static_cast<int>(off); off += 8; }
+        if (fslot_[v] >= 0) {
+            fslot_[v] = static_cast<int>(off);
+            off += 8;
+        }
     for (unsigned v = 0; v < NI; ++v)
-        if (islot_[v] >= 0) { islot_[v] = static_cast<int>(off); off += 4; }
+        if (islot_[v] >= 0) {
+            islot_[v] = static_cast<int>(off);
+            off += 4;
+        }
     // Save and restore pairs never nest within a frame, so they share one area.
     save_offset_ = (off + 7) & ~7u;
     for (const Info& in : info_) {
         if (!in.saves) continue;
         const VSet s = caller_saved(in);
-        const unsigned bytes = 8 * __builtin_popcountll(s.f) + 4 * (__builtin_popcountll(s.a) + __builtin_popcountll(s.b));
+        const unsigned bytes =
+            8 * __builtin_popcountll(s.f) + 4 * (__builtin_popcountll(s.a) + __builtin_popcountll(s.b));
         off = std::max(off, save_offset_ + bytes);
     }
     frame_ = (off + 15) & ~15u;
@@ -1329,7 +1730,10 @@ void Compiler::widen_for(std::size_t target) {
 void Compiler::widen_after_call() {
     VSet clob;
     for (const Path& p : info_[k_].paths) {
-        if (p.flags & P_RELOAD_ALL) { clob = VSet::all(); break; }
+        if (p.flags & P_RELOAD_ALL) {
+            clob = VSet::all();
+            break;
+        }
         if (p.flags & P_RELOAD) {
             clob |= p.defs;
             if (p.callee >= 0) clob |= sums_[static_cast<std::size_t>(p.callee)].out;
@@ -1359,12 +1763,14 @@ void Compiler::home_to_reg_i(unsigned v, unsigned r) {
         if (cold_mode_) throw std::runtime_error("deferred swap read in a cold path");
         resolve(v);
     }
-    if (ireg_[v] >= 0) { if (static_cast<unsigned>(ireg_[v]) != r) a_.mov(r, static_cast<unsigned>(ireg_[v])); }
-    else a_.ldrw(r, a64::SP, static_cast<unsigned>(islot_[v]));
+    if (ireg_[v] >= 0) {
+        if (static_cast<unsigned>(ireg_[v]) != r) a_.mov(r, static_cast<unsigned>(ireg_[v]));
+    } else a_.ldrw(r, a64::SP, static_cast<unsigned>(islot_[v]));
 }
 void Compiler::reg_to_home_i(unsigned v, unsigned r) {
-    if (ireg_[v] >= 0) { if (static_cast<unsigned>(ireg_[v]) != r) a_.mov(static_cast<unsigned>(ireg_[v]), r); }
-    else a_.strw(r, a64::SP, static_cast<unsigned>(islot_[v]));
+    if (ireg_[v] >= 0) {
+        if (static_cast<unsigned>(ireg_[v]) != r) a_.mov(static_cast<unsigned>(ireg_[v]), r);
+    } else a_.strw(r, a64::SP, static_cast<unsigned>(islot_[v]));
 }
 
 void Compiler::load_import(unsigned xd, const std::string& name) {
@@ -1376,14 +1782,15 @@ void Compiler::context_end() {
     const ContextRun r = run_;
     run_.reg = -1;
     if (r.reg < 0) return;
-    if (r.fp) r.load ? a_.ldrd(static_cast<unsigned>(r.reg), xc_, r.off) : a_.strd(static_cast<unsigned>(r.reg), xc_, r.off);
+    if (r.fp)
+        r.load ? a_.ldrd(static_cast<unsigned>(r.reg), xc_, r.off) : a_.strd(static_cast<unsigned>(r.reg), xc_, r.off);
     else r.load ? a_.ldrw(static_cast<unsigned>(r.reg), xc_, r.off) : a_.strw(static_cast<unsigned>(r.reg), xc_, r.off);
 }
 
 void Compiler::context_access(bool load, bool fp, unsigned reg, unsigned off) {
     const unsigned size = fp ? 3 : 2;
-    if (run_.reg >= 0 && run_.load == load && run_.fp == fp && run_.off + (1u << size) == off && run_.off < (64u << size) &&
-        !(load && static_cast<unsigned>(run_.reg) == reg)) {
+    if (run_.reg >= 0 && run_.load == load && run_.fp == fp && run_.off + (1u << size) == off &&
+        run_.off < (64u << size) && !(load && static_cast<unsigned>(run_.reg) == reg)) {
         a_.ldstp(size, load, fp, 2, static_cast<unsigned>(run_.reg), reg, xc_, static_cast<int>(run_.off));
         run_.reg = -1;
         return;
@@ -1415,7 +1822,10 @@ void Compiler::flush(const VSet& s, bool lr_imm, std::uint32_t lr_value) {
         } else if (ireg_[v] >= 0) {
             if (v < 32) resolve(v);
             r = static_cast<unsigned>(ireg_[v]);
-            if (ctx_word_i(v)) { context_access(false, false, r, off); continue; }
+            if (ctx_word_i(v)) {
+                context_access(false, false, r, off);
+                continue;
+            }
         } else {
             a_.ldrw(kT1, a64::SP, static_cast<unsigned>(islot_[v]));
             r = kT1;
@@ -1453,7 +1863,10 @@ void Compiler::reload(const VSet& s) {
         unsigned r = ireg_[v] >= 0 ? static_cast<unsigned>(ireg_[v]) : kT1;
         if (ireg_[v] < 0 && islot_[v] < 0) continue;
         if (v < 32) pend_[v] = 0;
-        if (ireg_[v] >= 0 && ctx_word_i(v)) { context_access(true, false, r, off); continue; }
+        if (ireg_[v] >= 0 && ctx_word_i(v)) {
+            context_access(true, false, r, off);
+            continue;
+        }
         if (ctx_word_i(v)) a_.ldrw(r, xc_, off);
         else a_.ldrb(r, xc_, off);
         if (ireg_[v] < 0) a_.strw(r, a64::SP, static_cast<unsigned>(islot_[v]));
@@ -1473,7 +1886,9 @@ void Compiler::reload(const VSet& s) {
 
 void Compiler::arg_moves(const VSet& s, bool to_regs) {
     if (analyzing_) return;
-    struct Move { unsigned dst, src; };
+    struct Move {
+        unsigned dst, src;
+    };
     std::vector<Move> mi, mf;
     std::vector<std::pair<unsigned, unsigned>> si, sf;
     for (unsigned v = 0; v < NI; ++v) {
@@ -1482,14 +1897,16 @@ void Compiler::arg_moves(const VSet& s, bool to_regs) {
         unsigned a = static_cast<unsigned>(arg_reg_i(v));
         if (to_regs) resolve(v);
         else pend_[v] = 0;
-        if (ireg_[v] >= 0) mi.push_back(to_regs ? Move{a, static_cast<unsigned>(ireg_[v])} : Move{static_cast<unsigned>(ireg_[v]), a});
+        if (ireg_[v] >= 0)
+            mi.push_back(to_regs ? Move{a, static_cast<unsigned>(ireg_[v])} : Move{static_cast<unsigned>(ireg_[v]), a});
         else if (islot_[v] >= 0) si.push_back({a, static_cast<unsigned>(islot_[v])});
         else if (to_regs) throw std::runtime_error("passed value without a home");
     }
     for (unsigned v = 0; v < NF; ++v) {
         if (!s.has_f(v)) continue;
         unsigned a = static_cast<unsigned>(arg_reg_f(v));
-        if (freg_[v] >= 0) mf.push_back(to_regs ? Move{a, static_cast<unsigned>(freg_[v])} : Move{static_cast<unsigned>(freg_[v]), a});
+        if (freg_[v] >= 0)
+            mf.push_back(to_regs ? Move{a, static_cast<unsigned>(freg_[v])} : Move{static_cast<unsigned>(freg_[v]), a});
         else if (fslot_[v] >= 0) sf.push_back({a, static_cast<unsigned>(fslot_[v])});
         else if (to_regs) throw std::runtime_error("passed value without a home");
     }
@@ -1498,8 +1915,12 @@ void Compiler::arg_moves(const VSet& s, bool to_regs) {
         for (auto& [r, off] : sf) a_.strd(r, a64::SP, off);
     }
     auto parallel = [&](std::vector<Move>& moves, bool fp, unsigned tmp) {
-        auto mov = [&](unsigned d, unsigned r) { if (fp) a_.fmov(d, r); else a_.mov(d, r); };
-        moves.erase(std::remove_if(moves.begin(), moves.end(), [](const Move& m) { return m.dst == m.src; }), moves.end());
+        auto mov = [&](unsigned d, unsigned r) {
+            if (fp) a_.fmov(d, r);
+            else a_.mov(d, r);
+        };
+        moves.erase(std::remove_if(moves.begin(), moves.end(), [](const Move& m) { return m.dst == m.src; }),
+                    moves.end());
         while (!moves.empty()) {
             auto free = std::find_if(moves.begin(), moves.end(), [&](const Move& m) {
                 return std::none_of(moves.begin(), moves.end(), [&](const Move& o) { return o.src == m.dst; });
@@ -1543,7 +1964,10 @@ void Compiler::return_after_call(const VSet& got) {
 }
 
 VSet Compiler::keep_set() {
-    if (analyzing_) { cur().saves = true; return {}; }
+    if (analyzing_) {
+        cur().saves = true;
+        return {};
+    }
     if (!info_[k_].saves) throw std::runtime_error("unanalysed runtime save");
     return caller_saved(info_[k_]);
 }
@@ -1602,18 +2026,23 @@ void Compiler::prologue() {
         a_.ldstp(3, false, false, 3, a64::FP, a64::LR, a64::SP, -static_cast<int>(frame_));
     } else {
         unsigned f = frame_;
-        if (f >= 4096) { a_.addsub_imm(true, true, false, a64::SP, a64::SP, f >> 12, true); f &= 0xFFF; }
+        if (f >= 4096) {
+            a_.addsub_imm(true, true, false, a64::SP, a64::SP, f >> 12, true);
+            f &= 0xFFF;
+        }
         if (f) a_.sub_imm(a64::SP, a64::SP, f, true);
         a_.ldstp(3, false, false, 2, a64::FP, a64::LR, a64::SP, 0);
     }
     a_.add_imm(a64::FP, a64::SP, 0, true);
     unsigned off = 16;
     for (std::size_t n = 0; n < callee_i_.size(); n += 2, off += 16) {
-        if (n + 1 < callee_i_.size()) a_.ldstp(3, false, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
+        if (n + 1 < callee_i_.size())
+            a_.ldstp(3, false, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
         else a_.strx(callee_i_[n], a64::SP, off);
     }
     for (std::size_t n = 0; n < callee_f_.size(); n += 2, off += 16) {
-        if (n + 1 < callee_f_.size()) a_.ldstp(3, false, true, 2, callee_f_[n], callee_f_[n + 1], a64::SP, static_cast<int>(off));
+        if (n + 1 < callee_f_.size())
+            a_.ldstp(3, false, true, 2, callee_f_[n], callee_f_[n + 1], a64::SP, static_cast<int>(off));
         else a_.strd(callee_f_[n], a64::SP, off);
     }
 }
@@ -1622,11 +2051,13 @@ void Compiler::epilogue() {
     if (leaf_) return;
     unsigned off = 16;
     for (std::size_t n = 0; n < callee_i_.size(); n += 2, off += 16) {
-        if (n + 1 < callee_i_.size()) a_.ldstp(3, true, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
+        if (n + 1 < callee_i_.size())
+            a_.ldstp(3, true, false, 2, callee_i_[n], callee_i_[n + 1], a64::SP, static_cast<int>(off));
         else a_.ldrx(callee_i_[n], a64::SP, off);
     }
     for (std::size_t n = 0; n < callee_f_.size(); n += 2, off += 16) {
-        if (n + 1 < callee_f_.size()) a_.ldstp(3, true, true, 2, callee_f_[n], callee_f_[n + 1], a64::SP, static_cast<int>(off));
+        if (n + 1 < callee_f_.size())
+            a_.ldstp(3, true, true, 2, callee_f_[n], callee_f_[n + 1], a64::SP, static_cast<int>(off));
         else a_.ldrd(callee_f_[n], a64::SP, off);
     }
     if (frame_ <= 504) {
@@ -1634,7 +2065,10 @@ void Compiler::epilogue() {
     } else {
         a_.ldstp(3, true, false, 2, a64::FP, a64::LR, a64::SP, 0);
         unsigned f = frame_;
-        if (f >= 4096) { a_.addsub_imm(true, false, false, a64::SP, a64::SP, f >> 12, true); f &= 0xFFF; }
+        if (f >= 4096) {
+            a_.addsub_imm(true, false, false, a64::SP, a64::SP, f >> 12, true);
+            f &= 0xFFF;
+        }
         if (f) a_.add_imm(a64::SP, a64::SP, f, true);
     }
 }
@@ -1643,24 +2077,28 @@ void Compiler::cold(std::function<void()> fn) {
     std::array<std::uint8_t, 32> state;
     std::memcpy(state.data(), pend_, sizeof pend_);
     cold_.push_back({apart_, [this, state, fn = std::move(fn)] {
-        std::memcpy(pend_, state.data(), sizeof pend_);
-        cold_mode_ = true;
-        widened_ = 0;
-        fn();
-        cold_mode_ = false;
-        std::memset(pend_, 0, sizeof pend_);
-    }});
+                         std::memcpy(pend_, state.data(), sizeof pend_);
+                         cold_mode_ = true;
+                         widened_ = 0;
+                         fn();
+                         cold_mode_ = false;
+                         std::memset(pend_, 0, sizeof pend_);
+                     }});
 }
 
 void Compiler::add_imm32(unsigned rd, unsigned rn, std::int32_t v) {
     std::uint32_t u = static_cast<std::uint32_t>(v);
     std::uint32_t m = static_cast<std::uint32_t>(-static_cast<std::int64_t>(v));
-    if (v == 0) { if (rd != rn) a_.mov(rd, rn); }
-    else if (v > 0 && u < 4096) a_.add_imm(rd, rn, u);
+    if (v == 0) {
+        if (rd != rn) a_.mov(rd, rn);
+    } else if (v > 0 && u < 4096) a_.add_imm(rd, rn, u);
     else if (v < 0 && m < 4096) a_.sub_imm(rd, rn, m);
     else if (v > 0 && !(u & 0xFFF) && (u >> 12) < 4096) a_.addsub_imm(false, false, false, rd, rn, u >> 12, true);
     else if (v < 0 && !(m & 0xFFF) && (m >> 12) < 4096) a_.addsub_imm(false, true, false, rd, rn, m >> 12, true);
-    else { a_.mov32(kT1, u); a_.add(rd, rn, kT1); }
+    else {
+        a_.mov32(kT1, u);
+        a_.add(rd, rn, kT1);
+    }
 }
 
 void Compiler::logic_imm32(unsigned opc, unsigned rd, unsigned rn, std::uint32_t imm) {
@@ -1688,13 +2126,26 @@ bool Compiler::refills(std::size_t k) const {
     for (std::size_t at = k + 1; at < n_; ++at) {
         const Insn i = insns_[at];
         switch (ops_[at]) {
-        case Op::stb: case Op::sth: case Op::stw: case Op::stfs: case Op::stfd: case Op::psq_st:
+        case Op::stb:
+        case Op::sth:
+        case Op::stw:
+        case Op::stfs:
+        case Op::stfd:
+        case Op::psq_st:
             if (i.ra() == base && offset(at) == offset(k)) return true;
             break;
-        case Op::lbz: case Op::lhz: case Op::lha: case Op::lwz:
+        case Op::lbz:
+        case Op::lhz:
+        case Op::lha:
+        case Op::lwz:
             if (i.rd() == base) return false;
             [[fallthrough]];
-        case Op::lfs: case Op::lfd: case Op::psq_l: case Op::lfsu: case Op::lfdu: case Op::psq_lu:
+        case Op::lfs:
+        case Op::lfd:
+        case Op::psq_l:
+        case Op::lfsu:
+        case Op::lfdu:
+        case Op::psq_lu:
             if (i.ra() == base) return false;
             break;
         default:
@@ -1709,7 +2160,12 @@ void Compiler::find_io_regs() {
     for (std::size_t k = 0; k < n_; ++k) {
         const unsigned base = insns_[k].ra();
         switch (ops_[k]) {
-        case Op::stb: case Op::sth: case Op::stw: case Op::stfs: case Op::stfd: case Op::psq_st:
+        case Op::stb:
+        case Op::sth:
+        case Op::stw:
+        case Op::stfs:
+        case Op::stfd:
+        case Op::psq_st:
             if (base && base != 1 && base != 2 && base != 13 && refills(k)) io_regs_ |= 1u << base;
             break;
         default: break;
@@ -1725,13 +2181,26 @@ void Compiler::find_io_regs() {
             case Op::addis:
                 if (i.ra() == 0 ? ((i.w & 0xF800) == 0xC800) : has(i.ra())) dst = i.rd();
                 break;
-            case Op::addi: case Op::addic: if (i.ra() && has(i.ra())) dst = i.rd(); break;
-            case Op::add: if (has(i.ra()) || has(i.rb())) dst = i.rd(); break;
-            case Op::ori: case Op::oris: if (has(i.rs())) dst = i.ra(); break;
-            case Op::or_: if (has(i.rs()) || has(i.rb())) dst = i.ra(); break;
+            case Op::addi:
+            case Op::addic:
+                if (i.ra() && has(i.ra())) dst = i.rd();
+                break;
+            case Op::add:
+                if (has(i.ra()) || has(i.rb())) dst = i.rd();
+                break;
+            case Op::ori:
+            case Op::oris:
+                if (has(i.rs())) dst = i.ra();
+                break;
+            case Op::or_:
+                if (has(i.rs()) || has(i.rb())) dst = i.ra();
+                break;
             default: break;
             }
-            if (dst && !has(dst)) { io_regs_ |= 1u << dst; changed = true; }
+            if (dst && !has(dst)) {
+                io_regs_ |= 1u << dst;
+                changed = true;
+            }
         }
     }
 }
@@ -1746,8 +2215,7 @@ Compiler::Ref Compiler::ref_d(unsigned ra, std::int32_t d, unsigned size, bool u
     if (opt_.zero_mem) {
         const bool is_const = constant(ra, value);
         const bool unknown = !check && !is_const && ra != 1 && ra != 2 && ra != 13;
-        if (!opt_.io_faults || is_const || update || check || d == 0)
-            return {ea_d(ra, d, update), true, 0, unknown};
+        if (!opt_.io_faults || is_const || update || check || d == 0) return {ea_d(ra, d, update), true, 0, unknown};
         const unsigned base = ri(V_R + ra);
         if (d >= 0 && d < 4096 * static_cast<std::int32_t>(size) && d % static_cast<std::int32_t>(size) == 0)
             return {base, true, d, unknown};
@@ -1804,9 +2272,14 @@ Compiler::Ref Compiler::ref_d(unsigned ra, std::int32_t d, unsigned size, bool u
 
 void Compiler::access(const Ref& r, unsigned code, bool load, bool fp, unsigned rt) {
     if (!analyzing_ && (r.host || r.unknown))
-        refs_.push_back({a_.pos(), static_cast<std::uint8_t>((r.host ? a64::kHostRef : 0) | (r.unknown ? a64::kUnknownRef : 0))});
-    if (!r.host) { a_.ldst_uxtw(code, load, fp, rt, xm_, r.reg); return; }
-    if (r.off >= 0 && (r.off & ((1 << code) - 1)) == 0) a_.ldst_uimm(code, load, fp, rt, r.reg, static_cast<unsigned>(r.off));
+        refs_.push_back(
+            {a_.pos(), static_cast<std::uint8_t>((r.host ? a64::kHostRef : 0) | (r.unknown ? a64::kUnknownRef : 0))});
+    if (!r.host) {
+        a_.ldst_uxtw(code, load, fp, rt, xm_, r.reg);
+        return;
+    }
+    if (r.off >= 0 && (r.off & ((1 << code) - 1)) == 0)
+        a_.ldst_uimm(code, load, fp, rt, r.reg, static_cast<unsigned>(r.off));
     else a_.ldst_simm9(code, load, fp, rt, r.reg, r.off);
 }
 
@@ -1826,8 +2299,7 @@ unsigned Compiler::branch_bit(std::size_t k) const {
     if (k >= n_ || label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) return 32;
     Op op = ops_[k];
     Insn i = insns_[k];
-    if ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && (i.bo() & 4) && !(i.bo() & 16))
-        return i.bi();
+    if ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && (i.bo() & 4) && !(i.bo() & 16)) return i.bi();
     return 32;
 }
 
@@ -1856,7 +2328,7 @@ void Compiler::set_field_from_flags(unsigned field, Cond lt, Cond gt, Cond eq, b
         }
     }
     for (unsigned b = 0; b < 4; ++b) {
-        iscr_ = 0;   // compare operands are consumed; each bit is committed before the next
+        iscr_ = 0; // compare operands are consumed; each bit is committed before the next
         unsigned v = V_CR + field * 4 + b;
         if (!analyzing_ && ((skip & (1u << b)) || !info_[k_ + 1].live_in.has_i(v))) continue;
         if (b < 3) {
@@ -1886,8 +2358,8 @@ void Compiler::record(unsigned reg) {
 bool Compiler::test_mask(unsigned src, unsigned dst, std::uint32_t mask, unsigned rotate) {
     if (analyzing_ || info_[k_].after.has_i(V_R + dst) || !only_eq(0)) return false;
     if (rotate) mask = (mask >> rotate) | (mask << (32 - rotate));
-    const bool raw = pend_[src] == 1 && a_.logic_imm(false, 3, a64::ZR, static_cast<unsigned>(ireg_[V_R + src]),
-                                                     __builtin_bswap32(mask));
+    const bool raw = pend_[src] == 1 &&
+                     a_.logic_imm(false, 3, a64::ZR, static_cast<unsigned>(ireg_[V_R + src]), __builtin_bswap32(mask));
     if (!raw) {
         const unsigned r = ri(V_R + src);
         if (mask == 0xFFFFFFFFu) a_.cmp_imm(r, 0);
@@ -1935,30 +2407,49 @@ void Compiler::emit_site(std::uint32_t pc, Insn i) {
     if (op != Op::ori) a_.sxth(kT1, kT1);
     site_ = true;
     switch (op) {
-    case Op::addi: case Op::addis: {
+    case Op::addi:
+    case Op::addis: {
         const unsigned x = a ? ri(V_R + a) : unsigned(a64::ZR), r = wi(V_R + d);
         a_.addsub_reg(false, false, false, r, x, kT1, 0, op == Op::addis ? 16 : 0);
         ci(V_R + d, r);
         break;
     }
-    case Op::addic: case Op::addic_rc: {
+    case Op::addic:
+    case Op::addic_rc: {
         const unsigned x = ri(V_R + a), r = wi(V_R + d);
         a_.adds(r, x, kT1);
         finish_carry(V_R + d, r, op == Op::addic_rc);
         break;
     }
-    case Op::ori: case Op::oris: {
+    case Op::ori:
+    case Op::oris: {
         const unsigned x = ri(V_R + i.rs()), r = wi(V_R + a);
         a_.orr(r, x, kT1, 0, op == Op::oris ? 16 : 0);
         ci(V_R + a, r);
         break;
     }
-    case Op::lwz: case Op::lwzu: case Op::lbz: case Op::lbzu: case Op::lhz: case Op::lhzu: case Op::lha: case Op::lhau:
-        emit_load(i, op);
-        break;
-    case Op::stw: case Op::stwu: case Op::stb: case Op::stbu: case Op::sth: case Op::sthu: emit_store(i, op); break;
-    case Op::lfs: case Op::lfsu: case Op::lfd: case Op::lfdu: emit_fload(i, op); break;
-    case Op::stfs: case Op::stfsu: case Op::stfd: case Op::stfdu: emit_fstore(i, op); break;
+    case Op::lwz:
+    case Op::lwzu:
+    case Op::lbz:
+    case Op::lbzu:
+    case Op::lhz:
+    case Op::lhzu:
+    case Op::lha:
+    case Op::lhau: emit_load(i, op); break;
+    case Op::stw:
+    case Op::stwu:
+    case Op::stb:
+    case Op::stbu:
+    case Op::sth:
+    case Op::sthu: emit_store(i, op); break;
+    case Op::lfs:
+    case Op::lfsu:
+    case Op::lfd:
+    case Op::lfdu: emit_fload(i, op); break;
+    case Op::stfs:
+    case Op::stfsu:
+    case Op::stfd:
+    case Op::stfdu: emit_fstore(i, op); break;
     default: emit_runtime_call(I_ILLEGAL, pc, i.w); break;
     }
     site_ = false;
@@ -1980,22 +2471,56 @@ void Compiler::emit_load(Insn i, Op op) {
     switch (op) {
     case Op::lwz: break;
     case Op::lwzu: update = true; break;
-    case Op::lwzx: case Op::lwarx: indexed = true; break;
+    case Op::lwzx:
+    case Op::lwarx: indexed = true; break;
     case Op::lwzux: indexed = update = true; break;
     case Op::lbz: size = 1; break;
-    case Op::lbzu: size = 1; update = true; break;
-    case Op::lbzx: size = 1; indexed = true; break;
-    case Op::lbzux: size = 1; indexed = update = true; break;
+    case Op::lbzu:
+        size = 1;
+        update = true;
+        break;
+    case Op::lbzx:
+        size = 1;
+        indexed = true;
+        break;
+    case Op::lbzux:
+        size = 1;
+        indexed = update = true;
+        break;
     case Op::lhz: size = 2; break;
-    case Op::lhzu: size = 2; update = true; break;
-    case Op::lhzx: size = 2; indexed = true; break;
-    case Op::lhzux: size = 2; indexed = update = true; break;
-    case Op::lha: size = 2; sign = true; break;
-    case Op::lhau: size = 2; sign = update = true; break;
-    case Op::lhax: size = 2; sign = indexed = true; break;
-    case Op::lhaux: size = 2; sign = indexed = update = true; break;
+    case Op::lhzu:
+        size = 2;
+        update = true;
+        break;
+    case Op::lhzx:
+        size = 2;
+        indexed = true;
+        break;
+    case Op::lhzux:
+        size = 2;
+        indexed = update = true;
+        break;
+    case Op::lha:
+        size = 2;
+        sign = true;
+        break;
+    case Op::lhau:
+        size = 2;
+        sign = update = true;
+        break;
+    case Op::lhax:
+        size = 2;
+        sign = indexed = true;
+        break;
+    case Op::lhaux:
+        size = 2;
+        sign = indexed = update = true;
+        break;
     case Op::lwbrx: brev = indexed = true; break;
-    case Op::lhbrx: size = 2; brev = indexed = true; break;
+    case Op::lhbrx:
+        size = 2;
+        brev = indexed = true;
+        break;
     default: break;
     }
     unsigned d = i.rd(), a = i.ra();
@@ -2049,18 +2574,40 @@ void Compiler::emit_store(Insn i, Op op) {
     switch (op) {
     case Op::stw: break;
     case Op::stwu: update = true; break;
-    case Op::stwx: case Op::stwcx: indexed = true; break;
+    case Op::stwx:
+    case Op::stwcx: indexed = true; break;
     case Op::stwux: indexed = update = true; break;
     case Op::stb: size = 1; break;
-    case Op::stbu: size = 1; update = true; break;
-    case Op::stbx: size = 1; indexed = true; break;
-    case Op::stbux: size = 1; indexed = update = true; break;
+    case Op::stbu:
+        size = 1;
+        update = true;
+        break;
+    case Op::stbx:
+        size = 1;
+        indexed = true;
+        break;
+    case Op::stbux:
+        size = 1;
+        indexed = update = true;
+        break;
     case Op::sth: size = 2; break;
-    case Op::sthu: size = 2; update = true; break;
-    case Op::sthx: size = 2; indexed = true; break;
-    case Op::sthux: size = 2; indexed = update = true; break;
+    case Op::sthu:
+        size = 2;
+        update = true;
+        break;
+    case Op::sthx:
+        size = 2;
+        indexed = true;
+        break;
+    case Op::sthux:
+        size = 2;
+        indexed = update = true;
+        break;
     case Op::stwbrx: brev = indexed = true; break;
-    case Op::sthbrx: size = 2; brev = indexed = true; break;
+    case Op::sthbrx:
+        size = 2;
+        brev = indexed = true;
+        break;
     default: break;
     }
     unsigned s = i.rs(), a = i.ra();
@@ -2069,8 +2616,13 @@ void Compiler::emit_store(Insn i, Op op) {
     if (!indexed && !update && !brev && op != Op::stwcx && fifo_address(a, i.simm())) {
         const unsigned kind = analyzing_ || zero ? 0u : pend_[s];
         const bool raw = !zero && ((size == 4 && kind == 1) || (size == 2 && kind >= 2));
-        unsigned val = zero ? a64::ZR : raw ? static_cast<unsigned>(ireg_[V_R + s]) : ri(V_R + s, static_cast<int>(kT1));
-        if (analyzing_) { cur().saves = true; return; }   // gather_inline can call gc_gather_burst
+        unsigned val = zero  ? a64::ZR
+                       : raw ? static_cast<unsigned>(ireg_[V_R + s])
+                             : ri(V_R + s, static_cast<int>(kT1));
+        if (analyzing_) {
+            cur().saves = true;
+            return;
+        } // gather_inline can call gc_gather_burst
         gather_inline(size, [this, size, raw, zero, val](unsigned at, unsigned offset) {
             unsigned v = val;
             if (size > 1 && !raw && !zero) {
@@ -2092,8 +2644,14 @@ void Compiler::emit_store(Insn i, Op op) {
     int cold_label = new_label(), cont = new_label();
     if (check) io_check(ea, cold_label);
     unsigned out = val;
-    if (!zero && size == 4 && !brev && !raw) { a_.rev(kT1, val); out = kT1; }
-    if (!zero && size == 2 && !brev && !raw) { a_.rev16(kT1, val); out = kT1; }
+    if (!zero && size == 4 && !brev && !raw) {
+        a_.rev(kT1, val);
+        out = kT1;
+    }
+    if (!zero && size == 2 && !brev && !raw) {
+        a_.rev16(kT1, val);
+        out = kT1;
+    }
     unsigned code = size == 4 ? 2 : size == 2 ? 1 : 0;
     access(at, code, false, false, out);
     if (update) set_i(V_R + a, ea);
@@ -2118,7 +2676,10 @@ void Compiler::emit_store(Insn i, Op op) {
             a_.movz(kT1, 0);
         } else {
             a_.mov(kT1, val);
-            if (raw) { if (size == 4) a_.rev(kT1, kT1); else a_.rev16(kT1, kT1); }
+            if (raw) {
+                if (size == 4) a_.rev(kT1, kT1);
+                else a_.rev16(kT1, kT1);
+            }
             if (brev && size == 4) a_.rev(kT1, kT1);
             if (brev && size == 2) a_.rev16(kT1, kT1);
             if (size == 2) a_.ubfx(kT1, kT1, 0, 16);
@@ -2127,12 +2688,19 @@ void Compiler::emit_store(Insn i, Op op) {
         if (ea != kT0) a_.mov(kT0, ea);
         if (update) set_i(V_R + a, kT0);
         int io = new_label();
-        gather_append(size, [this, size](unsigned at) {
-            const unsigned v = kScrI[3];
-            if (size == 4) { a_.rev(v, kT1); a_.strw(v, at, 0); }
-            else if (size == 2) { a_.rev16(v, kT1); a_.ldst_uimm(1, false, false, v, at, 0); }
-            else a_.ldst_uimm(0, false, false, kT1, at, 0);
-        }, io, cont);
+        gather_append(
+            size,
+            [this, size](unsigned at) {
+                const unsigned v = kScrI[3];
+                if (size == 4) {
+                    a_.rev(v, kT1);
+                    a_.strw(v, at, 0);
+                } else if (size == 2) {
+                    a_.rev16(v, kT1);
+                    a_.ldst_uimm(1, false, false, v, at, 0);
+                } else a_.ldst_uimm(0, false, false, kT1, at, 0);
+            },
+            io, cont);
         bind(io);
         VSet keep = keep_set();
         save(keep);
@@ -2152,7 +2720,8 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
     bool check = needs_io_check(a, false, i.simm());
     if (check) io_check(ea, bad);
     if (!opt_.zero_mem) a_.add_uxtw(kT0, xm_, ea);
-    const std::uint8_t rk = static_cast<std::uint8_t>(a64::kHostRef | (!check && a != 1 && a != 2 && a != 13 ? a64::kUnknownRef : 0));
+    const std::uint8_t rk =
+        static_cast<std::uint8_t>(a64::kHostRef | (!check && a != 1 && a != 2 && a != 13 ? a64::kUnknownRef : 0));
     auto note_lmw = [&] {
         if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), rk});
     };
@@ -2163,11 +2732,23 @@ void Compiler::emit_lmw(std::uint32_t pc, Insn i, bool load) {
         if (load) {
             unsigned x = wi(V_R + r);
             unsigned y = pair ? wi(V_R + r + 1) : 0;
-            if (pair && x != y) { note_lmw(); a_.ldstp(2, true, false, 2, x, y, kT0, static_cast<int>(off)); }
-            else { note_lmw(); a_.ldrw(x, kT0, off); if (pair) { note_lmw(); a_.ldrw(y, kT0, off + 4); } }
+            if (pair && x != y) {
+                note_lmw();
+                a_.ldstp(2, true, false, 2, x, y, kT0, static_cast<int>(off));
+            } else {
+                note_lmw();
+                a_.ldrw(x, kT0, off);
+                if (pair) {
+                    note_lmw();
+                    a_.ldrw(y, kT0, off + 4);
+                }
+            }
             a_.rev(x, x);
             ci(V_R + r, x);
-            if (pair) { a_.rev(y, y); ci(V_R + r + 1, y); }
+            if (pair) {
+                a_.rev(y, y);
+                ci(V_R + r + 1, y);
+            }
         } else {
             unsigned x = ri(V_R + r);
             a_.rev(kT1, x);
@@ -2251,7 +2832,9 @@ void Compiler::emit_string(Insn i, bool load) {
 // An lfd of a stack slot filled by two word stores from hi and lo: CodeWarrior's int-to-float conversion.
 // The Cortex-A53 can't forward two word stores to one doubleword load.
 bool Compiler::stacked_double(std::int32_t d, unsigned& hi, unsigned& lo) const {
-    auto label = [this](std::size_t at) { return label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(at)) != 0; };
+    auto label = [this](std::size_t at) {
+        return label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(at)) != 0;
+    };
     if (label(k_)) return false;
     bool have_hi = false, have_lo = false;
     VSet changed;
@@ -2260,7 +2843,8 @@ bool Compiler::stacked_double(std::int32_t d, unsigned& hi, unsigned& lo) const 
         const Insn x = insns_[j];
         unsigned size = 0;
         switch (op) {
-        case Op::stw: case Op::stfs: size = 4; break;
+        case Op::stw:
+        case Op::stfs: size = 4; break;
         case Op::sth: size = 2; break;
         case Op::stb: size = 1; break;
         case Op::stfd: size = 8; break;
@@ -2268,10 +2852,18 @@ bool Compiler::stacked_double(std::int32_t d, unsigned& hi, unsigned& lo) const 
         }
         bool loads = false;
         switch (op) {
-        case Op::lwz: case Op::lwzx: case Op::lbz: case Op::lbzx: case Op::lhz: case Op::lhzx: case Op::lha: case Op::lhax:
-        case Op::lfs: case Op::lfsx: case Op::lfd: case Op::lfdx:
-            loads = true;
-            break;
+        case Op::lwz:
+        case Op::lwzx:
+        case Op::lbz:
+        case Op::lbzx:
+        case Op::lhz:
+        case Op::lhzx:
+        case Op::lha:
+        case Op::lhax:
+        case Op::lfs:
+        case Op::lfsx:
+        case Op::lfd:
+        case Op::lfdx: loads = true; break;
         default: break;
         }
         if (size && x.ra() == 1) {
@@ -2377,7 +2969,10 @@ void Compiler::emit_fstore(Insn i, Op op) {
     unsigned s = i.rs(), a = i.ra();
     if (!indexed && !update && op != Op::stfiwx && fifo_address(a, i.simm())) {
         unsigned fs = single ? rf(V_F + s) : rf_d(V_F + s, 31);
-        if (analyzing_) { cur().saves = true; return; }   // gather_inline can call gc_gather_burst
+        if (analyzing_) {
+            cur().saves = true;
+            return;
+        } // gather_inline can call gc_gather_burst
         if (single) {
             if (is_s(s)) {
                 a_.rev32_8b(31, fs);
@@ -2428,7 +3023,10 @@ void Compiler::emit_fstore(Insn i, Op op) {
         if (update) set_i(V_R + a, kT0);
         if (single) {
             unsigned x = rf(V_F + s, 31);
-            if (!is_s(s)) { a_.fcvt_sd(31, x); x = 31; }
+            if (!is_s(s)) {
+                a_.fcvt_sd(31, x);
+                x = 31;
+            }
             a_.fmov_from_s(kT1, x);
         } else {
             unsigned x = rf_d(V_F + s, 31);
@@ -2436,11 +3034,19 @@ void Compiler::emit_fstore(Insn i, Op op) {
             if (op == Op::stfiwx) a_.mov(kT1, kT1);
         }
         int io = new_label();
-        gather_append(word ? 4 : 8, [this, word](unsigned at) {
-            const unsigned v = kScrI[3];
-            if (word) { a_.rev(v, kT1); a_.strw(v, at, 0); }
-            else { a_.rev64(v, kT1); a_.ldst_uimm(3, false, false, v, at, 0); }
-        }, io, cont);
+        gather_append(
+            word ? 4 : 8,
+            [this, word](unsigned at) {
+                const unsigned v = kScrI[3];
+                if (word) {
+                    a_.rev(v, kT1);
+                    a_.strw(v, at, 0);
+                } else {
+                    a_.rev64(v, kT1);
+                    a_.ldst_uimm(3, false, false, v, at, 0);
+                }
+            },
+            io, cont);
         bind(io);
         VSet keep = keep_set();
         save(keep);
@@ -2511,10 +3117,12 @@ void Compiler::close_gather() {
 
 bool Compiler::pipe_store(std::size_t k) const {
     switch (ops_[k]) {
-    case Op::stb: case Op::sth: case Op::stw: case Op::stfs: case Op::stfd:
-        return fifo_address(insns_[k].ra(), insns_[k].simm());
-    default:
-        return false;
+    case Op::stb:
+    case Op::sth:
+    case Op::stw:
+    case Op::stfs:
+    case Op::stfd: return fifo_address(insns_[k].ra(), insns_[k].simm());
+    default: return false;
     }
 }
 
@@ -2600,8 +3208,8 @@ void Compiler::emit_psq(Insn i, Op op) {
                 a_.rev32_8b(fd, fd);
                 a_.fcvtl_2d(fd, fd);
                 bool split = true;
-                if (!analyzing_ && !site_ && op == Op::psq_l && !q && !check && freg_[V_F + d] >= 0 &&
-                    k_ + 1 < n_ && ops_[k_ + 1] == Op::psq_st && !site(pcs_[k_ + 1]) &&
+                if (!analyzing_ && !site_ && op == Op::psq_l && !q && !check && freg_[V_F + d] >= 0 && k_ + 1 < n_ &&
+                    ops_[k_ + 1] == Op::psq_st && !site(pcs_[k_ + 1]) &&
                     !label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k_ + 1))) {
                     const Insn next = insns_[k_ + 1];
                     if (next.rs() == d && !next.psq_w() && !next.psq_i() &&
@@ -2655,24 +3263,30 @@ void Compiler::emit_psq(Insn i, Op op) {
         if (!load) {
             unsigned x0 = rf_d(V_F + d, 30);
             a_.fmov(30, x0);
-            if (!w) { unsigned x1 = rf(V_P + d, 31); a_.fmov(31, x1); }
+            if (!w) {
+                unsigned x1 = rf(V_P + d, 31);
+                a_.fmov(31, x1);
+            }
             int io = new_label();
             a_.ldrw(kScrI[3], xc_, offsetof(gc_ctx, gqr) + 4 * q);
             a_.tst_imm(kScrI[3], 0x7u);
             jcc(a64::NE, io);
-            gather_append(w ? 4 : 8, [this, w](unsigned at) {
-                const unsigned v = kScrI[3];
-                a_.fcvt_sd(29, 30);
-                a_.fmov_from_s(v, 29);
-                a_.rev(v, v);
-                a_.strw(v, at, 0);
-                if (!w) {
-                    a_.fcvt_sd(29, 31);
+            gather_append(
+                w ? 4 : 8,
+                [this, w](unsigned at) {
+                    const unsigned v = kScrI[3];
+                    a_.fcvt_sd(29, 30);
                     a_.fmov_from_s(v, 29);
                     a_.rev(v, v);
-                    a_.strw(v, at, 4);
-                }
-            }, io, cont);
+                    a_.strw(v, at, 0);
+                    if (!w) {
+                        a_.fcvt_sd(29, 31);
+                        a_.fmov_from_s(v, 29);
+                        a_.rev(v, v);
+                        a_.strw(v, at, 4);
+                    }
+                },
+                io, cont);
             bind(io);
         }
         save(keep);
@@ -2702,25 +3316,45 @@ void Compiler::emit_arith(Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb();
     bool oe = i.oe();
     // C = CA, as CA is 0 or 1.
-    auto carry_in = [&] { unsigned c = ri(V_CA); a_.cmp_imm(c, 1); };
-    auto carry_out = [&] { unsigned c = wi(V_CA); a_.cset(c, a64::HS); ci(V_CA, c); };
+    auto carry_in = [&] {
+        unsigned c = ri(V_CA);
+        a_.cmp_imm(c, 1);
+    };
+    auto carry_out = [&] {
+        unsigned c = wi(V_CA);
+        a_.cset(c, a64::HS);
+        ci(V_CA, c);
+    };
     auto overflow = [&] {
         unsigned o = wi(V_OV);
         a_.cset(o, a64::VS);
         ci(V_OV, o);
         sticky_overflow();
     };
-    auto minus_one = [&] { a_.movn(kT1, 0); return kT1; };
+    auto minus_one = [&] {
+        a_.movn(kT1, 0);
+        return kT1;
+    };
     switch (op) {
-    case Op::add: case Op::addc: case Op::adde: case Op::addze: case Op::addme:
-    case Op::subf: case Op::subfc: case Op::subfe: case Op::subfze: case Op::subfme: {
+    case Op::add:
+    case Op::addc:
+    case Op::adde:
+    case Op::addze:
+    case Op::addme:
+    case Op::subf:
+    case Op::subfc:
+    case Op::subfe:
+    case Op::subfze:
+    case Op::subfme: {
         bool sets_ca = op != Op::add && op != Op::subf;
         bool flags = sets_ca || oe;
         unsigned x = ri(V_R + a);
         unsigned y = 0;
-        bool uses_b = op == Op::add || op == Op::addc || op == Op::adde || op == Op::subf || op == Op::subfc || op == Op::subfe;
+        bool uses_b =
+            op == Op::add || op == Op::addc || op == Op::adde || op == Op::subf || op == Op::subfc || op == Op::subfe;
         if (uses_b) y = ri(V_R + b);
-        if (op == Op::adde || op == Op::addze || op == Op::addme || op == Op::subfe || op == Op::subfze || op == Op::subfme)
+        if (op == Op::adde || op == Op::addze || op == Op::addme || op == Op::subfe || op == Op::subfze ||
+            op == Op::subfme)
             carry_in();
         unsigned r = wi(V_R + d);
         switch (op) {
@@ -2753,7 +3387,11 @@ void Compiler::emit_arith(Insn i, Op op) {
         }
         a_.neg(kT1, x);
         set_i(V_R + d, kT1);
-        if (oe) { iscr_ = 0; set_i(V_OV, kT0); sticky_overflow(); }
+        if (oe) {
+            iscr_ = 0;
+            set_i(V_OV, kT0);
+            sticky_overflow();
+        }
         break;
     }
     case Op::mullw: {
@@ -2774,7 +3412,8 @@ void Compiler::emit_arith(Insn i, Op op) {
         ci(V_R + d, r);
         break;
     }
-    case Op::mulhw: case Op::mulhwu: {
+    case Op::mulhw:
+    case Op::mulhwu: {
         unsigned x = ri(V_R + a), y = ri(V_R + b);
         unsigned r = wi(V_R + d);
         if (op == Op::mulhw) a_.smull(r, x, y);
@@ -2806,7 +3445,11 @@ void Compiler::emit_arith(Insn i, Op op) {
         a_.asr_imm(kT1, x, 31);
         bind(done);
         set_i(V_R + d, kT1);
-        if (oe) { iscr_ = 0; set_i(V_OV, kT0); sticky_overflow(); }
+        if (oe) {
+            iscr_ = 0;
+            set_i(V_OV, kT0);
+            sticky_overflow();
+        }
         break;
     }
     case Op::divwu: {
@@ -2817,12 +3460,19 @@ void Compiler::emit_arith(Insn i, Op op) {
         }
         a_.udiv(kT1, x, y);
         set_i(V_R + d, kT1);
-        if (oe) { iscr_ = 0; set_i(V_OV, kT0); sticky_overflow(); }
+        if (oe) {
+            iscr_ = 0;
+            set_i(V_OV, kT0);
+            sticky_overflow();
+        }
         break;
     }
     default: break;
     }
-    if (i.rcbit()) { iscr_ = 0; record(ri(V_R + d)); }
+    if (i.rcbit()) {
+        iscr_ = 0;
+        record(ri(V_R + d));
+    }
 }
 
 int Compiler::copied_cr_bit(Insn i) const {
@@ -2885,7 +3535,10 @@ void Compiler::emit_rotate(Insn i, Op op) {
             unsigned p = 31 - me, width = me - mb + 1;
             unsigned src = (p + 32 - sh) % 32;
             unsigned from = x;
-            if (src) { a_.ror_imm(kT1, x, src); from = kT1; }
+            if (src) {
+                a_.ror_imm(kT1, x, src);
+                from = kT1;
+            }
             unsigned r = wi(V_R + a);
             if (r != old) a_.mov(r, old);
             a_.bfi(r, from, p, width);
@@ -2910,7 +3563,10 @@ void Compiler::emit_rotate(Insn i, Op op) {
     }
     // ANDS clears V, so its signed conditions match comparing the result to zero.
     if (flags) set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
-    else if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+    else if (i.rcbit()) {
+        iscr_ = 0;
+        record(ri(V_R + a));
+    }
 }
 
 void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
@@ -2932,7 +3588,9 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
     };
     auto one = [&](unsigned reg) { a_.fmov_imm(reg, 0x70); };
     switch (op) {
-    case Op::fdivs: case Op::fsubs: case Op::fadds: {
+    case Op::fdivs:
+    case Op::fsubs:
+    case Op::fadds: {
         if (is_s(a) && is_s(b)) {
             unsigned x = A_s(), y = B_s(), r = dst();
             if (op == Op::fdivs) a_.fdiv_s(r, x, y);
@@ -2949,7 +3607,9 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         }
         break;
     }
-    case Op::fdiv: case Op::fsub: case Op::fadd: {
+    case Op::fdiv:
+    case Op::fsub:
+    case Op::fadd: {
         unsigned x = A_d(), y = B_d(), r = dst();
         if (op == Op::fdiv) a_.fdiv(r, x, y);
         else if (op == Op::fsub) a_.fsub(r, x, y);
@@ -3002,27 +3662,47 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         cf(V_F + d, r);
         break;
     }
-    case Op::fmadds: case Op::fmsubs: case Op::fnmadds: case Op::fnmsubs: {
+    case Op::fmadds:
+    case Op::fmsubs:
+    case Op::fnmadds:
+    case Op::fnmsubs: {
         unsigned x = A_d(), y = B_d(), z = C_d(), r = dst();
         switch (op) {
         case Op::fmadds: a_.fmadd(31, x, z, y); break;
         case Op::fmsubs: a_.fnmsub(31, x, z, y); break;
-        case Op::fnmadds: a_.fmadd(31, x, z, y); a_.fneg(31, 31); break;
-        case Op::fnmsubs: a_.fnmsub(31, x, z, y); a_.fneg(31, 31); break;
+        case Op::fnmadds:
+            a_.fmadd(31, x, z, y);
+            a_.fneg(31, 31);
+            break;
+        case Op::fnmsubs:
+            a_.fnmsub(31, x, z, y);
+            a_.fneg(31, 31);
+            break;
         default: break;
         }
         a_.fcvt_sd(r, 31);
         single_done_s(r);
         break;
     }
-    case Op::fmadd: case Op::fmsub: case Op::fnmadd: case Op::fnmsub: {
+    case Op::fmadd:
+    case Op::fmsub:
+    case Op::fnmadd:
+    case Op::fnmsub: {
         unsigned x = A_d(), y = B_d(), z = C_d(), r = dst();
         switch (op) {
         case Op::fmadd: a_.fmadd(r, x, z, y); break;
-        case Op::fmsub: a_.fnmsub(r, x, z, y); break;                     // a*c - b
+        case Op::fmsub:
+            a_.fnmsub(r, x, z, y);
+            break; // a*c - b
         // The result is negated, not the operands as FNMADD and FMSUB do: an exact zero becomes -0.
-        case Op::fnmadd: a_.fmadd(r, x, z, y); a_.fneg(r, r); break;
-        case Op::fnmsub: a_.fnmsub(r, x, z, y); a_.fneg(r, r); break;
+        case Op::fnmadd:
+            a_.fmadd(r, x, z, y);
+            a_.fneg(r, r);
+            break;
+        case Op::fnmsub:
+            a_.fnmsub(r, x, z, y);
+            a_.fneg(r, r);
+            break;
         default: break;
         }
         cf(V_F + d, r);
@@ -3033,31 +3713,40 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         unsigned x = sa ? A_s() : A_d();
         if (is_s(b) && is_s(c)) {
             unsigned y = B_s(), z = C_s(), r = dst();
-            if (sa) a_.fcmp_zero_s(x); else a_.fcmp_zero(x);
+            if (sa) a_.fcmp_zero_s(x);
+            else a_.fcmp_zero(x);
             a_.fcsel_s(r, z, y, a64::GE);
             cf(V_F + d, r);
         } else {
             unsigned y = B_d(), z = C_d(), r = dst();
-            if (sa) a_.fcmp_zero_s(x); else a_.fcmp_zero(x);
+            if (sa) a_.fcmp_zero_s(x);
+            else a_.fcmp_zero(x);
             a_.fcsel(r, z, y, a64::GE);
             cf(V_F + d, r);
         }
         break;
     }
-    case Op::fneg: case Op::fabs: case Op::fnabs: case Op::fmr: {
+    case Op::fneg:
+    case Op::fabs:
+    case Op::fnabs:
+    case Op::fmr: {
         if (is_s(b)) {
             unsigned y = B_s(), r = dst();
             if (op == Op::fneg) a_.fneg_s(r, y);
             else if (op == Op::fabs) a_.fabs_s(r, y);
-            else if (op == Op::fnabs) { a_.fabs_s(r, y); a_.fneg_s(r, r); }
-            else a_.fmov_s(r, y);
+            else if (op == Op::fnabs) {
+                a_.fabs_s(r, y);
+                a_.fneg_s(r, r);
+            } else a_.fmov_s(r, y);
             cf(V_F + d, r);
         } else {
             unsigned y = B_d(), r = dst();
             if (op == Op::fneg) a_.fneg(r, y);
             else if (op == Op::fabs) a_.fabs(r, y);
-            else if (op == Op::fnabs) { a_.fabs(r, y); a_.fneg(r, r); }
-            else a_.fmov(r, y);
+            else if (op == Op::fnabs) {
+                a_.fabs(r, y);
+                a_.fneg(r, r);
+            } else a_.fmov(r, y);
             cf(V_F + d, r);
         }
         break;
@@ -3106,7 +3795,8 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         set_f(V_F + d, 31);
         break;
     }
-    case Op::fcmpu: case Op::fcmpo: {
+    case Op::fcmpu:
+    case Op::fcmpo: {
         if (is_s(a) && is_s(b)) {
             unsigned x = A_s(), y = B_s();
             a_.fcmp_s(x, y);
@@ -3149,7 +3839,8 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         a_.strw(kT1, xc_, offsetof(gc_ctx, fpscr));
         break;
     }
-    case Op::mtfsb0: case Op::mtfsb1: {
+    case Op::mtfsb0:
+    case Op::mtfsb1: {
         a_.ldrw(kT1, xc_, offsetof(gc_ctx, fpscr));
         std::uint32_t bit = 1u << (31 - d);
         a_.logic_imm(false, op == Op::mtfsb1 ? 1 : 0, kT1, kT1, op == Op::mtfsb1 ? bit : ~bit);
@@ -3168,9 +3859,7 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
         }
         break;
     }
-    default:
-        emit_runtime_call(I_ILLEGAL, pc, i.w);
-        return;
+    default: emit_runtime_call(I_ILLEGAL, pc, i.w); return;
     }
     if (i.rcbit()) record_fp();
 }
@@ -3187,22 +3876,47 @@ void Compiler::emit_ps(Insn i, Op op) {
         case DIV: a_.fdiv(out, xa, xb); break;
         case MADD: a_.fmadd(out, xa, xc, xb); break;
         case MSUB: a_.fnmsub(out, xa, xc, xb); break;
-        case NMADD: a_.fmadd(out, xa, xc, xb); a_.fneg(out, out); break;
-        case NMSUB: a_.fnmsub(out, xa, xc, xb); a_.fneg(out, out); break;
-        case RES: a_.fmov_imm(28, 0x70); a_.fdiv(out, 28, xb); break;
-        case RSQRTE: a_.fsqrt(out, xb); a_.fmov_imm(28, 0x70); a_.fdiv(out, 28, out); break;
-        case SEL: a_.fcmp_zero(xa); a_.fcsel(out, xc, xb, a64::GE); break;
-        case COPY_RS: case COPY: a_.fmov(out, xb); break;
+        case NMADD:
+            a_.fmadd(out, xa, xc, xb);
+            a_.fneg(out, out);
+            break;
+        case NMSUB:
+            a_.fnmsub(out, xa, xc, xb);
+            a_.fneg(out, out);
+            break;
+        case RES:
+            a_.fmov_imm(28, 0x70);
+            a_.fdiv(out, 28, xb);
+            break;
+        case RSQRTE:
+            a_.fsqrt(out, xb);
+            a_.fmov_imm(28, 0x70);
+            a_.fdiv(out, 28, out);
+            break;
+        case SEL:
+            a_.fcmp_zero(xa);
+            a_.fcsel(out, xc, xb, a64::GE);
+            break;
+        case COPY_RS:
+        case COPY: a_.fmov(out, xb); break;
         case NEG: a_.fneg(out, xb); break;
         case ABS: a_.fabs(out, xb); break;
-        case NABS: a_.fabs(out, xb); a_.fneg(out, out); break;
+        case NABS:
+            a_.fabs(out, xb);
+            a_.fneg(out, out);
+            break;
         }
         if (!exact(kind)) a_.fcvt_sd(out, out);
     };
-    auto uses_a = [](Kind k) { return k != RES && k != RSQRTE && k != COPY_RS && k != COPY && k != NEG && k != ABS && k != NABS; };
+    auto uses_a = [](Kind k) {
+        return k != RES && k != RSQRTE && k != COPY_RS && k != COPY && k != NEG && k != ABS && k != NABS;
+    };
     auto uses_b = [](Kind k) { return k != MUL; };
     auto uses_c = [](Kind k) { return k == MUL || k == MADD || k == MSUB || k == NMADD || k == NMSUB || k == SEL; };
-    struct Lane { Kind kind; unsigned va, vb, vc; };
+    struct Lane {
+        Kind kind;
+        unsigned va, vb, vc;
+    };
     auto run = [&](Lane l0, Lane l1) {
         auto one = [&](unsigned out, Lane l) {
             unsigned xa = uses_a(l.kind) ? rf_d(l.va, 28) : 28;
@@ -3249,7 +3963,10 @@ void Compiler::emit_ps(Insn i, Op op) {
     case Op::ps_merge01: run({COPY, 0, fa, 0}, {COPY, 0, pb, 0}); break;
     case Op::ps_merge10: run({COPY, 0, pa, 0}, {COPY, 0, fb, 0}); break;
     case Op::ps_merge11: run({COPY, 0, pa, 0}, {COPY, 0, pb, 0}); break;
-    case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1: {
+    case Op::ps_cmpu0:
+    case Op::ps_cmpo0:
+    case Op::ps_cmpu1:
+    case Op::ps_cmpo1: {
         bool one = op == Op::ps_cmpu1 || op == Op::ps_cmpo1;
         unsigned x = rf_d(one ? pa : fa, 28), y = rf_d(one ? pb : fb, 29);
         a_.fcmp(x, y);
@@ -3275,10 +3992,20 @@ void Compiler::emit_cr(Insn i, Op op) {
         return;
     }
     case Op::crxor:
-        if (a == b && a == d) { unsigned r = wi(V_CR + d); a_.movz(r, 0); ci(V_CR + d, r); return; }
+        if (a == b && a == d) {
+            unsigned r = wi(V_CR + d);
+            a_.movz(r, 0);
+            ci(V_CR + d, r);
+            return;
+        }
         break;
     case Op::creqv:
-        if (a == b && a == d) { unsigned r = wi(V_CR + d); a_.movz(r, 1); ci(V_CR + d, r); return; }
+        if (a == b && a == d) {
+            unsigned r = wi(V_CR + d);
+            a_.movz(r, 1);
+            ci(V_CR + d, r);
+            return;
+        }
         break;
     case Op::mfcr: {
         for (unsigned n = 0; n < 32; ++n) {
@@ -3293,7 +4020,9 @@ void Compiler::emit_cr(Insn i, Op op) {
     }
     case Op::mtcrf: {
         unsigned s = ri(V_R + d, kT0);
-        if (s != kT0) { a_.mov(kT0, s); }
+        if (s != kT0) {
+            a_.mov(kT0, s);
+        }
         for (unsigned f = 0; f < 8; ++f) {
             if (!(i.crm() >> (7 - f) & 1)) continue;
             for (unsigned k = 0; k < 4; ++k) {
@@ -3332,11 +4061,23 @@ void Compiler::emit_cr(Insn i, Op op) {
     case Op::crand: a_.and_(kT1, x, y); break;
     case Op::crandc: a_.bic(kT1, x, y); break;
     case Op::cror: a_.orr(kT1, x, y); break;
-    case Op::crorc: a_.logic_imm(false, 2, kT1, y, 1); a_.orr(kT1, x, kT1); break;
+    case Op::crorc:
+        a_.logic_imm(false, 2, kT1, y, 1);
+        a_.orr(kT1, x, kT1);
+        break;
     case Op::crxor: a_.eor(kT1, x, y); break;
-    case Op::crnand: a_.and_(kT1, x, y); a_.logic_imm(false, 2, kT1, kT1, 1); break;
-    case Op::crnor: a_.orr(kT1, x, y); a_.logic_imm(false, 2, kT1, kT1, 1); break;
-    case Op::creqv: a_.eor(kT1, x, y); a_.logic_imm(false, 2, kT1, kT1, 1); break;
+    case Op::crnand:
+        a_.and_(kT1, x, y);
+        a_.logic_imm(false, 2, kT1, kT1, 1);
+        break;
+    case Op::crnor:
+        a_.orr(kT1, x, y);
+        a_.logic_imm(false, 2, kT1, kT1, 1);
+        break;
+    case Op::creqv:
+        a_.eor(kT1, x, y);
+        a_.logic_imm(false, 2, kT1, kT1, 1);
+        break;
     default: break;
     }
     set_i(V_CR + d, kT1);
@@ -3487,7 +4228,8 @@ void Compiler::emit_spr(std::uint32_t, Insn i, Op op) {
         load_import(kT1, I_SR);
         a_.strw(ri(V_R + d), kT1, 4 * i.sr());
         return;
-    case Op::mfsrin: case Op::mtsrin: {
+    case Op::mfsrin:
+    case Op::mtsrin: {
         unsigned rb = ri(V_R + i.rb());
         a_.lsr_imm(kT0, rb, 28);
         load_import(kT1, I_SR);
@@ -3514,7 +4256,10 @@ void Compiler::emit_trap(std::uint32_t pc, Insn i, Op op) {
         std::int32_t v = i.simm();
         if (v >= 0 && v < 4096) a_.cmp_imm(x, static_cast<unsigned>(v));
         else if (v < 0 && -v < 4096) a_.cmn_imm(x, static_cast<unsigned>(-v));
-        else { a_.mov32(kT1, static_cast<std::uint32_t>(v)); a_.cmp(x, kT1); }
+        else {
+            a_.mov32(kT1, static_cast<std::uint32_t>(v));
+            a_.cmp(x, kT1);
+        }
     }
     path(kExit, P_FLUSH_ALL);
     int trap = new_label(), cont = new_label();
@@ -3665,9 +4410,7 @@ void Compiler::backedge(std::uint32_t pc, std::uint32_t target) {
     });
 }
 
-void Compiler::reload_external() {
-    reload(abi_ & info_[k_ + 1].live_in);
-}
+void Compiler::reload_external() { reload(abi_ & info_[k_ + 1].live_in); }
 
 void Compiler::guest_call(std::uint32_t pc, std::uint32_t target) {
     VSet lr;
@@ -3677,7 +4420,10 @@ void Compiler::guest_call(std::uint32_t pc, std::uint32_t target) {
         VSet r3;
         r3.add_i(V_R + 3);
         path(kFall, P_FLUSH_ALL | P_RELOAD_ALL | P_LR_IMM, r3, lr | r3);
-        if (analyzing_) { ri(V_R + 3); return; }
+        if (analyzing_) {
+            ri(V_R + 3);
+            return;
+        }
         flush(flush_here() | lr, true, pc + 4);
         home_to_reg_i(V_R + 3, 1);
         a_.movx(0, xc_);
@@ -3810,7 +4556,10 @@ void Compiler::emit_switch(std::uint32_t pc) {
                 if (rep_out_[k_][f] == REP_S && clive.has_f(V_F + f)) need_s |= 1u << f;
         }
         for (unsigned f = 0; f < 32; ++f)
-            if ((need_s >> f) & 1) { widen_home(f); widened_ |= 1u << f; }
+            if ((need_s >> f) & 1) {
+                widen_home(f);
+                widened_ |= 1u << f;
+            }
         std::uint32_t lo = cases.front(), hi = cases.back();
         std::uint32_t count = (hi - lo) / 4 + 1;
         if (cases.size() <= 4 || count > 16 * cases.size() + 64) {
@@ -3934,7 +4683,10 @@ void Compiler::emit_branch(std::uint32_t pc, Insn i, Op op) {
                     branch_if(true, bo, bi, true, guest_label(target));
                 } else if (can_before) {
                     for (unsigned f = 0; f < 32; ++f)
-                        if ((need_t >> f) & 1) { widen_home(f); widened_ |= 1u << f; }
+                        if ((need_t >> f) & 1) {
+                            widen_home(f);
+                            widened_ |= 1u << f;
+                        }
                     branch_if(true, bo, bi, true, guest_label(target));
                 } else {
                     int skip = new_label();
@@ -4004,8 +4756,8 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         return;
     case Op::addi:
     case Op::addis: {
-        std::uint32_t imm = op == Op::addi ? static_cast<std::uint32_t>(i.simm())
-                                           : static_cast<std::uint32_t>(i.simm()) << 16;
+        std::uint32_t imm =
+            op == Op::addi ? static_cast<std::uint32_t>(i.simm()) : static_cast<std::uint32_t>(i.simm()) << 16;
         if (a && a == d && !imm) return;
         std::uint32_t x = 0;
         if (constant(a, x)) {
@@ -4020,13 +4772,17 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         }
         return;
     }
-    case Op::addic: case Op::addic_rc: {
+    case Op::addic:
+    case Op::addic_rc: {
         std::int32_t v = i.simm();
         unsigned x = ri(V_R + a);
         unsigned r = wi(V_R + d);
         if (v >= 0 && v < 4096) a_.addsub_imm(false, false, true, r, x, static_cast<unsigned>(v));
         else if (v < 0 && -v < 4096) a_.addsub_imm(false, true, true, r, x, static_cast<unsigned>(-v));
-        else { a_.mov32(kT1, static_cast<std::uint32_t>(v)); a_.adds(r, x, kT1); }
+        else {
+            a_.mov32(kT1, static_cast<std::uint32_t>(v));
+            a_.adds(r, x, kT1);
+        }
         finish_carry(V_R + d, r, op == Op::addic_rc);
         return;
     }
@@ -4055,7 +4811,10 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         unsigned x = raw ? static_cast<unsigned>(ireg_[V_R + a]) : ri(V_R + a);
         if (v >= 0 && v < 4096) a_.cmp_imm(x, static_cast<unsigned>(v));
         else if (v < 0 && -v < 4096) a_.cmn_imm(x, static_cast<unsigned>(-v));
-        else { a_.mov32(kT1, static_cast<std::uint32_t>(v)); a_.cmp(x, kT1); }
+        else {
+            a_.mov32(kT1, static_cast<std::uint32_t>(v));
+            a_.cmp(x, kT1);
+        }
         set_field_from_flags(i.crfd(), a64::LT, a64::GT, a64::EQ, false);
         return;
     }
@@ -4064,11 +4823,15 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         const bool raw = !analyzing_ && v == 0 && pend_[a] && only_eq(i.crfd());
         unsigned x = raw ? static_cast<unsigned>(ireg_[V_R + a]) : ri(V_R + a);
         if (v < 4096) a_.cmp_imm(x, v);
-        else { a_.mov32(kT1, v); a_.cmp(x, kT1); }
+        else {
+            a_.mov32(kT1, v);
+            a_.cmp(x, kT1);
+        }
         set_field_from_flags(i.crfd(), a64::LO, a64::HI, a64::EQ, false);
         return;
     }
-    case Op::cmp: case Op::cmpl: {
+    case Op::cmp:
+    case Op::cmpl: {
         std::uint32_t bv = 0;
         if (known_reg(b, bv) && bv == 0) {
             const bool raw = !analyzing_ && pend_[a] && only_eq(i.crfd());
@@ -4082,7 +4845,8 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         else set_field_from_flags(i.crfd(), a64::LO, a64::HI, a64::EQ, false);
         return;
     }
-    case Op::andi_rc: case Op::andis_rc: {
+    case Op::andi_rc:
+    case Op::andis_rc: {
         std::uint32_t m = op == Op::andi_rc ? i.uimm() : i.uimm() << 16;
         if (test_mask(d, a, m, 0)) return;
         unsigned x = ri(V_R + d);
@@ -4093,7 +4857,10 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         set_field_from_flags(0, a64::LT, a64::GT, a64::EQ, false);
         return;
     }
-    case Op::ori: case Op::oris: case Op::xori: case Op::xoris: {
+    case Op::ori:
+    case Op::oris:
+    case Op::xori:
+    case Op::xoris: {
         std::uint32_t m = (op == Op::ori || op == Op::xori) ? i.uimm() : i.uimm() << 16;
         if (!m && d == a) return;
         std::uint32_t x = 0;
@@ -4110,10 +4877,17 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         ci(V_R + a, r);
         return;
     }
-    case Op::rlwinm: case Op::rlwimi: case Op::rlwnm:
-        emit_rotate(i, op);
-        return;
-    case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor: case Op::eqv: {
+    case Op::rlwinm:
+    case Op::rlwimi:
+    case Op::rlwnm: emit_rotate(i, op); return;
+    case Op::and_:
+    case Op::andc:
+    case Op::or_:
+    case Op::orc:
+    case Op::xor_:
+    case Op::nand:
+    case Op::nor:
+    case Op::eqv: {
         const bool move = b == d && (op == Op::or_ || op == Op::and_);
         if (move && d == a && i.rcbit() && !analyzing_ && pend_[d] && only_eq(0)) {
             a_.cmp_imm(static_cast<unsigned>(ireg_[V_R + d]), 0);
@@ -4129,30 +4903,53 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
             return;
         }
         switch (op) {
-        case Op::and_: if (x == y) { if (r != x) a_.mov(r, x); } else a_.and_(r, x, y); break;
+        case Op::and_:
+            if (x == y) {
+                if (r != x) a_.mov(r, x);
+            } else a_.and_(r, x, y);
+            break;
         case Op::andc: a_.bic(r, x, y); break;
-        case Op::or_: if (x == y) { if (r != x) a_.mov(r, x); } else a_.orr(r, x, y); break;
+        case Op::or_:
+            if (x == y) {
+                if (r != x) a_.mov(r, x);
+            } else a_.orr(r, x, y);
+            break;
         case Op::orc: a_.orn(r, x, y); break;
         case Op::xor_: a_.eor(r, x, y); break;
-        case Op::nand: a_.and_(r, x, y); a_.mvn(r, r); break;
-        case Op::nor: a_.orr(r, x, y); a_.mvn(r, r); break;
+        case Op::nand:
+            a_.and_(r, x, y);
+            a_.mvn(r, r);
+            break;
+        case Op::nor:
+            a_.orr(r, x, y);
+            a_.mvn(r, r);
+            break;
         default: a_.eon(r, x, y); break;
         }
         ci(V_R + a, r);
-        if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+        if (i.rcbit()) {
+            iscr_ = 0;
+            record(ri(V_R + a));
+        }
         return;
     }
-    case Op::extsb: case Op::extsh: case Op::cntlzw: {
+    case Op::extsb:
+    case Op::extsh:
+    case Op::cntlzw: {
         unsigned x = ri(V_R + d);
         unsigned r = wi(V_R + a);
         if (op == Op::extsb) a_.sxtb(r, x);
         else if (op == Op::extsh) a_.sxth(r, x);
         else a_.clz(r, x);
         ci(V_R + a, r);
-        if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+        if (i.rcbit()) {
+            iscr_ = 0;
+            record(ri(V_R + a));
+        }
         return;
     }
-    case Op::slw: case Op::srw: {
+    case Op::slw:
+    case Op::srw: {
         unsigned x = ri(V_R + d), y = ri(V_R + b);
         if (op == Op::slw) {
             a_.lslv(kT1, x, y, true);
@@ -4162,7 +4959,10 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
             a_.lsrv(r, x, y, true);
             ci(V_R + a, r);
         }
-        if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+        if (i.rcbit()) {
+            iscr_ = 0;
+            record(ri(V_R + a));
+        }
         return;
     }
     case Op::srawi: {
@@ -4184,7 +4984,10 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
             a_.asr_imm(r, x, sh);
             ci(V_R + a, r);
         }
-        if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+        if (i.rcbit()) {
+            iscr_ = 0;
+            record(ri(V_R + a));
+        }
         return;
     }
     case Op::sraw: {
@@ -4199,53 +5002,129 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         a_.mov(c, 15);
         ci(V_CA, c);
         set_i(V_R + a, kT1);
-        if (i.rcbit()) { iscr_ = 0; record(ri(V_R + a)); }
+        if (i.rcbit()) {
+            iscr_ = 0;
+            record(ri(V_R + a));
+        }
         return;
     }
-    case Op::add: case Op::addc: case Op::adde: case Op::addze: case Op::addme: case Op::subf: case Op::subfc:
-    case Op::subfe: case Op::subfze: case Op::subfme: case Op::neg: case Op::mullw: case Op::mulhw: case Op::mulhwu:
-    case Op::divw: case Op::divwu:
-        emit_arith(i, op);
-        return;
-    case Op::lwz: case Op::lwzu: case Op::lwzx: case Op::lwzux: case Op::lbz: case Op::lbzu: case Op::lbzx: case Op::lbzux:
-    case Op::lhz: case Op::lhzu: case Op::lhzx: case Op::lhzux: case Op::lha: case Op::lhau: case Op::lhax: case Op::lhaux:
-    case Op::lwbrx: case Op::lhbrx: case Op::lwarx:
-        emit_load(i, op);
-        return;
-    case Op::stw: case Op::stwu: case Op::stwx: case Op::stwux: case Op::stb: case Op::stbu: case Op::stbx: case Op::stbux:
-    case Op::sth: case Op::sthu: case Op::sthx: case Op::sthux: case Op::stwbrx: case Op::sthbrx: case Op::stwcx:
-        emit_store(i, op);
-        return;
+    case Op::add:
+    case Op::addc:
+    case Op::adde:
+    case Op::addze:
+    case Op::addme:
+    case Op::subf:
+    case Op::subfc:
+    case Op::subfe:
+    case Op::subfze:
+    case Op::subfme:
+    case Op::neg:
+    case Op::mullw:
+    case Op::mulhw:
+    case Op::mulhwu:
+    case Op::divw:
+    case Op::divwu: emit_arith(i, op); return;
+    case Op::lwz:
+    case Op::lwzu:
+    case Op::lwzx:
+    case Op::lwzux:
+    case Op::lbz:
+    case Op::lbzu:
+    case Op::lbzx:
+    case Op::lbzux:
+    case Op::lhz:
+    case Op::lhzu:
+    case Op::lhzx:
+    case Op::lhzux:
+    case Op::lha:
+    case Op::lhau:
+    case Op::lhax:
+    case Op::lhaux:
+    case Op::lwbrx:
+    case Op::lhbrx:
+    case Op::lwarx: emit_load(i, op); return;
+    case Op::stw:
+    case Op::stwu:
+    case Op::stwx:
+    case Op::stwux:
+    case Op::stb:
+    case Op::stbu:
+    case Op::stbx:
+    case Op::stbux:
+    case Op::sth:
+    case Op::sthu:
+    case Op::sthx:
+    case Op::sthux:
+    case Op::stwbrx:
+    case Op::sthbrx:
+    case Op::stwcx: emit_store(i, op); return;
     case Op::lmw: emit_lmw(pc, i, true); return;
     case Op::stmw: emit_lmw(pc, i, false); return;
     case Op::lswi: emit_string(i, true); return;
     case Op::stswi: emit_string(i, false); return;
-    case Op::lfs: case Op::lfsu: case Op::lfsx: case Op::lfsux: case Op::lfd: case Op::lfdu: case Op::lfdx: case Op::lfdux:
-        emit_fload(i, op);
-        return;
-    case Op::stfs: case Op::stfsu: case Op::stfsx: case Op::stfsux: case Op::stfd: case Op::stfdu: case Op::stfdx:
-    case Op::stfdux: case Op::stfiwx:
-        emit_fstore(i, op);
-        return;
-    case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux:
-    case Op::psq_st: case Op::psq_stu: case Op::psq_stx: case Op::psq_stux:
-        emit_psq(i, op);
-        return;
-    case Op::b: case Op::bc: case Op::bclr: case Op::bcctr:
-        emit_branch(pc, i, op);
-        return;
-    case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
-    case Op::crnor: case Op::creqv: case Op::mfcr: case Op::mtcrf: case Op::mcrxr:
-        emit_cr(i, op);
-        return;
-    case Op::mfspr: case Op::mtspr: case Op::mftb: case Op::mfmsr: case Op::mtmsr: case Op::mfsr: case Op::mtsr:
-    case Op::mfsrin: case Op::mtsrin:
-        emit_spr(pc, i, op);
-        return;
-    case Op::sync: case Op::isync: case Op::eieio: case Op::dcbst: case Op::dcbf: case Op::dcbt: case Op::dcbtst:
-    case Op::dcbi: case Op::icbi: case Op::tlbie: case Op::tlbsync:
-        return;
-    case Op::dcbz: case Op::dcbz_l: {
+    case Op::lfs:
+    case Op::lfsu:
+    case Op::lfsx:
+    case Op::lfsux:
+    case Op::lfd:
+    case Op::lfdu:
+    case Op::lfdx:
+    case Op::lfdux: emit_fload(i, op); return;
+    case Op::stfs:
+    case Op::stfsu:
+    case Op::stfsx:
+    case Op::stfsux:
+    case Op::stfd:
+    case Op::stfdu:
+    case Op::stfdx:
+    case Op::stfdux:
+    case Op::stfiwx: emit_fstore(i, op); return;
+    case Op::psq_l:
+    case Op::psq_lu:
+    case Op::psq_lx:
+    case Op::psq_lux:
+    case Op::psq_st:
+    case Op::psq_stu:
+    case Op::psq_stx:
+    case Op::psq_stux: emit_psq(i, op); return;
+    case Op::b:
+    case Op::bc:
+    case Op::bclr:
+    case Op::bcctr: emit_branch(pc, i, op); return;
+    case Op::mcrf:
+    case Op::crand:
+    case Op::crandc:
+    case Op::cror:
+    case Op::crorc:
+    case Op::crxor:
+    case Op::crnand:
+    case Op::crnor:
+    case Op::creqv:
+    case Op::mfcr:
+    case Op::mtcrf:
+    case Op::mcrxr: emit_cr(i, op); return;
+    case Op::mfspr:
+    case Op::mtspr:
+    case Op::mftb:
+    case Op::mfmsr:
+    case Op::mtmsr:
+    case Op::mfsr:
+    case Op::mtsr:
+    case Op::mfsrin:
+    case Op::mtsrin: emit_spr(pc, i, op); return;
+    case Op::sync:
+    case Op::isync:
+    case Op::eieio:
+    case Op::dcbst:
+    case Op::dcbf:
+    case Op::dcbt:
+    case Op::dcbtst:
+    case Op::dcbi:
+    case Op::icbi:
+    case Op::tlbie:
+    case Op::tlbsync: return;
+    case Op::dcbz:
+    case Op::dcbz_l: {
         unsigned ea = ea_x(a, b, false);
         int skip = new_label();
         a_.logic_imm(false, 0, kT0, ea, ~31u);
@@ -4267,7 +5146,11 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         return;
     }
     case Op::rfi:
-        if (analyzing_) { cur().falls = false; path(kExit, P_FLUSH_ALL); return; }
+        if (analyzing_) {
+            cur().falls = false;
+            path(kExit, P_FLUSH_ALL);
+            return;
+        }
         flush(flush_here());
         a_.movx(0, xc_);
         a_.mov32(1, pc);
@@ -4275,15 +5158,16 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
         load_import(kT0, I_RFI);
         a_.br(kT0);
         return;
-    case Op::tw: case Op::twi:
-        emit_trap(pc, i, op);
-        return;
-    case Op::eciwx: case Op::ecowx: case Op::lswx: case Op::stswx:
+    case Op::tw:
+    case Op::twi: emit_trap(pc, i, op); return;
+    case Op::eciwx:
+    case Op::ecowx:
+    case Op::lswx:
+    case Op::stswx:
         if (!analyzing_) ++out_.invalid;
         emit_runtime_call(I_ILLEGAL, pc, i.w);
         return;
-    default:
-        break;
+    default: break;
     }
     if (op >= Op::fdivs && op <= Op::mtfsf) {
         emit_fp(pc, i, op);
@@ -4309,10 +5193,14 @@ void Compiler::track_defs(std::size_t k) {
         dst = i.rd();
         if (constant(i.ra(), x)) {
             have = true;
-            value = x + (op == Op::addi ? static_cast<std::uint32_t>(i.simm()) : static_cast<std::uint32_t>(i.simm()) << 16);
+            value = x + (op == Op::addi ? static_cast<std::uint32_t>(i.simm())
+                                        : static_cast<std::uint32_t>(i.simm()) << 16);
         }
         break;
-    case Op::ori: case Op::oris: case Op::xori: case Op::xoris:
+    case Op::ori:
+    case Op::oris:
+    case Op::xori:
+    case Op::xoris:
         dst = i.ra();
         if (known_reg(i.rs(), x)) {
             have = true;
@@ -4334,8 +5222,7 @@ void Compiler::track_defs(std::size_t k) {
             value = x;
         }
         break;
-    default:
-        break;
+    default: break;
     }
     const Info& in = info_[k];
     for (unsigned r = 0; r < 32; ++r)
@@ -4350,60 +5237,207 @@ void Compiler::track(std::size_t k) {
 
 bool Compiler::keeps_pending(Op op, Insn i) const {
     switch (op) {
-    case Op::lwz: case Op::lwzu: case Op::lwzx: case Op::lwzux: case Op::lbz: case Op::lbzu: case Op::lbzx: case Op::lbzux:
-    case Op::lhz: case Op::lhzu: case Op::lhzx: case Op::lhzux: case Op::lha: case Op::lhau: case Op::lhax: case Op::lhaux:
-    case Op::lwbrx: case Op::lhbrx: case Op::lwarx:
-    case Op::stw: case Op::stwu: case Op::stwx: case Op::stwux: case Op::stb: case Op::stbu: case Op::stbx: case Op::stbux:
-    case Op::sth: case Op::sthu: case Op::sthx: case Op::sthux: case Op::stwbrx: case Op::sthbrx: case Op::stwcx:
-    case Op::lfs: case Op::lfsu: case Op::lfsx: case Op::lfsux: case Op::lfd: case Op::lfdu: case Op::lfdx: case Op::lfdux:
-    case Op::stfs: case Op::stfsu: case Op::stfsx: case Op::stfsux: case Op::stfd: case Op::stfdu: case Op::stfdx:
-    case Op::stfdux: case Op::stfiwx:
-    case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux:
-    case Op::psq_st: case Op::psq_stu: case Op::psq_stx: case Op::psq_stux:
-        return true;
+    case Op::lwz:
+    case Op::lwzu:
+    case Op::lwzx:
+    case Op::lwzux:
+    case Op::lbz:
+    case Op::lbzu:
+    case Op::lbzx:
+    case Op::lbzux:
+    case Op::lhz:
+    case Op::lhzu:
+    case Op::lhzx:
+    case Op::lhzux:
+    case Op::lha:
+    case Op::lhau:
+    case Op::lhax:
+    case Op::lhaux:
+    case Op::lwbrx:
+    case Op::lhbrx:
+    case Op::lwarx:
+    case Op::stw:
+    case Op::stwu:
+    case Op::stwx:
+    case Op::stwux:
+    case Op::stb:
+    case Op::stbu:
+    case Op::stbx:
+    case Op::stbux:
+    case Op::sth:
+    case Op::sthu:
+    case Op::sthx:
+    case Op::sthux:
+    case Op::stwbrx:
+    case Op::sthbrx:
+    case Op::stwcx:
+    case Op::lfs:
+    case Op::lfsu:
+    case Op::lfsx:
+    case Op::lfsux:
+    case Op::lfd:
+    case Op::lfdu:
+    case Op::lfdx:
+    case Op::lfdux:
+    case Op::stfs:
+    case Op::stfsu:
+    case Op::stfsx:
+    case Op::stfsux:
+    case Op::stfd:
+    case Op::stfdu:
+    case Op::stfdx:
+    case Op::stfdux:
+    case Op::stfiwx:
+    case Op::psq_l:
+    case Op::psq_lu:
+    case Op::psq_lx:
+    case Op::psq_lux:
+    case Op::psq_st:
+    case Op::psq_stu:
+    case Op::psq_stx:
+    case Op::psq_stux: return true;
     case Op::bc:
         if (!i.lk() && (i.bo() & 0x14) != 0x14) {
             std::uint32_t t = i.aa() ? static_cast<std::uint32_t>(i.bd()) : pcs_[k_] + i.bd();
             return t > pcs_[k_] && t < f_.end;
         }
         return false;
-    default:
-        return pure(op, i);
+    default: return pure(op, i);
     }
 }
 
 bool Compiler::pure(Op op, Insn i) const {
     switch (op) {
-    case Op::addi: case Op::addis: case Op::addic: case Op::addic_rc: case Op::subfic: case Op::mulli:
-    case Op::cmpi: case Op::cmpli: case Op::cmp: case Op::cmpl: case Op::andi_rc: case Op::andis_rc:
-    case Op::ori: case Op::oris: case Op::xori: case Op::xoris: case Op::rlwinm: case Op::rlwimi: case Op::rlwnm:
-    case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor: case Op::eqv:
-    case Op::extsb: case Op::extsh: case Op::cntlzw: case Op::slw: case Op::srw: case Op::sraw: case Op::srawi:
-    case Op::add: case Op::addc: case Op::adde: case Op::addze: case Op::addme: case Op::subf: case Op::subfc:
-    case Op::subfe: case Op::subfze: case Op::subfme: case Op::neg: case Op::mullw: case Op::mulhw: case Op::mulhwu:
-    case Op::divw: case Op::divwu:
-    case Op::mcrf: case Op::crand: case Op::crandc: case Op::cror: case Op::crorc: case Op::crxor: case Op::crnand:
-    case Op::crnor: case Op::creqv: case Op::mfcr: case Op::mtcrf:
-    case Op::fdivs: case Op::fsubs: case Op::fadds: case Op::fres: case Op::fmuls: case Op::fmsubs: case Op::fmadds:
-    case Op::fnmsubs: case Op::fnmadds: case Op::fdiv: case Op::fsub: case Op::fadd: case Op::fsel: case Op::fmul:
-    case Op::frsqrte: case Op::fmsub: case Op::fmadd: case Op::fnmsub: case Op::fnmadd: case Op::fcmpu: case Op::frsp:
-    case Op::fctiwz: case Op::fcmpo: case Op::fneg: case Op::fmr: case Op::fnabs: case Op::fabs: case Op::mffs:
-    case Op::ps_sum0: case Op::ps_sum1: case Op::ps_muls0: case Op::ps_muls1: case Op::ps_madds0: case Op::ps_madds1:
-    case Op::ps_div: case Op::ps_sub: case Op::ps_add: case Op::ps_sel: case Op::ps_res: case Op::ps_mul:
-    case Op::ps_rsqrte: case Op::ps_msub: case Op::ps_madd: case Op::ps_nmsub: case Op::ps_nmadd: case Op::ps_cmpu0:
-    case Op::ps_cmpo0: case Op::ps_neg: case Op::ps_cmpu1: case Op::ps_mr: case Op::ps_cmpo1: case Op::ps_nabs:
-    case Op::ps_abs: case Op::ps_merge00: case Op::ps_merge01: case Op::ps_merge10: case Op::ps_merge11:
-    case Op::dcbt: case Op::dcbtst:
-        return true;
-    case Op::mfspr:
-        return i.spr() == 1 || i.spr() == 8 || i.spr() == 9 || (i.spr() >= 912 && i.spr() <= 919);
-    case Op::mtspr:
-        return i.spr() == 8 || i.spr() == 9;
+    case Op::addi:
+    case Op::addis:
+    case Op::addic:
+    case Op::addic_rc:
+    case Op::subfic:
+    case Op::mulli:
+    case Op::cmpi:
+    case Op::cmpli:
+    case Op::cmp:
+    case Op::cmpl:
+    case Op::andi_rc:
+    case Op::andis_rc:
+    case Op::ori:
+    case Op::oris:
+    case Op::xori:
+    case Op::xoris:
+    case Op::rlwinm:
+    case Op::rlwimi:
+    case Op::rlwnm:
+    case Op::and_:
+    case Op::andc:
+    case Op::or_:
+    case Op::orc:
+    case Op::xor_:
+    case Op::nand:
+    case Op::nor:
+    case Op::eqv:
+    case Op::extsb:
+    case Op::extsh:
+    case Op::cntlzw:
+    case Op::slw:
+    case Op::srw:
+    case Op::sraw:
+    case Op::srawi:
+    case Op::add:
+    case Op::addc:
+    case Op::adde:
+    case Op::addze:
+    case Op::addme:
+    case Op::subf:
+    case Op::subfc:
+    case Op::subfe:
+    case Op::subfze:
+    case Op::subfme:
+    case Op::neg:
+    case Op::mullw:
+    case Op::mulhw:
+    case Op::mulhwu:
+    case Op::divw:
+    case Op::divwu:
+    case Op::mcrf:
+    case Op::crand:
+    case Op::crandc:
+    case Op::cror:
+    case Op::crorc:
+    case Op::crxor:
+    case Op::crnand:
+    case Op::crnor:
+    case Op::creqv:
+    case Op::mfcr:
+    case Op::mtcrf:
+    case Op::fdivs:
+    case Op::fsubs:
+    case Op::fadds:
+    case Op::fres:
+    case Op::fmuls:
+    case Op::fmsubs:
+    case Op::fmadds:
+    case Op::fnmsubs:
+    case Op::fnmadds:
+    case Op::fdiv:
+    case Op::fsub:
+    case Op::fadd:
+    case Op::fsel:
+    case Op::fmul:
+    case Op::frsqrte:
+    case Op::fmsub:
+    case Op::fmadd:
+    case Op::fnmsub:
+    case Op::fnmadd:
+    case Op::fcmpu:
+    case Op::frsp:
+    case Op::fctiwz:
+    case Op::fcmpo:
+    case Op::fneg:
+    case Op::fmr:
+    case Op::fnabs:
+    case Op::fabs:
+    case Op::mffs:
+    case Op::ps_sum0:
+    case Op::ps_sum1:
+    case Op::ps_muls0:
+    case Op::ps_muls1:
+    case Op::ps_madds0:
+    case Op::ps_madds1:
+    case Op::ps_div:
+    case Op::ps_sub:
+    case Op::ps_add:
+    case Op::ps_sel:
+    case Op::ps_res:
+    case Op::ps_mul:
+    case Op::ps_rsqrte:
+    case Op::ps_msub:
+    case Op::ps_madd:
+    case Op::ps_nmsub:
+    case Op::ps_nmadd:
+    case Op::ps_cmpu0:
+    case Op::ps_cmpo0:
+    case Op::ps_neg:
+    case Op::ps_cmpu1:
+    case Op::ps_mr:
+    case Op::ps_cmpo1:
+    case Op::ps_nabs:
+    case Op::ps_abs:
+    case Op::ps_merge00:
+    case Op::ps_merge01:
+    case Op::ps_merge10:
+    case Op::ps_merge11:
+    case Op::dcbt:
+    case Op::dcbtst: return true;
+    case Op::mfspr: return i.spr() == 1 || i.spr() == 8 || i.spr() == 9 || (i.spr() >= 912 && i.spr() <= 919);
+    case Op::mtspr: return i.spr() == 8 || i.spr() == 9;
     // Stack and small-data bases never reach hardware registers.
-    case Op::lwz: case Op::lhz: case Op::lha: case Op::lbz: case Op::lfs: case Op::lfd:
-        return i.ra() == 1 || i.ra() == 2 || i.ra() == 13;
-    default:
-        return false;
+    case Op::lwz:
+    case Op::lhz:
+    case Op::lha:
+    case Op::lbz:
+    case Op::lfs:
+    case Op::lfd: return i.ra() == 1 || i.ra() == 2 || i.ra() == 13;
+    default: return false;
     }
 }
 
@@ -4487,8 +5521,7 @@ void Compiler::generate() {
         if (!dead) emit_insn(pcs_[k], insns_[k], ops_[k]);
         if (in.falls) {
             for (unsigned f = 0; f < 32; ++f)
-                if (rep_out_[k][f] == REP_S && rep_in_[k + 1][f] == REP_D && !((widened_ >> f) & 1))
-                    widen_home(f);
+                if (rep_out_[k][f] == REP_S && rep_in_[k + 1][f] == REP_D && !((widened_ >> f) & 1)) widen_home(f);
         }
         track(k);
     }
@@ -4514,7 +5547,8 @@ void Compiler::log_block(std::uint32_t pc) {
 bool Compiler::unused(std::uint32_t pc) const {
     const auto it = opt_.layout.unused.find(f_.start);
     if (it == opt_.layout.unused.end()) return false;
-    return std::any_of(it->second.begin(), it->second.end(), [&](const auto& r) { return pc >= r.first && pc < r.second; });
+    return std::any_of(it->second.begin(), it->second.end(),
+                       [&](const auto& r) { return pc >= r.first && pc < r.second; });
 }
 
 void Compiler::mark(bool apart) {
@@ -4527,7 +5561,10 @@ void Compiler::mark(bool apart) {
 // Moves the marked parts to the end. A conditional branch around one is inverted, so that the part that
 // runs has no extra jump.
 void Compiler::split_code() {
-    struct Part { std::size_t from, to; bool apart; };
+    struct Part {
+        std::size_t from, to;
+        bool apart;
+    };
     const std::size_t end = a_.pos();
     std::vector<Part> parts{{0, 0, false}};
     std::vector<int> starts{-1};
@@ -4542,14 +5579,18 @@ void Compiler::split_code() {
     for (std::size_t n = 0; n < fixes_.size(); ++n) fix_at[fixes_[n].at] = static_cast<int>(n);
     std::vector<std::uint32_t> old = std::move(a_.code), moved(end + 1, ~0u);
     std::vector<bool> in_apart(end + 1, false);
-    for (const Part& p : parts) std::fill(in_apart.begin() + static_cast<std::ptrdiff_t>(p.from), in_apart.begin() + static_cast<std::ptrdiff_t>(p.to), p.apart);
+    for (const Part& p : parts)
+        std::fill(in_apart.begin() + static_cast<std::ptrdiff_t>(p.from),
+                  in_apart.begin() + static_cast<std::ptrdiff_t>(p.to), p.apart);
     a_.code.clear();
     std::vector<Fix> added;
     const auto jump = [&](int label) {
         added.push_back({a_.pos(), label, F_IMM26, 0});
         a_.b(0);
     };
-    const auto position = [&](int label) { return static_cast<std::size_t>(label_pos_[static_cast<std::size_t>(label)]); };
+    const auto position = [&](int label) {
+        return static_cast<std::size_t>(label_pos_[static_cast<std::size_t>(label)]);
+    };
     for (const bool apart : {false, true}) {
         if (apart) out_.split = a_.pos();
         for (std::size_t n = 0; n < parts.size(); ++n) {
@@ -4560,7 +5601,7 @@ void Compiler::split_code() {
                 a_.emit(old[w]);
             }
             const std::uint32_t last = old[p.to - 1];
-            if ((last & 0xFC000000u) == 0x14000000u || (last & 0xFFBFFC1Fu) == 0xD61F0000u) continue;   // B, BR, RET
+            if ((last & 0xFC000000u) == 0x14000000u || (last & 0xFFBFFC1Fu) == 0xD61F0000u) continue; // B, BR, RET
             if (n + 1 == parts.size()) throw std::runtime_error("code runs off the end");
             std::size_t next = n + 1;
             while (next < parts.size() && (parts[next].apart != apart || parts[next].from == parts[next].to)) ++next;
@@ -4568,7 +5609,8 @@ void Compiler::split_code() {
             const bool compare = (last & 0x7E000000u) == 0x34000000u, test = (last & 0x7E000000u) == 0x36000000u;
             const bool condition = (last & 0xFF000010u) == 0x54000000u && (last & 14u) != 14u;
             const int f = fix_at[p.to - 1];
-            if ((compare || test || condition) && f >= 0 && next < parts.size() && position(fixes_[static_cast<std::size_t>(f)].label) == parts[next].from) {
+            if ((compare || test || condition) && f >= 0 && next < parts.size() &&
+                position(fixes_[static_cast<std::size_t>(f)].label) == parts[next].from) {
                 a_.code.back() ^= condition ? 1u : 1u << 24;
                 fixes_[static_cast<std::size_t>(f)].label = starts[n + 1];
             } else {
@@ -4596,9 +5638,7 @@ void Compiler::split_code() {
 // off: from the instruction to its target; to_base: from the start of a jump table to the entry's target.
 bool link(std::uint32_t& w, FixKind kind, std::int64_t off, std::int64_t to_base) {
     switch (kind) {
-    case F_IMM26:
-        w |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
-        break;
+    case F_IMM26: w |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu; break;
     case F_IMM19:
         if (off < -(1 << 20) || off >= (1 << 20)) throw std::runtime_error("branch out of range");
         w |= (static_cast<std::uint32_t>(off >> 2) & 0x7FFFFu) << 5;
@@ -4613,9 +5653,7 @@ bool link(std::uint32_t& w, FixKind kind, std::int64_t off, std::int64_t to_base
         w |= ((imm & 3) << 29) | ((imm >> 2) << 5);
         break;
     }
-    case F_WORD:
-        w = static_cast<std::uint32_t>(static_cast<std::int32_t>(to_base));
-        break;
+    case F_WORD: w = static_cast<std::uint32_t>(static_cast<std::int32_t>(to_base)); break;
     }
     return true;
 }
@@ -4685,7 +5723,8 @@ void Compiler::schedule_code() {
         for (const auto& fx : fixes_) {
             mark(fx.label);
             const int p = label_pos_[static_cast<std::size_t>(fx.label)];
-            if (fx.at < end && p >= 0 && (fx.kind == F_IMM26 || fx.kind == F_IMM19 || fx.kind == F_IMM14)) target[fx.at] = p;
+            if (fx.at < end && p >= 0 && (fx.kind == F_IMM26 || fx.kind == F_IMM19 || fx.kind == F_IMM14))
+                target[fx.at] = p;
         }
         for (const auto& t : tables_) {
             mark(t.fallback);
@@ -4714,7 +5753,10 @@ void Compiler::schedule() {
     for (std::size_t k = 0; k < n_; ++k) {
         if (label_pcs_.count(f_.start + 4 * static_cast<std::uint32_t>(k))) block = k;
         const Effects x = effects(ops_[k], insns_[k]);
-        if (x.barrier) { block = k + 1; continue; }
+        if (x.barrier) {
+            block = k + 1;
+            continue;
+        }
         if (x.mem != 1) continue;
         std::size_t j = k;
         while (j > block && may_pass(x, effects(ops_[j - 1], insns_[j - 1]))) {
@@ -4740,7 +5782,8 @@ FunctionCode Compiler::run() {
         for (std::size_t k = 0; k < n_; ++k)
             for (auto& p : info_[k].paths) {
                 if (!(p.flags & P_RELOAD) || p.target == kExit) continue;
-                const VSet& t = p.target == kFall ? info_[k + 1].live_in : info_[static_cast<std::size_t>(p.target)].live_in;
+                const VSet& t =
+                    p.target == kFall ? info_[k + 1].live_in : info_[static_cast<std::size_t>(p.target)].live_in;
                 crossing_ |= t - p.defs;
             }
         leaf_ = !has_calls_;
@@ -4795,7 +5838,7 @@ void place_literals(FunctionCode& fc, std::uint32_t start, std::map<std::string,
         if (it != pool.end() && start + 4 * last - it->second <= (1u << 20)) {
             slot = it->second;
         } else {
-            if (code.size() & 1) code.push_back(0xD503201Fu);   // 8-byte alignment
+            if (code.size() & 1) code.push_back(0xD503201Fu); // 8-byte alignment
             const auto byte = static_cast<std::uint32_t>(code.size() * 4);
             slot = start + byte;
             fc.relocs.push_back({byte, name});
@@ -4823,7 +5866,8 @@ void detach(FunctionCode& fc, FunctionCode& apart) {
 }
 
 // Only the caller's thread reports progress. work returns false to stop the rest.
-bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work, const std::function<void(std::size_t)>& progress) {
+bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work,
+              const std::function<void(std::size_t)>& progress) {
     std::atomic<std::size_t> next{0}, done{0};
     std::atomic<bool> ok{true};
     auto run = [&](bool report) {
@@ -4837,7 +5881,8 @@ bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work, c
     const std::size_t cores = std::min<std::size_t>(std::max(1u, std::thread::hardware_concurrency()), count / 64 + 1);
     try {
         while (threads.size() + 1 < cores) threads.emplace_back(run, false);
-    } catch (const std::system_error&) {}   // the threads there are do the work
+    } catch (const std::system_error&) {
+    } // the threads there are do the work
     run(true);
     for (auto& t : threads) t.join();
     return ok;
@@ -4851,19 +5896,37 @@ void sha1(const std::uint8_t* data, std::size_t size, std::uint8_t out[20]) {
     auto block = [&](const std::uint8_t* p) {
         std::uint32_t w[80];
         for (unsigned t = 0; t < 16; ++t)
-            w[t] = (std::uint32_t(p[4 * t]) << 24) | (std::uint32_t(p[4 * t + 1]) << 16) | (std::uint32_t(p[4 * t + 2]) << 8) | p[4 * t + 3];
+            w[t] = (std::uint32_t(p[4 * t]) << 24) | (std::uint32_t(p[4 * t + 1]) << 16) |
+                   (std::uint32_t(p[4 * t + 2]) << 8) | p[4 * t + 3];
         for (unsigned t = 16; t < 80; ++t) w[t] = rotl(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
         std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
         for (unsigned t = 0; t < 80; ++t) {
             std::uint32_t f, k;
-            if (t < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
-            else if (t < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
-            else if (t < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
-            else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+            if (t < 20) {
+                f = (b & c) | (~b & d);
+                k = 0x5A827999u;
+            } else if (t < 40) {
+                f = b ^ c ^ d;
+                k = 0x6ED9EBA1u;
+            } else if (t < 60) {
+                f = (b & c) | (b & d) | (c & d);
+                k = 0x8F1BBCDCu;
+            } else {
+                f = b ^ c ^ d;
+                k = 0xCA62C1D6u;
+            }
             std::uint32_t temp = rotl(a, 5) + f + e + k + w[t];
-            e = d; d = c; c = rotl(b, 30); b = a; a = temp;
+            e = d;
+            d = c;
+            c = rotl(b, 30);
+            b = a;
+            a = temp;
         }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+        h[0] += a;
+        h[1] += b;
+        h[2] += c;
+        h[3] += d;
+        h[4] += e;
     };
     std::size_t full = size / 64 * 64;
     for (std::size_t o = 0; o < full; o += 64) block(data + o);
@@ -4895,14 +5958,18 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
     const std::size_t count = functions.size();
     sums.assign(count, Summary{});
     for (std::size_t n = 0; n < count; ++n)
-        sums[n].fixed = !functions[n].hle.empty() || !functions[n].wrap.empty() || !functions[n].entry.empty() || functions[n].exact;
+        sums[n].fixed = !functions[n].hle.empty() || !functions[n].wrap.empty() || !functions[n].entry.empty() ||
+                        functions[n].exact;
     std::vector<Summary> own(count);
     std::vector<std::vector<Site>> sites(count);
     std::vector<std::vector<std::size_t>> users(count);
     std::vector<char> queued(count, 0);
     std::deque<std::size_t> work;
     auto requeue = [&](std::size_t n) {
-        if (!queued[n]) { work.push_back(n); queued[n] = 1; }
+        if (!queued[n]) {
+            work.push_back(n);
+            queued[n] = 1;
+        }
     };
     auto vote = [&](std::size_t h) {
         Summary r;
@@ -4990,13 +6057,17 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
         commit(open[k], first);
         return true;
     };
-    if (!parallel(open.size(), analyse_first, [&](std::size_t done) { if (progress) progress(done, total); })) return false;
+    if (!parallel(open.size(), analyse_first, [&](std::size_t done) {
+            if (progress) progress(done, total);
+        }))
+        return false;
     for (std::size_t n : open)
         for (std::size_t c : callees(n)) users[c].push_back(n);
     for (std::size_t n = 0; n < count; ++n) update(n);
     auto stale = [&](std::size_t n, const std::vector<Site>& calls) {
-        return changed_in[n] == batch ||
-               std::any_of(calls.begin(), calls.end(), [&](const Site& site) { return changed_in[site.callee] == batch; });
+        return changed_in[n] == batch || std::any_of(calls.begin(), calls.end(), [&](const Site& site) {
+                   return changed_in[site.callee] == batch;
+               });
     };
     // The queue's front is analysed ahead in parallel and committed in order. An analysis whose inputs changed
     // meanwhile is repeated, so the result does not depend on the number of threads.
@@ -5032,7 +6103,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
             VSet r = sums[n].reads;
             std::uint8_t w = sums[n].writes_sda;
             for (const Site& site : sites[n]) {
-                r |= site.returns ? sums[site.callee].reads - lr : sums[site.callee].reads;   // the call sets LR
+                r |= site.returns ? sums[site.callee].reads - lr : sums[site.callee].reads; // the call sets LR
                 w |= sums[site.callee].writes_sda;
             }
             if (r != sums[n].reads || w != sums[n].writes_sda) {
@@ -5114,7 +6185,9 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
             return false;
         }
     };
-    if (!parallel(functions.size(), compile, [&](std::size_t done) { if (progress) progress(first + done, first + functions.size()); }))
+    if (!parallel(functions.size(), compile, [&](std::size_t done) {
+            if (progress) progress(first + done, first + functions.size());
+        }))
         return false;
     // The parts of split functions that do not run, as functions of their own.
     std::vector<FunctionCode> apart(functions.size());
@@ -5173,17 +6246,23 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
         auto address = [&](std::size_t word) {
             return word < split ? offset[n] + 4 * std::int64_t(word) : apart_offset[n] + 4 * std::int64_t(word - split);
         };
-        auto instruction = [&](std::size_t word) -> std::uint32_t& { return word < split ? fc.code[word] : apart[n].code[word - split]; };
+        auto instruction = [&](std::size_t word) -> std::uint32_t& {
+            return word < split ? fc.code[word] : apart[n].code[word - split];
+        };
         auto branch = [&](std::uint32_t word, std::int64_t dest) {
             const auto off = dest - address(word);
-            if (off < -(1ll << 27) || off >= (1ll << 27)) { error = "code image exceeds the branch range"; return false; }
+            if (off < -(1ll << 27) || off >= (1ll << 27)) {
+                error = "code image exceeds the branch range";
+                return false;
+            }
             instruction(word) |= static_cast<std::uint32_t>(off >> 2) & 0x03FFFFFFu;
             return true;
         };
         try {
             for (const auto& j : fc.jumps) {
                 const std::int64_t to = address(j.target);
-                if (!link(instruction(j.at), j.kind, to - address(j.at), to - address(j.base))) throw std::runtime_error("branch out of range");
+                if (!link(instruction(j.at), j.kind, to - address(j.at), to - address(j.base)))
+                    throw std::runtime_error("branch out of range");
             }
         } catch (const std::exception& e) {
             function_error(functions[n], e, error);
@@ -5195,7 +6274,10 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
         for (int external = 0; external < 2; ++external)
             for (auto& [word, target] : external ? fc.external_calls : fc.calls) {
                 auto it = program.by_start.find(target);
-                if (it == program.by_start.end()) { error = "call to a missing function"; return false; }
+                if (it == program.by_start.end()) {
+                    error = "call to a missing function";
+                    return false;
+                }
                 std::int64_t entry = external ? 0 : 4 * std::int64_t(code[it->second].entry);
                 if (!branch(word, offset[it->second] + entry)) return false;
             }
@@ -5245,8 +6327,7 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     gcbe_header h{};
     h.magic = GCBE_MAGIC;
     h.version = GCBE_VERSION;
-    h.flags = (options.virtual_time ? GCBE_FLAG_VIRTUAL_TIME : 0) |
-              (options.discovered ? GCBE_FLAG_DISCOVERED : 0) |
+    h.flags = (options.virtual_time ? GCBE_FLAG_VIRTUAL_TIME : 0) | (options.discovered ? GCBE_FLAG_DISCOVERED : 0) |
               (options.zero_mem ? GCBE_FLAG_ZERO_MEM : 0);
     h.translator = GCBE_TRANSLATOR;
     h.dol_hash = gcr::fnv1a(program.image->bytes());
@@ -5259,10 +6340,12 @@ bool translate(const gcr::Program& program, const Options& options, std::vector<
     h.functions_offset = pos;
     std::vector<gcbe_function> table;
     for (std::size_t n = 0; n < functions.size(); ++n)
-        table.push_back({functions[n].start, functions[n].end, offset[n], static_cast<std::uint32_t>(code[n].code.size() * 4)});
+        table.push_back(
+            {functions[n].start, functions[n].end, offset[n], static_cast<std::uint32_t>(code[n].code.size() * 4)});
     for (std::size_t n = 0; n < functions.size(); ++n)
         if (!apart[n].code.empty())
-            table.push_back({functions[n].start, functions[n].end, apart_offset[n], static_cast<std::uint32_t>(apart[n].code.size() * 4)});
+            table.push_back({functions[n].start, functions[n].end, apart_offset[n],
+                             static_cast<std::uint32_t>(apart[n].code.size() * 4)});
     pos += static_cast<std::uint32_t>(table.size() * sizeof(gcbe_function));
     h.imports_offset = pos;
     pos += static_cast<std::uint32_t>(names.size());

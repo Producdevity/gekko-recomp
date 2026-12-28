@@ -16,17 +16,24 @@ bool InputScript::parse(const std::string& text, std::string& error) {
             return false;
         }
         Step step{std::atof(entry.substr(0, colon).c_str()), 0};
-        static const struct { const char* name; std::uint8_t x, y; bool c; } sticks[] = {
+        static const struct {
+            const char* name;
+            std::uint8_t x, y;
+            bool c;
+        } sticks[] = {
             {"sleft", 28, 128, false}, {"sright", 228, 128, false}, {"sup", 128, 228, false}, {"sdown", 128, 28, false},
-            {"cleft", 28, 128, true}, {"cright", 228, 128, true}, {"cup", 128, 228, true}, {"cdown", 128, 28, true},
+            {"cleft", 28, 128, true},  {"cright", 228, 128, true},  {"cup", 128, 228, true},  {"cdown", 128, 28, true},
         };
         std::stringstream names(entry.substr(colon + 1));
         std::string name;
         while (std::getline(names, name, '+')) {
-            static const struct { const char* name; std::uint16_t bit; } table[] = {
-                {"a", PAD_A}, {"b", PAD_B}, {"x", PAD_X}, {"y", PAD_Y}, {"start", PAD_START}, {"z", PAD_Z},
-                {"l", PAD_L}, {"r", PAD_R}, {"up", PAD_UP}, {"down", PAD_DOWN}, {"left", PAD_LEFT},
-                {"right", PAD_RIGHT}, {"-", 0},
+            static const struct {
+                const char* name;
+                std::uint16_t bit;
+            } table[] = {
+                {"a", PAD_A},       {"b", PAD_B},         {"x", PAD_X}, {"y", PAD_Y},   {"start", PAD_START},
+                {"z", PAD_Z},       {"l", PAD_L},         {"r", PAD_R}, {"up", PAD_UP}, {"down", PAD_DOWN},
+                {"left", PAD_LEFT}, {"right", PAD_RIGHT}, {"-", 0},
             };
             bool found = false;
             for (const auto& s : sticks)

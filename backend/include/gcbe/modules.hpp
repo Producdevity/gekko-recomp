@@ -17,7 +17,7 @@ struct ModuleSection {
 // An instruction that OSLink patches when another module links.
 struct RelocSite {
     std::uint32_t address = 0;
-    bool branch = false;   // R_PPC_REL24 or R_PPC_ADDR24; otherwise its low half (ADDR16 forms)
+    bool branch = false; // R_PPC_REL24 or R_PPC_ADDR24; otherwise its low half (ADDR16 forms)
 };
 
 struct Module {

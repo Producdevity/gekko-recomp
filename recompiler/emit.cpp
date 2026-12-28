@@ -34,16 +34,47 @@ public:
     Regs used, written;
 
 private:
-    std::string g(unsigned n) { used.gpr |= 1u << n; return fmt("r%u", n); }
-    std::string wg(unsigned n) { used.gpr |= 1u << n; written.gpr |= 1u << n; return fmt("r%u", n); }
+    std::string g(unsigned n) {
+        used.gpr |= 1u << n;
+        return fmt("r%u", n);
+    }
+    std::string wg(unsigned n) {
+        used.gpr |= 1u << n;
+        written.gpr |= 1u << n;
+        return fmt("r%u", n);
+    }
     std::string g0(unsigned n) { return n ? g(n) : std::string("0u"); }
-    std::string fr(unsigned n) { used.fpr |= 1u << n; return fmt("f%u", n); }
-    std::string wfr(unsigned n) { used.fpr |= 1u << n; written.fpr |= 1u << n; return fmt("f%u", n); }
-    std::string ps(unsigned n) { used.ps1 |= 1u << n; return fmt("p%u", n); }
-    std::string wps(unsigned n) { used.ps1 |= 1u << n; written.ps1 |= 1u << n; return fmt("p%u", n); }
-    std::string crb(unsigned n) { used.cr |= 1u << n; return fmt("cr%u", n); }
-    std::string wcrb(unsigned n) { used.cr |= 1u << n; written.cr |= 1u << n; return fmt("cr%u", n); }
-    std::string so() { used.so = true; return "so"; }
+    std::string fr(unsigned n) {
+        used.fpr |= 1u << n;
+        return fmt("f%u", n);
+    }
+    std::string wfr(unsigned n) {
+        used.fpr |= 1u << n;
+        written.fpr |= 1u << n;
+        return fmt("f%u", n);
+    }
+    std::string ps(unsigned n) {
+        used.ps1 |= 1u << n;
+        return fmt("p%u", n);
+    }
+    std::string wps(unsigned n) {
+        used.ps1 |= 1u << n;
+        written.ps1 |= 1u << n;
+        return fmt("p%u", n);
+    }
+    std::string crb(unsigned n) {
+        used.cr |= 1u << n;
+        return fmt("cr%u", n);
+    }
+    std::string wcrb(unsigned n) {
+        used.cr |= 1u << n;
+        written.cr |= 1u << n;
+        return fmt("cr%u", n);
+    }
+    std::string so() {
+        used.so = true;
+        return "so";
+    }
     void wxer_ca() { used.ca = written.ca = true; }
     void wxer_ov() { used.ov = written.ov = used.so = written.so = true; }
 
@@ -54,12 +85,11 @@ private:
                  wcrb(field * 4).c_str(), wcrb(field * 4 + 1).c_str(), wcrb(field * 4 + 2).c_str(),
                  wcrb(field * 4 + 3).c_str(), so().c_str()));
     }
-    void record(const std::string& reg) {
-        cr_compare(0, "int32_t a_ = (int32_t)" + reg, "int32_t b_ = 0");
-    }
+    void record(const std::string& reg) { cr_compare(0, "int32_t a_ = (int32_t)" + reg, "int32_t b_ = 0"); }
     void record_fp() {
-        line(fmt("%s = (c->fpscr >> 31) & 1; %s = (c->fpscr >> 30) & 1; %s = (c->fpscr >> 29) & 1; %s = (c->fpscr >> 28) & 1;",
-                 wcrb(4).c_str(), wcrb(5).c_str(), wcrb(6).c_str(), wcrb(7).c_str()));
+        line(fmt(
+            "%s = (c->fpscr >> 31) & 1; %s = (c->fpscr >> 30) & 1; %s = (c->fpscr >> 29) & 1; %s = (c->fpscr >> 28) & 1;",
+            wcrb(4).c_str(), wcrb(5).c_str(), wcrb(6).c_str(), wcrb(7).c_str()));
     }
 
     std::string ea_d(unsigned ra, std::int32_t d) {
@@ -77,7 +107,10 @@ private:
         auto s = flush_code(all || f_.exact, abi, ret);
         if (!s.empty()) line(s);
     }
-    void reload(bool all = false, bool abi = false) { auto s = reload_code(all || f_.exact, abi); if (!s.empty()) line(s); }
+    void reload(bool all = false, bool abi = false) {
+        auto s = reload_code(all || f_.exact, abi);
+        if (!s.empty()) line(s);
+    }
     void safepoint(std::uint32_t pc, std::uint32_t target);
 
     std::string label(std::uint32_t a) const { return fmt("L_%08X", a); }
@@ -315,24 +348,69 @@ void Emitter::emit_load(Insn i, Op op) {
     bool update = false, indexed = false;
     switch (op) {
     case Op::lwz: fn = "LD32"; break;
-    case Op::lwzu: fn = "LD32"; update = true; break;
-    case Op::lwzx: fn = "LD32"; indexed = true; break;
-    case Op::lwzux: fn = "LD32"; indexed = update = true; break;
+    case Op::lwzu:
+        fn = "LD32";
+        update = true;
+        break;
+    case Op::lwzx:
+        fn = "LD32";
+        indexed = true;
+        break;
+    case Op::lwzux:
+        fn = "LD32";
+        indexed = update = true;
+        break;
     case Op::lbz: fn = "LD8"; break;
-    case Op::lbzu: fn = "LD8"; update = true; break;
-    case Op::lbzx: fn = "LD8"; indexed = true; break;
-    case Op::lbzux: fn = "LD8"; indexed = update = true; break;
+    case Op::lbzu:
+        fn = "LD8";
+        update = true;
+        break;
+    case Op::lbzx:
+        fn = "LD8";
+        indexed = true;
+        break;
+    case Op::lbzux:
+        fn = "LD8";
+        indexed = update = true;
+        break;
     case Op::lhz: fn = "LD16"; break;
-    case Op::lhzu: fn = "LD16"; update = true; break;
-    case Op::lhzx: fn = "LD16"; indexed = true; break;
-    case Op::lhzux: fn = "LD16"; indexed = update = true; break;
+    case Op::lhzu:
+        fn = "LD16";
+        update = true;
+        break;
+    case Op::lhzx:
+        fn = "LD16";
+        indexed = true;
+        break;
+    case Op::lhzux:
+        fn = "LD16";
+        indexed = update = true;
+        break;
     case Op::lha: fn = "LDS16"; break;
-    case Op::lhau: fn = "LDS16"; update = true; break;
-    case Op::lhax: fn = "LDS16"; indexed = true; break;
-    case Op::lhaux: fn = "LDS16"; indexed = update = true; break;
-    case Op::lwbrx: fn = "LDBR32"; indexed = true; break;
-    case Op::lhbrx: fn = "LDBR16"; indexed = true; break;
-    case Op::lwarx: fn = "LD32"; indexed = true; break;
+    case Op::lhau:
+        fn = "LDS16";
+        update = true;
+        break;
+    case Op::lhax:
+        fn = "LDS16";
+        indexed = true;
+        break;
+    case Op::lhaux:
+        fn = "LDS16";
+        indexed = update = true;
+        break;
+    case Op::lwbrx:
+        fn = "LDBR32";
+        indexed = true;
+        break;
+    case Op::lhbrx:
+        fn = "LDBR16";
+        indexed = true;
+        break;
+    case Op::lwarx:
+        fn = "LD32";
+        indexed = true;
+        break;
     default: break;
     }
     std::string ea = indexed ? ea_x(a, b) : ea_d(a, i.simm());
@@ -349,20 +427,56 @@ void Emitter::emit_store(Insn i, Op op) {
     bool update = false, indexed = false;
     switch (op) {
     case Op::stw: fn = "ST32"; break;
-    case Op::stwu: fn = "ST32"; update = true; break;
-    case Op::stwx: fn = "ST32"; indexed = true; break;
-    case Op::stwux: fn = "ST32"; indexed = update = true; break;
+    case Op::stwu:
+        fn = "ST32";
+        update = true;
+        break;
+    case Op::stwx:
+        fn = "ST32";
+        indexed = true;
+        break;
+    case Op::stwux:
+        fn = "ST32";
+        indexed = update = true;
+        break;
     case Op::stb: fn = "ST8"; break;
-    case Op::stbu: fn = "ST8"; update = true; break;
-    case Op::stbx: fn = "ST8"; indexed = true; break;
-    case Op::stbux: fn = "ST8"; indexed = update = true; break;
+    case Op::stbu:
+        fn = "ST8";
+        update = true;
+        break;
+    case Op::stbx:
+        fn = "ST8";
+        indexed = true;
+        break;
+    case Op::stbux:
+        fn = "ST8";
+        indexed = update = true;
+        break;
     case Op::sth: fn = "ST16"; break;
-    case Op::sthu: fn = "ST16"; update = true; break;
-    case Op::sthx: fn = "ST16"; indexed = true; break;
-    case Op::sthux: fn = "ST16"; indexed = update = true; break;
-    case Op::stwbrx: fn = "STBR32"; indexed = true; break;
-    case Op::sthbrx: fn = "STBR16"; indexed = true; break;
-    case Op::stwcx: fn = "ST32"; indexed = true; break;
+    case Op::sthu:
+        fn = "ST16";
+        update = true;
+        break;
+    case Op::sthx:
+        fn = "ST16";
+        indexed = true;
+        break;
+    case Op::sthux:
+        fn = "ST16";
+        indexed = update = true;
+        break;
+    case Op::stwbrx:
+        fn = "STBR32";
+        indexed = true;
+        break;
+    case Op::sthbrx:
+        fn = "STBR16";
+        indexed = true;
+        break;
+    case Op::stwcx:
+        fn = "ST32";
+        indexed = true;
+        break;
     default: break;
     }
     std::string ea = indexed ? ea_x(a, b) : ea_d(a, i.simm());
@@ -396,14 +510,32 @@ void Emitter::emit_arith(std::uint32_t, Insn i, Op op) {
     switch (op) {
     case Op::add: sum(g(a), g(b), "0", false); break;
     case Op::addc: sum(g(a), g(b), "0", true); break;
-    case Op::adde: used.ca = true; sum(g(a), g(b), "ca", true); break;
-    case Op::addze: used.ca = true; sum(g(a), "0", "ca", true); break;
-    case Op::addme: used.ca = true; sum(g(a), "0xFFFFFFFFu", "ca", true); break;
+    case Op::adde:
+        used.ca = true;
+        sum(g(a), g(b), "ca", true);
+        break;
+    case Op::addze:
+        used.ca = true;
+        sum(g(a), "0", "ca", true);
+        break;
+    case Op::addme:
+        used.ca = true;
+        sum(g(a), "0xFFFFFFFFu", "ca", true);
+        break;
     case Op::subf: sum("~" + g(a), g(b), "1", false); break;
     case Op::subfc: sum("~" + g(a), g(b), "1", true); break;
-    case Op::subfe: used.ca = true; sum("~" + g(a), g(b), "ca", true); break;
-    case Op::subfze: used.ca = true; sum("~" + g(a), "0", "ca", true); break;
-    case Op::subfme: used.ca = true; sum("~" + g(a), "0xFFFFFFFFu", "ca", true); break;
+    case Op::subfe:
+        used.ca = true;
+        sum("~" + g(a), g(b), "ca", true);
+        break;
+    case Op::subfze:
+        used.ca = true;
+        sum("~" + g(a), "0", "ca", true);
+        break;
+    case Op::subfme:
+        used.ca = true;
+        sum("~" + g(a), "0xFFFFFFFFu", "ca", true);
+        break;
     case Op::neg:
         if (oe) {
             wxer_ov();
@@ -420,7 +552,8 @@ void Emitter::emit_arith(std::uint32_t, Insn i, Op op) {
         line(fmt("%s = (uint32_t)((int32_t)%s * (int64_t)(int32_t)%s);", wg(d).c_str(), g(a).c_str(), g(b).c_str()));
         break;
     case Op::mulhw:
-        line(fmt("%s = (uint32_t)(((int64_t)(int32_t)%s * (int32_t)%s) >> 32);", wg(d).c_str(), g(a).c_str(), g(b).c_str()));
+        line(fmt("%s = (uint32_t)(((int64_t)(int32_t)%s * (int32_t)%s) >> 32);", wg(d).c_str(), g(a).c_str(),
+                 g(b).c_str()));
         break;
     case Op::mulhwu:
         line(fmt("%s = (uint32_t)(((uint64_t)%s * %s) >> 32);", wg(d).c_str(), g(a).c_str(), g(b).c_str()));
@@ -498,13 +631,13 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
     case Op::mtfsb1: line(fmt("c->fpscr |= 1u << %u;", 31 - d)); break;
     case Op::mcrfs: {
         unsigned n = i.crfd(), s = i.crfs();
-        line(fmt("{ uint32_t f_ = (c->fpscr >> %u) & 15; %s = f_ >> 3; %s = (f_ >> 2) & 1; %s = (f_ >> 1) & 1; %s = f_ & 1; }",
-                 28 - 4 * s, wcrb(n * 4).c_str(), wcrb(n * 4 + 1).c_str(), wcrb(n * 4 + 2).c_str(), wcrb(n * 4 + 3).c_str()));
+        line(fmt(
+            "{ uint32_t f_ = (c->fpscr >> %u) & 15; %s = f_ >> 3; %s = (f_ >> 2) & 1; %s = (f_ >> 1) & 1; %s = f_ & 1; }",
+            28 - 4 * s, wcrb(n * 4).c_str(), wcrb(n * 4 + 1).c_str(), wcrb(n * 4 + 2).c_str(),
+            wcrb(n * 4 + 3).c_str()));
         break;
     }
-    default:
-        line(fmt("gc_illegal(c, 0x%08Xu, 0x%08Xu);", pc, i.w));
-        break;
+    default: line(fmt("gc_illegal(c, 0x%08Xu, 0x%08Xu);", pc, i.w)); break;
     }
     if (i.rcbit()) record_fp();
 }
@@ -512,15 +645,17 @@ void Emitter::emit_fp(std::uint32_t pc, Insn i, Op op) {
 void Emitter::emit_ps(Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb(), cc = i.rc();
     auto lanes = [&](const std::string& e0, const std::string& e1) {
-        line(fmt("{ double a0 = %s, a1 = %s, b0 = %s, b1 = %s, c0 = %s, c1 = %s; (void)a0; (void)a1; (void)b0; (void)b1; (void)c0; "
-                 "(void)c1; %s = gc_rs(%s); %s = gc_rs(%s); }",
-                 fr(a).c_str(), ps(a).c_str(), fr(b).c_str(), ps(b).c_str(), fr(cc).c_str(), ps(cc).c_str(),
-                 wfr(d).c_str(), e0.c_str(), wps(d).c_str(), e1.c_str()));
+        line(fmt(
+            "{ double a0 = %s, a1 = %s, b0 = %s, b1 = %s, c0 = %s, c1 = %s; (void)a0; (void)a1; (void)b0; (void)b1; (void)c0; "
+            "(void)c1; %s = gc_rs(%s); %s = gc_rs(%s); }",
+            fr(a).c_str(), ps(a).c_str(), fr(b).c_str(), ps(b).c_str(), fr(cc).c_str(), ps(cc).c_str(), wfr(d).c_str(),
+            e0.c_str(), wps(d).c_str(), e1.c_str()));
     };
     auto exact = [&](const std::string& e0, const std::string& e1) {
-        line(fmt("{ double a0 = %s, a1 = %s, b0 = %s, b1 = %s; (void)a0; (void)a1; (void)b0; (void)b1; %s = %s; %s = %s; }",
-                 fr(a).c_str(), ps(a).c_str(), fr(b).c_str(), ps(b).c_str(), wfr(d).c_str(), e0.c_str(), wps(d).c_str(),
-                 e1.c_str()));
+        line(fmt(
+            "{ double a0 = %s, a1 = %s, b0 = %s, b1 = %s; (void)a0; (void)a1; (void)b0; (void)b1; %s = %s; %s = %s; }",
+            fr(a).c_str(), ps(a).c_str(), fr(b).c_str(), ps(b).c_str(), wfr(d).c_str(), e0.c_str(), wps(d).c_str(),
+            e1.c_str()));
     };
     switch (op) {
     case Op::ps_add: lanes("a0 + b0", "a1 + b1"); break;
@@ -548,7 +683,10 @@ void Emitter::emit_ps(Insn i, Op op) {
     case Op::ps_merge01: exact("a0", "b1"); break;
     case Op::ps_merge10: exact("a1", "b0"); break;
     case Op::ps_merge11: exact("a1", "b1"); break;
-    case Op::ps_cmpu0: case Op::ps_cmpo0: case Op::ps_cmpu1: case Op::ps_cmpo1: {
+    case Op::ps_cmpu0:
+    case Op::ps_cmpo0:
+    case Op::ps_cmpu1:
+    case Op::ps_cmpo1: {
         bool one = op == Op::ps_cmpu1 || op == Op::ps_cmpo1;
         unsigned n = i.crfd();
         line(fmt("{ double a_ = %s, b_ = %s; %s = a_ < b_; %s = a_ > b_; %s = a_ == b_; %s = a_ != a_ || b_ != b_; }",
@@ -568,9 +706,7 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         ++stats_.invalid;
         line(fmt("gc_illegal(c, 0x%08Xu, 0x%08Xu);", pc, i.w));
         return;
-    case Op::addi:
-        line(fmt("%s = %s + (uint32_t)%d;", wg(d).c_str(), g0(a).c_str(), i.simm()));
-        return;
+    case Op::addi: line(fmt("%s = %s + (uint32_t)%d;", wg(d).c_str(), g0(a).c_str(), i.simm())); return;
     case Op::addis:
         line(fmt("%s = %s + 0x%08Xu;", wg(d).c_str(), g0(a).c_str(), static_cast<std::uint32_t>(i.simm()) << 16));
         return;
@@ -583,24 +719,17 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         return;
     case Op::subfic:
         wxer_ca();
-        line(fmt("{ uint64_t t_ = (uint64_t)(uint32_t)~%s + 0x%08Xu + 1u; %s = (uint32_t)t_; ca = (uint8_t)(t_ >> 32); }",
-                 g(a).c_str(), static_cast<std::uint32_t>(i.simm()), wg(d).c_str()));
+        line(fmt(
+            "{ uint64_t t_ = (uint64_t)(uint32_t)~%s + 0x%08Xu + 1u; %s = (uint32_t)t_; ca = (uint8_t)(t_ >> 32); }",
+            g(a).c_str(), static_cast<std::uint32_t>(i.simm()), wg(d).c_str()));
         return;
     case Op::mulli:
         line(fmt("%s = (uint32_t)((int64_t)(int32_t)%s * %d);", wg(d).c_str(), g(a).c_str(), i.simm()));
         return;
-    case Op::cmpi:
-        cr_compare(i.crfd(), "int32_t a_ = (int32_t)" + g(a), fmt("int32_t b_ = %d", i.simm()));
-        return;
-    case Op::cmpli:
-        cr_compare(i.crfd(), "uint32_t a_ = " + g(a), fmt("uint32_t b_ = %uu", i.uimm()));
-        return;
-    case Op::cmp:
-        cr_compare(i.crfd(), "int32_t a_ = (int32_t)" + g(a), "int32_t b_ = (int32_t)" + g(b));
-        return;
-    case Op::cmpl:
-        cr_compare(i.crfd(), "uint32_t a_ = " + g(a), "uint32_t b_ = " + g(b));
-        return;
+    case Op::cmpi: cr_compare(i.crfd(), "int32_t a_ = (int32_t)" + g(a), fmt("int32_t b_ = %d", i.simm())); return;
+    case Op::cmpli: cr_compare(i.crfd(), "uint32_t a_ = " + g(a), fmt("uint32_t b_ = %uu", i.uimm())); return;
+    case Op::cmp: cr_compare(i.crfd(), "int32_t a_ = (int32_t)" + g(a), "int32_t b_ = (int32_t)" + g(b)); return;
+    case Op::cmpl: cr_compare(i.crfd(), "uint32_t a_ = " + g(a), "uint32_t b_ = " + g(b)); return;
     case Op::andi_rc:
         line(fmt("%s = %s & 0x%04Xu;", wg(a).c_str(), g(d).c_str(), i.uimm()));
         record(g(a));
@@ -635,7 +764,14 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         if (i.rcbit()) record(g(a));
         return;
     }
-    case Op::and_: case Op::andc: case Op::or_: case Op::orc: case Op::xor_: case Op::nand: case Op::nor: case Op::eqv: {
+    case Op::and_:
+    case Op::andc:
+    case Op::or_:
+    case Op::orc:
+    case Op::xor_:
+    case Op::nand:
+    case Op::nor:
+    case Op::eqv: {
         const char* f = nullptr;
         switch (op) {
         case Op::and_: f = "%s & %s"; break;
@@ -651,15 +787,26 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         if (i.rcbit()) record(g(a));
         return;
     }
-    case Op::extsb: line(fmt("%s = (uint32_t)(int32_t)(int8_t)%s;", wg(a).c_str(), g(d).c_str())); if (i.rcbit()) record(g(a)); return;
-    case Op::extsh: line(fmt("%s = (uint32_t)(int32_t)(int16_t)%s;", wg(a).c_str(), g(d).c_str())); if (i.rcbit()) record(g(a)); return;
-    case Op::cntlzw: line(fmt("%s = %s ? (uint32_t)__builtin_clz(%s) : 32u;", wg(a).c_str(), g(d).c_str(), g(d).c_str())); if (i.rcbit()) record(g(a)); return;
+    case Op::extsb:
+        line(fmt("%s = (uint32_t)(int32_t)(int8_t)%s;", wg(a).c_str(), g(d).c_str()));
+        if (i.rcbit()) record(g(a));
+        return;
+    case Op::extsh:
+        line(fmt("%s = (uint32_t)(int32_t)(int16_t)%s;", wg(a).c_str(), g(d).c_str()));
+        if (i.rcbit()) record(g(a));
+        return;
+    case Op::cntlzw:
+        line(fmt("%s = %s ? (uint32_t)__builtin_clz(%s) : 32u;", wg(a).c_str(), g(d).c_str(), g(d).c_str()));
+        if (i.rcbit()) record(g(a));
+        return;
     case Op::slw:
-        line(fmt("%s = (%s & 0x20u) ? 0u : (%s << (%s & 31));", wg(a).c_str(), g(b).c_str(), g(d).c_str(), g(b).c_str()));
+        line(fmt("%s = (%s & 0x20u) ? 0u : (%s << (%s & 31));", wg(a).c_str(), g(b).c_str(), g(d).c_str(),
+                 g(b).c_str()));
         if (i.rcbit()) record(g(a));
         return;
     case Op::srw:
-        line(fmt("%s = (%s & 0x20u) ? 0u : (%s >> (%s & 31));", wg(a).c_str(), g(b).c_str(), g(d).c_str(), g(b).c_str()));
+        line(fmt("%s = (%s & 0x20u) ? 0u : (%s >> (%s & 31));", wg(a).c_str(), g(b).c_str(), g(d).c_str(),
+                 g(b).c_str()));
         if (i.rcbit()) record(g(a));
         return;
     case Op::srawi: {
@@ -668,33 +815,71 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         if (sh == 0) {
             line(fmt("%s = %s; ca = 0;", wg(a).c_str(), g(d).c_str()));
         } else {
-            line(fmt("{ uint32_t s_ = %s; ca = ((int32_t)s_ < 0) && (s_ & 0x%08Xu) != 0; %s = (uint32_t)((int32_t)s_ >> %u); }",
-                     g(d).c_str(), (1u << sh) - 1, wg(a).c_str(), sh));
+            line(fmt(
+                "{ uint32_t s_ = %s; ca = ((int32_t)s_ < 0) && (s_ & 0x%08Xu) != 0; %s = (uint32_t)((int32_t)s_ >> %u); }",
+                g(d).c_str(), (1u << sh) - 1, wg(a).c_str(), sh));
         }
         if (i.rcbit()) record(g(a));
         return;
     }
     case Op::sraw:
         wxer_ca();
-        line(fmt("{ uint32_t s_ = %s, n_ = %s & 63; if (n_ & 32) { %s = (int32_t)s_ < 0 ? 0xFFFFFFFFu : 0u; ca = (int32_t)s_ < 0; } "
-                 "else { ca = ((int32_t)s_ < 0) && (s_ & ((1u << n_) - 1)) != 0; %s = (uint32_t)((int32_t)s_ >> n_); } }",
-                 g(d).c_str(), g(b).c_str(), wg(a).c_str(), wg(a).c_str()));
+        line(fmt(
+            "{ uint32_t s_ = %s, n_ = %s & 63; if (n_ & 32) { %s = (int32_t)s_ < 0 ? 0xFFFFFFFFu : 0u; ca = (int32_t)s_ < 0; } "
+            "else { ca = ((int32_t)s_ < 0) && (s_ & ((1u << n_) - 1)) != 0; %s = (uint32_t)((int32_t)s_ >> n_); } }",
+            g(d).c_str(), g(b).c_str(), wg(a).c_str(), wg(a).c_str()));
         if (i.rcbit()) record(g(a));
         return;
-    case Op::add: case Op::addc: case Op::adde: case Op::addze: case Op::addme: case Op::subf: case Op::subfc:
-    case Op::subfe: case Op::subfze: case Op::subfme: case Op::neg: case Op::mullw: case Op::mulhw: case Op::mulhwu:
-    case Op::divw: case Op::divwu:
-        emit_arith(pc, i, op);
-        return;
-    case Op::lwz: case Op::lwzu: case Op::lwzx: case Op::lwzux: case Op::lbz: case Op::lbzu: case Op::lbzx: case Op::lbzux:
-    case Op::lhz: case Op::lhzu: case Op::lhzx: case Op::lhzux: case Op::lha: case Op::lhau: case Op::lhax: case Op::lhaux:
-    case Op::lwbrx: case Op::lhbrx: case Op::lwarx:
-        emit_load(i, op);
-        return;
-    case Op::stw: case Op::stwu: case Op::stwx: case Op::stwux: case Op::stb: case Op::stbu: case Op::stbx: case Op::stbux:
-    case Op::sth: case Op::sthu: case Op::sthx: case Op::sthux: case Op::stwbrx: case Op::sthbrx: case Op::stwcx:
-        emit_store(i, op);
-        return;
+    case Op::add:
+    case Op::addc:
+    case Op::adde:
+    case Op::addze:
+    case Op::addme:
+    case Op::subf:
+    case Op::subfc:
+    case Op::subfe:
+    case Op::subfze:
+    case Op::subfme:
+    case Op::neg:
+    case Op::mullw:
+    case Op::mulhw:
+    case Op::mulhwu:
+    case Op::divw:
+    case Op::divwu: emit_arith(pc, i, op); return;
+    case Op::lwz:
+    case Op::lwzu:
+    case Op::lwzx:
+    case Op::lwzux:
+    case Op::lbz:
+    case Op::lbzu:
+    case Op::lbzx:
+    case Op::lbzux:
+    case Op::lhz:
+    case Op::lhzu:
+    case Op::lhzx:
+    case Op::lhzux:
+    case Op::lha:
+    case Op::lhau:
+    case Op::lhax:
+    case Op::lhaux:
+    case Op::lwbrx:
+    case Op::lhbrx:
+    case Op::lwarx: emit_load(i, op); return;
+    case Op::stw:
+    case Op::stwu:
+    case Op::stwx:
+    case Op::stwux:
+    case Op::stb:
+    case Op::stbu:
+    case Op::stbx:
+    case Op::stbux:
+    case Op::sth:
+    case Op::sthu:
+    case Op::sthx:
+    case Op::sthux:
+    case Op::stwbrx:
+    case Op::sthbrx:
+    case Op::stwcx: emit_store(i, op); return;
     case Op::lmw: {
         std::string s = fmt("{ uint32_t ea_ = %s;", ea_d(a, i.simm()).c_str());
         for (unsigned r = d; r < 32; ++r) s += fmt(" %s = LD32(ea_ + %uu);", wg(r).c_str(), (r - d) * 4);
@@ -728,7 +913,14 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         line(s + " }");
         return;
     }
-    case Op::lfs: case Op::lfsu: case Op::lfsx: case Op::lfsux: case Op::lfd: case Op::lfdu: case Op::lfdx: case Op::lfdux: {
+    case Op::lfs:
+    case Op::lfsu:
+    case Op::lfsx:
+    case Op::lfsux:
+    case Op::lfd:
+    case Op::lfdu:
+    case Op::lfdx:
+    case Op::lfdux: {
         bool indexed = op == Op::lfsx || op == Op::lfsux || op == Op::lfdx || op == Op::lfdux;
         bool update = op == Op::lfsu || op == Op::lfsux || op == Op::lfdu || op == Op::lfdux;
         bool single = op == Op::lfs || op == Op::lfsu || op == Op::lfsx || op == Op::lfsux;
@@ -740,20 +932,31 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         line(s + " }");
         return;
     }
-    case Op::stfs: case Op::stfsu: case Op::stfsx: case Op::stfsux: case Op::stfd: case Op::stfdu: case Op::stfdx:
-    case Op::stfdux: case Op::stfiwx: {
+    case Op::stfs:
+    case Op::stfsu:
+    case Op::stfsx:
+    case Op::stfsux:
+    case Op::stfd:
+    case Op::stfdu:
+    case Op::stfdx:
+    case Op::stfdux:
+    case Op::stfiwx: {
         bool indexed = op == Op::stfsx || op == Op::stfsux || op == Op::stfdx || op == Op::stfdux || op == Op::stfiwx;
         bool update = op == Op::stfsu || op == Op::stfsux || op == Op::stfdu || op == Op::stfdux;
         std::string ea = indexed ? ea_x(a, b) : ea_d(a, i.simm());
         std::string s = fmt("{ uint32_t ea_ = %s; ", ea.c_str());
         if (op == Op::stfiwx) s += fmt("ST32(ea_, (uint32_t)gc_d2u(%s));", fr(d).c_str());
-        else if (op == Op::stfs || op == Op::stfsu || op == Op::stfsx || op == Op::stfsux) s += fmt("STF32(ea_, (float)%s);", fr(d).c_str());
+        else if (op == Op::stfs || op == Op::stfsu || op == Op::stfsx || op == Op::stfsux)
+            s += fmt("STF32(ea_, (float)%s);", fr(d).c_str());
         else s += fmt("STF64(ea_, %s);", fr(d).c_str());
         if (update) s += fmt(" %s = ea_;", wg(a).c_str());
         line(s + " }");
         return;
     }
-    case Op::psq_l: case Op::psq_lu: case Op::psq_lx: case Op::psq_lux: {
+    case Op::psq_l:
+    case Op::psq_lu:
+    case Op::psq_lx:
+    case Op::psq_lux: {
         bool indexed = op == Op::psq_lx || op == Op::psq_lux;
         bool update = op == Op::psq_lu || op == Op::psq_lux;
         std::string ea = indexed ? ea_x(a, b) : ea_d(a, i.psq_d());
@@ -764,7 +967,10 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         line(s + " }");
         return;
     }
-    case Op::psq_st: case Op::psq_stu: case Op::psq_stx: case Op::psq_stux: {
+    case Op::psq_st:
+    case Op::psq_stu:
+    case Op::psq_stx:
+    case Op::psq_stux: {
         bool indexed = op == Op::psq_stx || op == Op::psq_stux;
         bool update = op == Op::psq_stu || op == Op::psq_stux;
         std::string ea = indexed ? ea_x(a, b) : ea_d(a, i.psq_d());
@@ -775,14 +981,15 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         line(s + " }");
         return;
     }
-    case Op::b: case Op::bc: case Op::bclr: case Op::bcctr:
-        emit_branch(pc, i, op);
-        return;
+    case Op::b:
+    case Op::bc:
+    case Op::bclr:
+    case Op::bcctr: emit_branch(pc, i, op); return;
     case Op::mcrf: {
         unsigned n = i.crfd(), s = i.crfs();
-        line(fmt("{ uint8_t t0 = %s, t1 = %s, t2 = %s, t3 = %s; %s = t0; %s = t1; %s = t2; %s = t3; }", crb(s * 4).c_str(),
-                 crb(s * 4 + 1).c_str(), crb(s * 4 + 2).c_str(), crb(s * 4 + 3).c_str(), wcrb(n * 4).c_str(),
-                 wcrb(n * 4 + 1).c_str(), wcrb(n * 4 + 2).c_str(), wcrb(n * 4 + 3).c_str()));
+        line(fmt("{ uint8_t t0 = %s, t1 = %s, t2 = %s, t3 = %s; %s = t0; %s = t1; %s = t2; %s = t3; }",
+                 crb(s * 4).c_str(), crb(s * 4 + 1).c_str(), crb(s * 4 + 2).c_str(), crb(s * 4 + 3).c_str(),
+                 wcrb(n * 4).c_str(), wcrb(n * 4 + 1).c_str(), wcrb(n * 4 + 2).c_str(), wcrb(n * 4 + 3).c_str()));
         return;
     }
     case Op::crand: line(fmt("%s = %s & %s;", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str())); return;
@@ -790,13 +997,19 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
     case Op::cror: line(fmt("%s = %s | %s;", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str())); return;
     case Op::crorc: line(fmt("%s = %s | !%s;", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str())); return;
     case Op::crxor:
-        if (a == b && a == d) { line(fmt("%s = 0;", wcrb(d).c_str())); return; }
+        if (a == b && a == d) {
+            line(fmt("%s = 0;", wcrb(d).c_str()));
+            return;
+        }
         line(fmt("%s = %s ^ %s;", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str()));
         return;
     case Op::crnand: line(fmt("%s = !(%s & %s);", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str())); return;
     case Op::crnor: line(fmt("%s = !(%s | %s);", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str())); return;
     case Op::creqv:
-        if (a == b && a == d) { line(fmt("%s = 1;", wcrb(d).c_str())); return; }
+        if (a == b && a == d) {
+            line(fmt("%s = 1;", wcrb(d).c_str()));
+            return;
+        }
         line(fmt("%s = !(%s ^ %s);", wcrb(d).c_str(), crb(a).c_str(), crb(b).c_str()));
         return;
     case Op::mfcr: {
@@ -829,7 +1042,8 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         unsigned spr = i.spr();
         if (spr == 1) {
             used.ca = used.so = used.ov = true;
-            line(fmt("%s = ((uint32_t)so << 31) | ((uint32_t)ov << 30) | ((uint32_t)ca << 29) | c->bc;", wg(d).c_str()));
+            line(
+                fmt("%s = ((uint32_t)so << 31) | ((uint32_t)ov << 30) | ((uint32_t)ca << 29) | c->bc;", wg(d).c_str()));
         } else if (spr == 8) {
             used.lr = true;
             line(wg(d) + " = lr;");
@@ -870,9 +1084,17 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
     case Op::mtsr: line(fmt("gc_sr[%u] = %s;", i.sr(), g(d).c_str())); return;
     case Op::mfsrin: line(fmt("%s = gc_sr[%s >> 28];", wg(d).c_str(), g(b).c_str())); return;
     case Op::mtsrin: line(fmt("gc_sr[%s >> 28] = %s;", g(b).c_str(), g(d).c_str())); return;
-    case Op::sync: case Op::isync: case Op::eieio: case Op::dcbst: case Op::dcbf: case Op::dcbt: case Op::dcbtst:
-    case Op::dcbi: case Op::icbi: case Op::tlbie: case Op::tlbsync:
-        return;
+    case Op::sync:
+    case Op::isync:
+    case Op::eieio:
+    case Op::dcbst:
+    case Op::dcbf:
+    case Op::dcbt:
+    case Op::dcbtst:
+    case Op::dcbi:
+    case Op::icbi:
+    case Op::tlbie:
+    case Op::tlbsync: return;
     case Op::dcbz: line(fmt("gc_dcbz(M, %s);", ea_x(a, b).c_str())); return;
     case Op::dcbz_l: line(fmt("gc_dcbz_l(M, %s);", ea_x(a, b).c_str())); return;
     case Op::sc: line("gc_sc(c);"); return;
@@ -880,7 +1102,8 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         flush(true);
         line(fmt("gc_rfi(c, 0x%08Xu); return;", pc));
         return;
-    case Op::tw: case Op::twi: {
+    case Op::tw:
+    case Op::twi: {
         unsigned to = d;
         std::string bv = op == Op::tw ? g(b) : fmt("(uint32_t)%d", i.simm());
         std::string av = g(a);
@@ -898,12 +1121,14 @@ void Emitter::emit_insn(std::uint32_t pc, Insn i, Op op) {
         }
         return;
     }
-    case Op::eciwx: case Op::ecowx: case Op::lswx: case Op::stswx:
+    case Op::eciwx:
+    case Op::ecowx:
+    case Op::lswx:
+    case Op::stswx:
         ++stats_.invalid;
         line(fmt("gc_illegal(c, 0x%08Xu, 0x%08Xu);", pc, i.w));
         return;
-    default:
-        break;
+    default: break;
     }
     if (op >= Op::fdivs && op <= Op::mtfsf) {
         emit_fp(pc, i, op);
@@ -943,7 +1168,8 @@ std::string Emitter::body() {
         ++stats_.instructions;
         emit_insn(pc, i, op);
         ended = (op == Op::b && !i.lk()) ||
-                ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) || op == Op::rfi;
+                ((op == Op::bc || op == Op::bclr || op == Op::bcctr) && !i.lk() && (i.bo() & 0x14) == 0x14) ||
+                op == Op::rfi;
     }
     if (!ended) {
         emit_tail(f_.end - 4, f_.end);
@@ -983,7 +1209,8 @@ std::string emit_function(const Program& program, const Function& function, Emit
         std::string name = fmt("f_%08X", function.start);
         body.replace(body.find(name + "(gc_ctx* c)"), name.size(), name + "_body");
         return "static void " + name + "_body(gc_ctx* c);\n" + body +
-               fmt("void f_%08X(gc_ctx* c) { wrap_%s(c, %s_body); }\n", function.start, function.wrap.c_str(), name.c_str());
+               fmt("void f_%08X(gc_ctx* c) { wrap_%s(c, %s_body); }\n", function.start, function.wrap.c_str(),
+                   name.c_str());
     }
     EmitStats scratch;
     Emitter first(program, function, scratch, nullptr, nullptr);

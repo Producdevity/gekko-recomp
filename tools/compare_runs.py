@@ -5,6 +5,7 @@ Usage: python3 -I compare_runs.py --old BUILD_DIR --new BUILD_DIR --work DIR [--
                                   [--plan FILE] [--config FILE] [--symbols FILE] DISC
 Exits with 1 if the new build differs, 2 if a run fails or the old build differs from itself.
 """
+
 import argparse
 import glob
 import os
@@ -41,8 +42,13 @@ def stacks(ram):
 def changed_words(a, b):
     if len(a) != len(b):
         raise ValueError("the runs have different memory sizes")
-    return {address(at) for page in range(0, len(a), PAGE) if a[page:page + PAGE] != b[page:page + PAGE]
-            for at in range(page, min(page + PAGE, len(a)), 4) if a[at:at + 4] != b[at:at + 4]}
+    return {
+        address(at)
+        for page in range(0, len(a), PAGE)
+        if a[page : page + PAGE] != b[page : page + PAGE]
+        for at in range(page, min(page + PAGE, len(a)), 4)
+        if a[at : at + 4] != b[at : at + 4]
+    }
 
 
 def first_difference(a, b):
@@ -68,8 +74,10 @@ def compare(old, again, new):
     ranges = stacks(old[0])
     outside = sorted(at for at in changed if not any(low <= at < high for low, high in ranges))
     differs |= bool(outside)
-    lines.append(f"memory: {len(outside)} words differ, and {len(changed) - len(outside)} in thread stacks"
-                 f" ({len(varying)} that vary between runs left out)")
+    lines.append(
+        f"memory: {len(outside)} words differ, and {len(changed) - len(outside)} in thread stacks"
+        f" ({len(varying)} that vary between runs left out)"
+    )
     lines += [f"  {at:08x}: {word(old[0], at):08x} -> {word(new[0], at):08x}" for at in outside[:40]]
     if len(outside) > 40:
         lines.append(f"  and {len(outside) - 40} more")
@@ -90,16 +98,23 @@ def run(name, build, options):
         shutil.copytree(options.saves, saves)
     else:
         os.makedirs(saves)
-    paths = {key: os.path.join(work, file) for key, file in
-             (("GCRT_GX_HASH", "graphics"), ("GCRT_WAV", "audio.wav"), ("GCBE_BLOB", "code.gcbe"))}
+    paths = {
+        key: os.path.join(work, file)
+        for key, file in (("GCRT_GX_HASH", "graphics"), ("GCRT_WAV", "audio.wav"), ("GCBE_BLOB", "code.gcbe"))
+    }
     translate = [os.path.join(build, "gcbe"), "--disc", options.disc, "--virtual-time", "--out", paths["GCBE_BLOB"]]
     if sys.platform == "darwin":
-        translate.append("--no-zero-mem")   # macOS reserves the low 4 GiB
+        translate.append("--no-zero-mem")  # macOS reserves the low 4 GiB
     for option in ("config", "symbols"):
         if getattr(options, option):
             translate += [f"--{option}", getattr(options, option)]
-    environment = {**os.environ, **paths, "GCRT_VIRTUAL_TIME": "1", "GCRT_SAVES": saves,
-                   "GCRT_RAM_DUMP": f"{work}:{options.seconds - 1}:1:{options.seconds - 1}"}
+    environment = {
+        **os.environ,
+        **paths,
+        "GCRT_VIRTUAL_TIME": "1",
+        "GCRT_SAVES": saves,
+        "GCRT_RAM_DUMP": f"{work}:{options.seconds - 1}:1:{options.seconds - 1}",
+    }
     if options.plan:
         environment["GCRT_NAV"] = options.plan
     with open(os.path.join(work, "log"), "wb") as log:
@@ -127,8 +142,12 @@ def main():
         parser.add_argument(f"--{option}", type=os.path.abspath)
     parser.add_argument("disc", type=os.path.abspath)
     options = parser.parse_args()
-    lines, differs, repeats = compare(*(run(name, build, options) for name, build in
-                                        (("old", options.old), ("old-again", options.old), ("new", options.new))))
+    lines, differs, repeats = compare(
+        *(
+            run(name, build, options)
+            for name, build in (("old", options.old), ("old-again", options.old), ("new", options.new))
+        )
+    )
     print("\n".join(lines))
     sys.exit(1 if differs else 0 if repeats else 2)
 

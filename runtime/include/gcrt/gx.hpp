@@ -13,12 +13,28 @@ public:
     virtual void feed(const std::uint8_t* bytes, std::size_t size) = 0;
     // The first call on the GX thread, when there is one.
     virtual void attach() {}
-    virtual std::uint32_t peek(bool depth, int x, int y) { (void)depth; (void)x; (void)y; return 0; }
-    virtual void poke(bool depth, int x, int y, std::uint32_t value) { (void)depth; (void)x; (void)y; (void)value; }
+    virtual std::uint32_t peek(bool depth, int x, int y) {
+        (void)depth;
+        (void)x;
+        (void)y;
+        return 0;
+    }
+    virtual void poke(bool depth, int x, int y, std::uint32_t value) {
+        (void)depth;
+        (void)x;
+        (void)y;
+        (void)value;
+    }
     // EFB snapshots as of a draw-sync token (gx_token); -1 when none is available. On the backend's thread unless
     // noted.
     virtual int snapshot() { return -1; }
-    virtual int snapshot(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; return snapshot(); }
+    virtual int snapshot(int x, int y, int width, int height) {
+        (void)x;
+        (void)y;
+        (void)width;
+        (void)height;
+        return snapshot();
+    }
     virtual void release_snapshot(int) {}
     // Any thread.
     virtual bool snapshot_ready(int) const { return false; }
@@ -26,9 +42,17 @@ public:
     virtual std::uint32_t peek_snapshot_wait(int, bool depth, int x, int y) { return peek(depth, x, y); }
     virtual void wait_snapshot(int index) { (void)peek_snapshot_wait(index, true, 0, 0); }
     // Any thread: whether the backend may hold results for this range that are not in RAM (resident texture copies).
-    virtual bool resident_in(std::uint32_t physical, std::uint32_t size) const { (void)physical; (void)size; return false; }
+    virtual bool resident_in(std::uint32_t physical, std::uint32_t size) const {
+        (void)physical;
+        (void)size;
+        return false;
+    }
     // Before host DMA: a read writes those results back to RAM, a write drops them.
-    virtual void before_dma(std::uint32_t physical, std::uint32_t size, bool write) { (void)physical; (void)size; (void)write; }
+    virtual void before_dma(std::uint32_t physical, std::uint32_t size, bool write) {
+        (void)physical;
+        (void)size;
+        (void)write;
+    }
 };
 
 // forced: the GX thread waited for a token's readback; late: the token was delivered after 100 ms without it.

@@ -11,7 +11,7 @@
 namespace gcbe {
 
 struct Request {
-    std::string dol, disc, symbols, config, out;   // without symbols, functions are found in the DOL
+    std::string dol, disc, symbols, config, out; // without symbols, functions are found in the DOL
     // From tools/layout.py: "dol HASH", then "START [FROM-TO]..." for each function, in hexadecimal.
     std::string layout;
     // Gets the reason when the game cannot be translated with that file, and is then translated without it. Unset: an error.

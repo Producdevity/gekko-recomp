@@ -8,6 +8,7 @@ GameCube images only (no partitions).
 
 Usage: python3 -I rvz2iso.py IMAGE.rvz OUT.iso
 """
+
 import hashlib
 import struct
 import sys
@@ -62,7 +63,7 @@ class Junk:
         out = bytearray()
         while n:
             chunk = min(n, LFG_K * 4 - self.pos)
-            out += self._view()[self.pos:self.pos + chunk]
+            out += self._view()[self.pos : self.pos + chunk]
             self.pos += chunk
             n -= chunk
             if self.pos == LFG_K * 4:
@@ -81,12 +82,12 @@ def unpack_rvz(data: bytes, disc_offset: int, out_len: int) -> bytes:
         junk = bool(size & 0x80000000)
         size &= 0x7FFFFFFF
         if junk:
-            gen = Junk(data[i:i + SEED_WORDS * 4])
+            gen = Junk(data[i : i + SEED_WORDS * 4])
             i += SEED_WORDS * 4
             gen.skip(off % BLOCK)
             out += gen.take(size)
         else:
-            out += data[i:i + size]
+            out += data[i : i + size]
             i += size
         off += size
     return bytes(out[:out_len])
@@ -103,14 +104,14 @@ def convert(src: str, dst: str) -> str:
     disc_type, compression, level, chunk = struct.unpack_from(">IIiI", img, d)
     if disc_type != 1:
         raise SystemExit("only GameCube images are supported")
-    dhead = img[d + 0x10:d + 0x90]
+    dhead = img[d + 0x10 : d + 0x90]
     p = d + 0x90
     n_part, part_size, part_off = struct.unpack_from(">IIQ", img, p)
     p += 16 + 20
     n_raw, raw_off, raw_size, n_groups, group_off, group_size = struct.unpack_from(">IQIIQI", img, p)
 
     def table(off, csize):
-        blob = img[off:off + csize]
+        blob = img[off : off + csize]
         if compression == 5:
             return zstd.decompress(blob)
         if compression in (0, 1):
@@ -135,13 +136,13 @@ def convert(src: str, dst: str) -> str:
             if gsize == 0:
                 data = bytes(length)
             else:
-                data = img[goff << 2:(goff << 2) + gsize]
+                data = img[goff << 2 : (goff << 2) + gsize]
                 if compressed:
                     data = zstd.decompress(data)
                 if packed:
                     data = unpack_rvz(data, start, length)
             lo = max(start, doff)
-            out[lo:start + length] = data[lo - start:length]
+            out[lo : start + length] = data[lo - start : length]
     with open(dst, "wb") as f:
         f.write(out)
     return hashlib.sha1(out).hexdigest()

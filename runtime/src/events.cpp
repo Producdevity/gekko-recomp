@@ -56,7 +56,8 @@ EventId schedule_at(std::uint64_t when_ns, std::function<void()> fn) {
     std::lock_guard<std::mutex> lock(mu);
     EventId id = next_id++;
     bool earliest = queue.empty() || when_ns < queue.back().when;
-    auto at = std::lower_bound(queue.begin(), queue.end(), when_ns, [](const Pending& p, std::uint64_t w) { return p.when > w; });
+    auto at = std::lower_bound(queue.begin(), queue.end(), when_ns,
+                               [](const Pending& p, std::uint64_t w) { return p.when > w; });
     queue.insert(at, Pending{when_ns, id, std::move(fn)});
     note_next_due();
     if (!virtual_time && when_ns <= now_ns()) {
@@ -70,7 +71,9 @@ EventId schedule_at(std::uint64_t when_ns, std::function<void()> fn) {
     return id;
 }
 
-EventId schedule_in(std::uint64_t delay_ns, std::function<void()> fn) { return schedule_at(now_ns() + delay_ns, std::move(fn)); }
+EventId schedule_in(std::uint64_t delay_ns, std::function<void()> fn) {
+    return schedule_at(now_ns() + delay_ns, std::move(fn));
+}
 
 void cancel(EventId id) {
     std::lock_guard<std::mutex> lock(mu);

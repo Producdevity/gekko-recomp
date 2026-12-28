@@ -49,9 +49,10 @@ void run(std::uint32_t base, unsigned bursts, bool linked) {
             gcrt::write32(kPipe, word);
             for (int shift = 24; shift >= 0; shift -= 8) sent.push_back(static_cast<std::uint8_t>(word >> shift));
         }
-        ok = ok && gcrt::read32(0xCC00300Cu) == base;   // hands over the complete bursts
+        ok = ok && gcrt::read32(0xCC00300Cu) == base; // hands over the complete bursts
         for (std::size_t b = sent.size() - 32 * (1 + round * 7 % 13); b < sent.size(); b += 32) {
-            memory[at].assign(sent.begin() + static_cast<std::ptrdiff_t>(b), sent.begin() + static_cast<std::ptrdiff_t>(b) + 32);
+            memory[at].assign(sent.begin() + static_cast<std::ptrdiff_t>(b),
+                              sent.begin() + static_cast<std::ptrdiff_t>(b) + 32);
             at += 32;
             if (at > last) {
                 at = base;
@@ -62,7 +63,8 @@ void run(std::uint32_t base, unsigned bursts, bool linked) {
         for (const auto& [address, bytes] : memory) ok = ok && !std::memcmp(gcrt::phys(address), bytes.data(), 32);
     }
     const std::vector<std::uint8_t> untouched(32, 0xEE);
-    ok = ok && !std::memcmp(gcrt::phys(base) - 32, untouched.data(), 32) && !std::memcmp(gcrt::phys(last) + 32, untouched.data(), 32);
+    ok = ok && !std::memcmp(gcrt::phys(base) - 32, untouched.data(), 32) &&
+         !std::memcmp(gcrt::phys(last) + 32, untouched.data(), 32);
     gcrt::gx_drain();
     ok = ok && gx.bytes == (linked ? sent : std::vector<std::uint8_t>{});
     if (!ok) {

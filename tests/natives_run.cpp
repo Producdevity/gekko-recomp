@@ -18,9 +18,19 @@ namespace {
 std::mt19937 rng(12345);
 
 float pick_float() {
-    static const float special[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 3.0f, std::numeric_limits<float>::infinity(),
-                                    -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::max(),
-                                    std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min(), 1e-30f, 3e38f};
+    static const float special[] = {0.0f,
+                                    -0.0f,
+                                    1.0f,
+                                    -1.0f,
+                                    0.5f,
+                                    3.0f,
+                                    std::numeric_limits<float>::infinity(),
+                                    -std::numeric_limits<float>::infinity(),
+                                    std::numeric_limits<float>::max(),
+                                    std::numeric_limits<float>::min(),
+                                    std::numeric_limits<float>::denorm_min(),
+                                    1e-30f,
+                                    3e38f};
     switch (rng() % 10) {
     case 0: return special[rng() % (sizeof special / sizeof special[0])];
     case 1: {
@@ -36,8 +46,9 @@ float pick_float() {
         std::memcpy(&f, &bits, 4);
         return f;
     }
-    default: return std::ldexp(static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) / 1e6f,
-                               static_cast<int>(rng() % 40) - 20);
+    default:
+        return std::ldexp(static_cast<float>(static_cast<std::int32_t>(rng() % 2000001) - 1000000) / 1e6f,
+                          static_cast<int>(rng() % 40) - 20);
     }
 }
 void fill(std::uint32_t at, unsigned words) {
@@ -64,15 +75,16 @@ bool same_words(const std::uint8_t* a, const std::uint8_t* b, std::uint32_t size
         std::memcpy(&y, b + o, 4);
         x = __builtin_bswap32(x);
         y = __builtin_bswap32(y);
-        const bool nan_x = (x & 0x7F800000u) == 0x7F800000u && (x & 0x7FFFFF), nan_y = (y & 0x7F800000u) == 0x7F800000u && (y & 0x7FFFFF);
+        const bool nan_x = (x & 0x7F800000u) == 0x7F800000u && (x & 0x7FFFFF),
+                   nan_y = (y & 0x7F800000u) == 0x7F800000u && (y & 0x7FFFFF);
         if (!(nan_x && nan_y)) return false;
     }
     return true;
 }
 
-constexpr std::uint32_t kArea = 0x80300000u, kA = 0x80300000u, kB = 0x80300100u,
-                        kOut = 0x80300200u, kTable = 0x80301000u, kName = 0x80302000u, kData = 0x80303000u,
-                        kSda2 = 0x80310000u, kStack = 0x80380000u, kFrame = 256;
+constexpr std::uint32_t kArea = 0x80300000u, kA = 0x80300000u, kB = 0x80300100u, kOut = 0x80300200u,
+                        kTable = 0x80301000u, kName = 0x80302000u, kData = 0x80303000u, kSda2 = 0x80310000u,
+                        kStack = 0x80380000u, kFrame = 256;
 constexpr std::uint32_t kAreaSize = 0x10000;
 constexpr std::uint32_t kFifo = 0xCC008000u;
 
@@ -99,7 +111,8 @@ std::uint32_t name_hash(const char* s) {
 // bits), +10 shift}}.
 void lookup_case(gc_ctx& g, unsigned run) {
     gcrt::write32(kA + 4, kTable);
-    const std::int32_t count = run % 17 == 0 ? -static_cast<std::int32_t>(rng() % 3) : static_cast<std::int32_t>(rng() % 41);
+    const std::int32_t count =
+        run % 17 == 0 ? -static_cast<std::int32_t>(rng() % 3) : static_cast<std::int32_t>(rng() % 41);
     gcrt::write32(kTable + 4, static_cast<std::uint32_t>(count));
     gcrt::write32(kTable + 8, kData - kTable);
     gcrt::write32(kTable + 12, 4 * (1 + rng() % 8));
@@ -144,10 +157,12 @@ void entry_case(gc_ctx& g, unsigned run) {
 // bufferUpdate {L, R, S} of 96 samples each, the bus input and output blocks, and the state's 24 delay lines of 64
 // singles, which some runs overlap.
 void reverb_case(gc_ctx& g, unsigned run) {
-    constexpr std::uint32_t kUpdate = 0x80300000u, kBusIn = 0x80300010u, kBusOut = 0x80300020u,
-                            kSamples = 0x80300100u, kState = 0x80301000u, kLines = 0x80302000u;
+    constexpr std::uint32_t kUpdate = 0x80300000u, kBusIn = 0x80300010u, kBusOut = 0x80300020u, kSamples = 0x80300100u,
+                            kState = 0x80301000u, kLines = 0x80302000u;
     for (std::uint32_t k = 0; k < 9 * 96; ++k)
-        gcrt::write32(kSamples + 4 * k, run % 3 == 0 ? rng() : static_cast<std::uint32_t>(static_cast<std::int32_t>(rng() % 65536) - 32768));
+        gcrt::write32(kSamples + 4 * k,
+                      run % 3 == 0 ? rng()
+                                   : static_cast<std::uint32_t>(static_cast<std::int32_t>(rng() % 65536) - 32768));
     for (std::uint32_t k = 0; k < 3; ++k) {
         gcrt::write32(kUpdate + 4 * k, kSamples + k * 0x180);
         gcrt::write32(kBusIn + 4 * k, kSamples + (3 + k) * 0x180);
@@ -155,15 +170,17 @@ void reverb_case(gc_ctx& g, unsigned run) {
     }
     fill(kState, 84);
     fill(kLines, 25 * 64);
-    const std::uint32_t lines[] = {0, 4, 8, 44, 48, 52, 68, 72, 76, 80, 84, 88, 92, 96, 100, 152, 156, 160, 164, 168, 172, 200, 204, 208};
+    const std::uint32_t lines[] = {0,  4,  8,   44,  48,  52,  68,  72,  76,  80,  84,  88,
+                                   92, 96, 100, 152, 156, 160, 164, 168, 172, 200, 204, 208};
     const bool overlap = run % 5 == 0;
     for (unsigned k = 0; k < 24; ++k)
         gcrt::write32(kState + lines[k], kLines + (overlap ? (rng() % 24) * 0x100 + (rng() % 4) * 4 : k * 0x100));
     const auto limit = [] { return rng() % 8 ? 1 + rng() % 64 : rng() % 2; };
     for (std::uint32_t at : {24u, 116u, 120u, 124u, 184u, 188u, 224u, 228u, 232u}) gcrt::write32(kState + at, limit());
     gcrt::write32(kState + 60, run % 4 ? limit() : 0);
-    const std::pair<std::uint32_t, std::uint32_t> indices[] = {{12, 24}, {16, 24}, {20, 24}, {56, 60}, {104, 116}, {108, 120},
-                                                                {112, 124}, {176, 184}, {180, 188}, {212, 224}, {216, 228}, {220, 232}};
+    const std::pair<std::uint32_t, std::uint32_t> indices[] = {{12, 24},   {16, 24},   {20, 24},   {56, 60},
+                                                               {104, 116}, {108, 120}, {112, 124}, {176, 184},
+                                                               {180, 188}, {212, 224}, {216, 228}, {220, 232}};
     for (const auto& [at, length] : indices) {
         const std::uint32_t n = gcrt::read32(kState + length);
         gcrt::write32(kState + at, run % 4 == 3 || n == 0 ? rng() % 64 : rng() % n);
@@ -218,7 +235,8 @@ bool load_sunshine_data() {
     for (int ch; (ch = std::fgetc(f)) != EOF;) dol.push_back(static_cast<std::uint8_t>(ch));
     std::fclose(f);
     const auto be = [&](std::size_t at) {
-        return std::uint32_t(dol[at]) << 24 | std::uint32_t(dol[at + 1]) << 16 | std::uint32_t(dol[at + 2]) << 8 | dol[at + 3];
+        return std::uint32_t(dol[at]) << 24 | std::uint32_t(dol[at + 1]) << 16 | std::uint32_t(dol[at + 2]) << 8 |
+               dol[at + 3];
     };
     for (int section = 7; section < 18; ++section) {
         const std::uint32_t offset = be(section * 4), address = be(0x48 + section * 4), size = be(0x90 + section * 4);
@@ -253,7 +271,10 @@ double pick_double(unsigned run) {
         const double square = root * root;
         return rng() % 3 ? std::nextafter(square, rng() % 2 ? 0.0 : 1e300) : square;
     }
-    case 3: u &= 0xFFFFFFFFFFFFFull; std::memcpy(&d, &u, 8); return d;
+    case 3:
+        u &= 0xFFFFFFFFFFFFFull;
+        std::memcpy(&d, &u, 8);
+        return d;
     default: {
         const double x = pick_float(), y = pick_float();
         return x * x + y * y;
@@ -268,9 +289,9 @@ double pick_double(unsigned run) {
 unsigned reverb_order() {
     constexpr std::uint32_t kReverbHiExp = 0x801A3880u, kAuxFunc = 0x8030C000u, kManager = 0x80320000u,
                             kState = 0x80301000u, kLink = kState - 64;
-    gcrt::write32(kAuxFunc + 0x1FC, 0x3F000000u | kManager >> 16);   // lis r24, 0x8032
-    gcrt::write32(kAuxFunc + 0x200, 0x3B180000u);                    // addi r24, r24, 0
-    gcrt::write32(kAuxFunc + 0x338, 0x4E800421u);                    // bctrl
+    gcrt::write32(kAuxFunc + 0x1FC, 0x3F000000u | kManager >> 16); // lis r24, 0x8032
+    gcrt::write32(kAuxFunc + 0x200, 0x3B180000u);                  // addi r24, r24, 0
+    gcrt::write32(kAuxFunc + 0x338, 0x4E800421u);                  // bctrl
     hle_AuxFxEnter(nullptr, kAuxFunc);
     unsigned failures = 0, deferred = 0;
     const unsigned runs = 5000;
@@ -309,7 +330,8 @@ unsigned reverb_order() {
         hle_ReverbJoin(nullptr, 0);
         bool same = same_words(translated, gcrt::host(kArea), kAreaSize) && !(held && !busy && (!last || bus));
         for (unsigned k = 13; k < 32; ++k) same = same && a.r[k] == b.r[k];
-        if (!same && ++failures <= 3) std::printf("ReverbHiExp order mismatch, run %u (held %d, last %d, bus %d)\n", r, held, last, bus);
+        if (!same && ++failures <= 3)
+            std::printf("ReverbHiExp order mismatch, run %u (held %d, last %d, bus %d)\n", r, held, last, bus);
     }
     if (!deferred) ++failures;
     std::printf("ReverbHiExp order: %u runs, %u deferred, %u mismatches\n", runs, deferred, failures);
@@ -331,13 +353,24 @@ int main(int argc, char** argv) {
     gcrt::write32(0x804D7EC0u, 0);
     gcrt::write32(0x804D7EC4u, 0x3F800000u);
     const auto with_start = [](void (*f)(gc_ctx*, std::uint32_t)) { return reinterpret_cast<void (*)(gc_ctx*)>(f); };
-    const std::map<std::string, void (*)(gc_ctx*)> impl = {
-        {"PSMTXConcat", hle_PSMTXConcat}, {"PSVECAdd", hle_PSVECAdd}, {"PSVECSubtract", hle_PSVECSubtract},
-        {"PSVECScale", hle_PSVECScale}, {"PSVECNormalize", hle_PSVECNormalize}, {"PSVECSquareMag", hle_PSVECSquareMag},
-        {"PSVECCrossProduct", hle_PSVECCrossProduct}, {"PSVECMag", hle_PSVECMag}, {"WriteMTXPS4x3", hle_WriteMTXPS4x3},
-        {"WriteMTXPS3x3from3x4", hle_WriteMTXPS3x3from3x4}, {"VecNormalizeSafe", with_start(hle_VecNormalizeSafe)},
-        {"NameHashFind", hle_NameHashFind}, {"NameParamGet", hle_NameParamGet}, {"FindEntryByKey", with_start(hle_FindEntryByKey)},
-        {"sinf", hle_sinf}, {"cosf", hle_cosf}, {"sqrt", hle_sqrt}, {"ReverbHiExp", hle_ReverbHiExp}};
+    const std::map<std::string, void (*)(gc_ctx*)> impl = {{"PSMTXConcat", hle_PSMTXConcat},
+                                                           {"PSVECAdd", hle_PSVECAdd},
+                                                           {"PSVECSubtract", hle_PSVECSubtract},
+                                                           {"PSVECScale", hle_PSVECScale},
+                                                           {"PSVECNormalize", hle_PSVECNormalize},
+                                                           {"PSVECSquareMag", hle_PSVECSquareMag},
+                                                           {"PSVECCrossProduct", hle_PSVECCrossProduct},
+                                                           {"PSVECMag", hle_PSVECMag},
+                                                           {"WriteMTXPS4x3", hle_WriteMTXPS4x3},
+                                                           {"WriteMTXPS3x3from3x4", hle_WriteMTXPS3x3from3x4},
+                                                           {"VecNormalizeSafe", with_start(hle_VecNormalizeSafe)},
+                                                           {"NameHashFind", hle_NameHashFind},
+                                                           {"NameParamGet", hle_NameParamGet},
+                                                           {"FindEntryByKey", with_start(hle_FindEntryByKey)},
+                                                           {"sinf", hle_sinf},
+                                                           {"cosf", hle_cosf},
+                                                           {"sqrt", hle_sqrt},
+                                                           {"ReverbHiExp", hle_ReverbHiExp}};
 #ifdef GCBE_NATIVES_SMS_DOL
     if (!load_sunshine_data()) {
         std::fprintf(stderr, "cannot read %s\n", GCBE_NATIVES_SMS_DOL);
@@ -446,43 +479,53 @@ int main(int argc, char** argv) {
                                    same_words(fifo_translated.bytes, gc_gp.bytes, (gc_gp.fill + 3) & ~3u);
             bool saved_same = guest.r[1] == native.r[1];
             for (unsigned k = 13; k < 32; ++k) saved_same = saved_same && guest.r[k] == native.r[k];
-            const bool frame_same = same_words(frame, gcrt::host(kStack - kFrame), kFrame) &&
-                                    lr_translated == gcrt::read32(kStack + 4);
-            const bool same = !frame_same ? false
-                            : reverb ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
-                            : trig || root ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
-                                         same_words(translated, gcrt::host(kArea), kAreaSize)
-                                   : same_words(translated, gcrt::host(kArea), kAreaSize) && fifo_same &&
-                              guest.r[3] == native.r[3] && guest.r[4] == native.r[4] && guest.r[1] == native.r[1] &&
-                              same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
-                              same_double(guest.f[2], native.f[2]) && same_double(guest.ps1[2], native.ps1[2]);
+            const bool frame_same =
+                same_words(frame, gcrt::host(kStack - kFrame), kFrame) && lr_translated == gcrt::read32(kStack + 4);
+            const bool same =
+                !frame_same ? false
+                : reverb    ? saved_same && same_words(translated, gcrt::host(kArea), kAreaSize)
+                : trig || root
+                    ? same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
+                          same_words(translated, gcrt::host(kArea), kAreaSize)
+                    : same_words(translated, gcrt::host(kArea), kAreaSize) && fifo_same && guest.r[3] == native.r[3] &&
+                          guest.r[4] == native.r[4] && guest.r[1] == native.r[1] &&
+                          same_double(guest.f[1], native.f[1]) && same_double(guest.ps1[1], native.ps1[1]) &&
+                          same_double(guest.f[2], native.f[2]) && same_double(guest.ps1[2], native.ps1[2]);
             if (!same && ++failures <= 3) {
                 std::printf("%s mismatch, run %u\n", n.name, r);
                 for (std::uint32_t o = 0; o < kFrame; o += 4)
                     if (std::memcmp(frame + o, gcrt::host(kStack - kFrame + o), 4)) {
                         std::uint32_t t;
                         std::memcpy(&t, frame + o, 4);
-                        std::printf("  r1-%u: translated %08x native %08x\n", kFrame - o, __builtin_bswap32(t), gcrt::read32(kStack - kFrame + o));
+                        std::printf("  r1-%u: translated %08x native %08x\n", kFrame - o, __builtin_bswap32(t),
+                                    gcrt::read32(kStack - kFrame + o));
                     }
                 for (std::uint32_t o = 0; o < kAreaSize; o += 4)
                     if (std::memcmp(translated + o, gcrt::host(kArea) + o, 4)) {
                         std::uint32_t t, h;
                         std::memcpy(&t, translated + o, 4);
                         std::memcpy(&h, gcrt::host(kArea) + o, 4);
-                        std::printf("  %08x: translated %08x native %08x\n", kArea + o, __builtin_bswap32(t), __builtin_bswap32(h));
+                        std::printf("  %08x: translated %08x native %08x\n", kArea + o, __builtin_bswap32(t),
+                                    __builtin_bswap32(h));
                     }
                 if (!fifo_same) {
                     std::printf("  FIFO fill %u / %u from %u:", fifo_translated.fill, gc_gp.fill, fill_at);
                     for (std::uint32_t k = 0; k < gc_gp.fill; ++k)
-                        if (fifo_translated.bytes[k] != gc_gp.bytes[k]) std::printf(" [%u] %02x/%02x", k, fifo_translated.bytes[k], gc_gp.bytes[k]);
+                        if (fifo_translated.bytes[k] != gc_gp.bytes[k])
+                            std::printf(" [%u] %02x/%02x", k, fifo_translated.bytes[k], gc_gp.bytes[k]);
                     std::printf("\n");
                 }
                 std::printf("  r3 %08x/%08x r4 %08x/%08x\n", guest.r[3], native.r[3], guest.r[4], native.r[4]);
-                std::printf("  f1 %016llx/%016llx ps1 %016llx/%016llx  f2 %016llx/%016llx ps1 %016llx/%016llx (translated/native)\n",
-                            static_cast<unsigned long long>(bits(guest.f[1])), static_cast<unsigned long long>(bits(native.f[1])),
-                            static_cast<unsigned long long>(bits(guest.ps1[1])), static_cast<unsigned long long>(bits(native.ps1[1])),
-                            static_cast<unsigned long long>(bits(guest.f[2])), static_cast<unsigned long long>(bits(native.f[2])),
-                            static_cast<unsigned long long>(bits(guest.ps1[2])), static_cast<unsigned long long>(bits(native.ps1[2])));
+                std::printf(
+                    "  f1 %016llx/%016llx ps1 %016llx/%016llx  f2 %016llx/%016llx ps1 %016llx/%016llx (translated/native)\n",
+                    static_cast<unsigned long long>(bits(guest.f[1])),
+                    static_cast<unsigned long long>(bits(native.f[1])),
+                    static_cast<unsigned long long>(bits(guest.ps1[1])),
+                    static_cast<unsigned long long>(bits(native.ps1[1])),
+                    static_cast<unsigned long long>(bits(guest.f[2])),
+                    static_cast<unsigned long long>(bits(native.f[2])),
+                    static_cast<unsigned long long>(bits(guest.ps1[2])),
+                    static_cast<unsigned long long>(bits(native.ps1[2])));
             }
         }
         std::printf("%s: %u runs, %u mismatches\n", n.name, runs, failures);

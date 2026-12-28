@@ -32,9 +32,7 @@
 
 namespace gcnav {
 
-inline bool ram_address(std::uint32_t a, std::uint32_t size = 4) {
-    return a >= 0x80000000u && a + size <= 0x81800000u;
-}
+inline bool ram_address(std::uint32_t a, std::uint32_t size = 4) { return a >= 0x80000000u && a + size <= 0x81800000u; }
 
 inline float as_float(std::uint32_t w) {
     float f;
@@ -306,7 +304,7 @@ private:
         double seconds = 0, timeout = 0, every = 0.3, x = 0, z = 0, radius = 40;
         int times = 1;
         int line = 0;
-        bool soft = false;   // limit: the step ends at the timeout instead of failing
+        bool soft = false; // limit: the step ends at the timeout instead of failing
         std::vector<Term> unless;
     };
 
@@ -315,9 +313,9 @@ private:
         std::uint16_t bit;
     };
     static constexpr ButtonName kButtons[] = {
-        {"a", gcrt::PAD_A}, {"b", gcrt::PAD_B}, {"x", gcrt::PAD_X}, {"y", gcrt::PAD_Y},
-        {"start", gcrt::PAD_START}, {"z", gcrt::PAD_Z}, {"l", gcrt::PAD_L}, {"r", gcrt::PAD_R},
-        {"up", gcrt::PAD_UP}, {"down", gcrt::PAD_DOWN}, {"left", gcrt::PAD_LEFT}, {"right", gcrt::PAD_RIGHT},
+        {"a", gcrt::PAD_A},         {"b", gcrt::PAD_B},       {"x", gcrt::PAD_X},       {"y", gcrt::PAD_Y},
+        {"start", gcrt::PAD_START}, {"z", gcrt::PAD_Z},       {"l", gcrt::PAD_L},       {"r", gcrt::PAD_R},
+        {"up", gcrt::PAD_UP},       {"down", gcrt::PAD_DOWN}, {"left", gcrt::PAD_LEFT}, {"right", gcrt::PAD_RIGHT},
     };
     static bool parse_input(const std::string& text, Output& out) {
         out = {};
@@ -362,7 +360,8 @@ private:
     }
     static bool number(const std::string& s, double& v) {
         char* end = nullptr;
-        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) v = static_cast<double>(std::strtoul(s.c_str(), &end, 16));
+        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+            v = static_cast<double>(std::strtoul(s.c_str(), &end, 16));
         else v = std::strtod(s.c_str(), &end);
         return end && *end == 0 && !s.empty();
     }
@@ -373,7 +372,8 @@ private:
             bool op = false;
             for (auto o : ops) op = op || t.op == o;
             const bool text_op = t.op == "has" || t.op == "!has";
-            if (!op || (!text_op && !number(w[i + 2], t.value)) || (text_op && (!vars_.count(t.name) || vars_.at(t.name).type != 't'))) {
+            if (!op || (!text_op && !number(w[i + 2], t.value)) ||
+                (text_op && (!vars_.count(t.name) || vars_.at(t.name).type != 't'))) {
                 why = "bad condition at " + w[i];
                 return false;
             }
@@ -510,9 +510,14 @@ private:
             }
             double v = var(t.name, seconds);
             const auto bits = static_cast<std::uint32_t>(v) & static_cast<std::uint32_t>(t.value);
-            bool ok = t.op == "==" ? v == t.value : t.op == "!=" ? v != t.value : t.op == "<" ? v < t.value
-                    : t.op == ">" ? v > t.value : t.op == "<=" ? v <= t.value : t.op == "&" ? bits != 0
-                    : t.op == "!&" ? bits == 0 : v >= t.value;
+            bool ok = t.op == "=="   ? v == t.value
+                      : t.op == "!=" ? v != t.value
+                      : t.op == "<"  ? v < t.value
+                      : t.op == ">"  ? v > t.value
+                      : t.op == "<=" ? v <= t.value
+                      : t.op == "&"  ? bits != 0
+                      : t.op == "!&" ? bits == 0
+                                     : v >= t.value;
             if (!ok) return false;
         }
         return true;
@@ -680,7 +685,8 @@ private:
         if (!record_ || (have_last_ && out == last_out_)) return;
         double at = have_last_ ? (last_call_ + seconds) / 2 : seconds;
         char b[32];
-        if (have_last_ && seconds - last_call_ > 0.002) std::snprintf(b, sizeof b, "%.3f", std::round(at * 1000) / 1000);
+        if (have_last_ && seconds - last_call_ > 0.002)
+            std::snprintf(b, sizeof b, "%.3f", std::round(at * 1000) / 1000);
         else std::snprintf(b, sizeof b, "%.6f", at);
         std::fprintf(record_, "%s%s:%s", entries_++ ? "," : "", b, format_input(out).c_str());
         std::fflush(record_);

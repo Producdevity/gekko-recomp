@@ -31,7 +31,7 @@ u64 time_base = 0;
 namespace gcrt {
 namespace {
 
-constexpr std::uint64_t kDspHz = 81000000;   // CPU clock / 6
+constexpr std::uint64_t kDspHz = 81000000; // CPU clock / 6
 constexpr std::uint64_t kSliceNs = 250000;
 
 class Comparison {
@@ -54,8 +54,16 @@ public:
         words_.assign(1, mail);
         switch ((mail >> 24) & 0x7F) {
         case 0x01: expected_ = 4; break;
-        case 0x02: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0C: expected_ = 2; break;
-        case 0x0A: case 0x0B: expected_ = 1; break;
+        case 0x02:
+        case 0x04:
+        case 0x05:
+        case 0x06:
+        case 0x07:
+        case 0x08:
+        case 0x09:
+        case 0x0C: expected_ = 2; break;
+        case 0x0A:
+        case 0x0B: expected_ = 1; break;
         default: expected_ = 0; break;
         }
         if (!expected_) command();
@@ -76,7 +84,9 @@ public:
         u32 count = 0;
         char ranges[512];
         int used = 0, listed = 0;
-        const auto same = [&](u32 a) { return lle[a] == model[a] || (a >= 0x340 && a < 0x390) || (a >= 0x3A0 && a < 0x3A3); };
+        const auto same = [&](u32 a) {
+            return lle[a] == model[a] || (a >= 0x340 && a < 0x390) || (a >= 0x3A0 && a < 0x3A3);
+        };
         for (u32 a = 0; a < 0x1000;) {
             if (same(a)) {
                 ++a;
@@ -119,10 +129,11 @@ public:
                      (unsigned long long)renders_, (unsigned long long)total_.mails,
                      (unsigned long long)total_.mail_diff, (unsigned long long)total_.mail_only[0],
                      (unsigned long long)total_.mail_only[1], (unsigned long long)total_.irqs[0],
-                     (unsigned long long)total_.irqs[1], (unsigned long long)total_.out, (unsigned long long)total_.out_diff,
-                     total_.out_max, (unsigned long long)total_.voice, (unsigned long long)total_.voice_diff,
-                     (unsigned long long)total_.other, (unsigned long long)total_.other_diff,
-                     (unsigned long long)total_.only[0], (unsigned long long)total_.only[1]);
+                     (unsigned long long)total_.irqs[1], (unsigned long long)total_.out,
+                     (unsigned long long)total_.out_diff, total_.out_max, (unsigned long long)total_.voice,
+                     (unsigned long long)total_.voice_diff, (unsigned long long)total_.other,
+                     (unsigned long long)total_.other_diff, (unsigned long long)total_.only[0],
+                     (unsigned long long)total_.only[1]);
         std::fflush(out_);
     }
 
@@ -303,16 +314,16 @@ private:
         total_.other_diff += f.other_diff;
         const bool same = !f.mail_diff && !f.mail_only[0] && !f.mail_only[1] && f.irqs[0] == f.irqs[1] && !f.out_diff &&
                           !f.voice_diff && !f.other_diff && !f.only[0] && !f.only[1];
-        std::fprintf(out_,
-                     "frame %llu %08x syncs %llu: %s mails %llu/%llu differ, only %llu/%llu; irq %llu/%llu; out %llu/%llu "
-                     "max %d; voice %llu/%llu; other %llu/%llu; only LLE %llu model %llu%s\n",
-                     (unsigned long long)index, f.header, (unsigned long long)f.syncs, same ? "SAME" : "DIFF",
-                     (unsigned long long)f.mail_diff, (unsigned long long)f.mails, (unsigned long long)f.mail_only[0],
-                     (unsigned long long)f.mail_only[1], (unsigned long long)f.irqs[0], (unsigned long long)f.irqs[1],
-                     (unsigned long long)f.out_diff, (unsigned long long)f.out, f.out_max,
-                     (unsigned long long)f.voice_diff, (unsigned long long)f.voice, (unsigned long long)f.other_diff,
-                     (unsigned long long)f.other, (unsigned long long)f.only[0], (unsigned long long)f.only[1],
-                     f.notes.c_str());
+        std::fprintf(
+            out_,
+            "frame %llu %08x syncs %llu: %s mails %llu/%llu differ, only %llu/%llu; irq %llu/%llu; out %llu/%llu "
+            "max %d; voice %llu/%llu; other %llu/%llu; only LLE %llu model %llu%s\n",
+            (unsigned long long)index, f.header, (unsigned long long)f.syncs, same ? "SAME" : "DIFF",
+            (unsigned long long)f.mail_diff, (unsigned long long)f.mails, (unsigned long long)f.mail_only[0],
+            (unsigned long long)f.mail_only[1], (unsigned long long)f.irqs[0], (unsigned long long)f.irqs[1],
+            (unsigned long long)f.out_diff, (unsigned long long)f.out, f.out_max, (unsigned long long)f.voice_diff,
+            (unsigned long long)f.voice, (unsigned long long)f.other_diff, (unsigned long long)f.other,
+            (unsigned long long)f.only[0], (unsigned long long)f.only[1], f.notes.c_str());
     }
 
     std::mutex mu_;
@@ -331,7 +342,8 @@ private:
     u16 voice_pc_ = 0xFFFF;
     bool pc_is_voice(u16 pc) const { return pc == voice_pc_; }
     u64 printed_ = 0;
-    const u64 probe_lines_ = std::getenv("GCRT_DSP_PROBE_LINES") ? std::strtoull(std::getenv("GCRT_DSP_PROBE_LINES"), nullptr, 0) : 500;
+    const u64 probe_lines_ =
+        std::getenv("GCRT_DSP_PROBE_LINES") ? std::strtoull(std::getenv("GCRT_DSP_PROBE_LINES"), nullptr, 0) : 500;
     int greeted_[2] = {};
     std::map<u64, Frame> frames_;
     std::deque<std::pair<u32, u64>> mails_[2];
@@ -501,7 +513,8 @@ private:
         core_.GetInterpreter().RunCyclesThread(1);
         ++cycles_;
         const u16 pc = core_.DSPState().pc;
-        if (!watch_.empty() && watch_.count(pc) && pc != last_watch_) log("DSP LLE %.6f: pc %04x\n", now_ns() / 1e9, pc);
+        if (!watch_.empty() && watch_.count(pc) && pc != last_watch_)
+            log("DSP LLE %.6f: pc %04x\n", now_ns() / 1e9, pc);
         last_watch_ = pc;
     }
 
@@ -543,7 +556,8 @@ private:
 
 std::unique_ptr<DspLle> create_dsp_lle(const char* rom_dir, const char* compare_path, std::function<void()> interrupt) {
     std::FILE* compare = nullptr;
-    if (compare_path && !(compare = std::fopen(compare_path, "w"))) fatal("GCRT_DSP_COMPARE: cannot write %s", compare_path);
+    if (compare_path && !(compare = std::fopen(compare_path, "w")))
+        fatal("GCRT_DSP_COMPARE: cannot write %s", compare_path);
     auto lle = std::make_unique<Lle>(std::move(interrupt), compare);
     active = lle.get();
     if (!lle->init(rom_dir)) {

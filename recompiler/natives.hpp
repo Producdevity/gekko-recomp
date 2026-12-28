@@ -37,18 +37,18 @@ struct Native {
 };
 inline const std::vector<Native>& natives() {
     static const std::vector<Native> table = {
-        {"Nop", 12, 0xe9a85c93393f51a2ull},   // dcbi
-        {"Nop", 13, 0xf61bc4c7797677cbull},   // dcbf, sc
-        {"Nop", 13, 0xb51ef5ff50c2888bull},   // dcbst, sc
-        {"Nop", 12, 0x3bf1d077618b7a05ull},   // dcbf
-        {"Nop", 14, 0x732b427446a14e9bull},   // icbi, sync, isync
+        {"Nop", 12, 0xe9a85c93393f51a2ull}, // dcbi
+        {"Nop", 13, 0xf61bc4c7797677cbull}, // dcbf, sc
+        {"Nop", 13, 0xb51ef5ff50c2888bull}, // dcbst, sc
+        {"Nop", 12, 0x3bf1d077618b7a05ull}, // dcbf
+        {"Nop", 14, 0x732b427446a14e9bull}, // icbi, sync, isync
         // Wii SDK
-        {"Nop", 11, 0xbfe159313cae075cull},   // dcbi
-        {"Nop", 12, 0x0d88862f7ae8a4a5ull},   // dcbf, sc
-        {"Nop", 12, 0xe50cb664f517a5e5ull},   // dcbst, sc
-        {"Nop", 11, 0x74657e4e0fcbebebull},   // dcbf
-        {"Nop", 11, 0xa38427bcb0dafdabull},   // dcbst
-        {"Nop", 13, 0x93f4315b682f48c5ull},   // icbi, sync, isync
+        {"Nop", 11, 0xbfe159313cae075cull}, // dcbi
+        {"Nop", 12, 0x0d88862f7ae8a4a5ull}, // dcbf, sc
+        {"Nop", 12, 0xe50cb664f517a5e5ull}, // dcbst, sc
+        {"Nop", 11, 0x74657e4e0fcbebebull}, // dcbf
+        {"Nop", 11, 0xa38427bcb0dafdabull}, // dcbst
+        {"Nop", 13, 0x93f4315b682f48c5ull}, // icbi, sync, isync
         // RealMode (OSInit)
         {"Nop", 6, 0xd627d276e5f441cdull},
         {"PSMTXConcat", 51, 0xdb56846e3ee4c5f4ull, 0x801E1C00u, {}, false, false, true},
@@ -63,13 +63,36 @@ inline const std::vector<Native>& natives() {
         {"WriteMTXPS4x3", 13, 0x1d8ae6deb52ce135ull, 0x801FA0D8u},
         {"WriteMTXPS3x3from3x4", 13, 0xd7ee603c6fc9a035ull, 0x801FA10Cu},
         // Luigi's Mansion, down to EntryKey
-        {"VecNormalizeSafe", 33, 0x1774485574e4b210ull, 0x800781F8u, {{"PSVECMag", 0x16A4D8}, {"PSVECSquareMag", 0x16A4BC}},
-         false, false, false, false, false, 0, false, false, true},
+        {"VecNormalizeSafe",
+         33,
+         0x1774485574e4b210ull,
+         0x800781F8u,
+         {{"PSVECMag", 0x16A4D8}, {"PSVECSquareMag", 0x16A4BC}},
+         false,
+         false,
+         false,
+         false,
+         false,
+         0,
+         false,
+         false,
+         true},
         {"NameHashFind", 35, 0x0a89ae810df9e534ull, 0x800BCD5Cu},
         {"NameParamGet", 39, 0xbb5fb9ed494d050full, 0x800BCA88u, {{"NameHashFind", 0x2D4}}},
-        {"FindEntryByKey", 43, 0xcbd07d63414578a4ull, 0x80097F00u,
+        {"FindEntryByKey",
+         43,
+         0xcbd07d63414578a4ull,
+         0x80097F00u,
          {{"EntryRange", 0x519E0}, {"EntryRangeFrom", 0x4DB00}, {"EntryKey", 0x51D5C}},
-         false, false, false, false, false, 0, false, false, true},
+         false,
+         false,
+         false,
+         false,
+         false,
+         0,
+         false,
+         false,
+         true},
         {"EntryRange", 13, 0xe59fbdc0b398ce33ull, 0x800E98E0u, {}, true},
         {"EntryRangeFrom", 5, 0x3cb617eefc8a3b09ull, 0x800E5A00u, {}, true},
         {"EntryKey", 7, 0xd36f356ba97bc390ull, 0x800E9C5Cu, {}, true},
@@ -97,8 +120,18 @@ inline const std::vector<Native>& natives() {
         {"OSNotifyLink", 186, 0x4092729fd98ffae9ull, 0, {}, false, false, true, false, true, 176},
         {"OSNotifyUnlink", 117, 0xbe02d31c39783666ull, 0, {}, false, false, true, false, true, 30},
         // AXFX's high-quality reverb callback
-        {"ReverbHiExp", 329, 0xd304bc91c2f7da89ull, 0x801A3880u,
-         {{"savegpr_25", 0x1394EC}, {"restgpr_25", 0x139538}}, false, false, false, false, true, 0, true},
+        {"ReverbHiExp",
+         329,
+         0xd304bc91c2f7da89ull,
+         0x801A3880u,
+         {{"savegpr_25", 0x1394EC}, {"restgpr_25", 0x139538}},
+         false,
+         false,
+         false,
+         false,
+         true,
+         0,
+         true},
         {"savegpr_25", 8, 0x54517949c4d7c430ull, 0x802DCD6Cu, {}, true, false, false, false, false, 0, true},
         {"restgpr_25", 8, 0x42d481c008333620ull, 0x802DCDB8u, {}, true, false, false, false, false, 0, true},
         // These join a ReverbHiExp that still runs on the reverb worker.
@@ -144,7 +177,8 @@ inline const Native* native_for(const Image& image, std::uint32_t start, std::ui
         bool callees = true;
         for (const auto& [name, offset] : nat.callees)
             for (const auto& other : natives())
-                if (!std::strcmp(other.name, name) && !native_at(image, start + static_cast<std::uint32_t>(offset), other))
+                if (!std::strcmp(other.name, name) &&
+                    !native_at(image, start + static_cast<std::uint32_t>(offset), other))
                     callees = false;
         if (callees) return &nat;
     }

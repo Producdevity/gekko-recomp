@@ -12,8 +12,11 @@ THREAD, STACK = 0x80002000, 0x80004000
 
 def ram(**words):
     memory = bytearray(0x8000)
-    base = {compare_runs.FIRST_THREAD: THREAD, THREAD + compare_runs.STACK_BASE: STACK + 0x1000,
-            THREAD + compare_runs.STACK_END: STACK}
+    base = {
+        compare_runs.FIRST_THREAD: THREAD,
+        THREAD + compare_runs.STACK_BASE: STACK + 0x1000,
+        THREAD + compare_runs.STACK_END: STACK,
+    }
     for at, value in {**base, **{int(at[1:], 16): value for at, value in words.items()}}.items():
         struct.pack_into(">I", memory, at - 0x80000000, value)
     return bytes(memory)

@@ -24,6 +24,8 @@ name. Leave out what the code does, its history and how it was tested.
 
 ## Testing
 
+- Install [pre-commit](https://pre-commit.com) and run `pre-commit install` once. `pre-commit run --all-files` checks
+  the whole repository.
 - Run the host tests: `cmake --build build/host && ctest --test-dir build/host`.
 - Test runtime, backend and graphics changes on a handheld as well, or say what you couldn't test.
 

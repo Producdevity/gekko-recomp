@@ -10,7 +10,7 @@
 #include <ctime>
 #include <sys/mman.h>
 
-alignas(64) gc_hot_state gc_hot = {{}, 0x00002032u, 0, ~0ull};   // MSR: FP, IR, DR, RI
+alignas(64) gc_hot_state gc_hot = {{}, 0x00002032u, 0, ~0ull}; // MSR: FP, IR, DR, RI
 uint32_t gc_sr[16];
 volatile uint32_t gc_attn = 0;
 
@@ -39,13 +39,23 @@ void log(const char* format, ...) {
 
 namespace {
 enum Spr : std::uint32_t {
-    SPR_DEC = 22, SPR_TBL = 268, SPR_TBU = 269, SPR_TBL_WRITE = 284, SPR_TBU_WRITE = 285, SPR_PVR = 287, SPR_GQR0 = 912,
-    SPR_HID2 = 920, SPR_WPAR = 921, SPR_DMAU = 922, SPR_DMAL = 923, SPR_HID0 = 1008,
+    SPR_DEC = 22,
+    SPR_TBL = 268,
+    SPR_TBU = 269,
+    SPR_TBL_WRITE = 284,
+    SPR_TBU_WRITE = 285,
+    SPR_PVR = 287,
+    SPR_GQR0 = 912,
+    SPR_HID2 = 920,
+    SPR_WPAR = 921,
+    SPR_DMAU = 922,
+    SPR_DMAL = 923,
+    SPR_HID0 = 1008,
 };
 constexpr std::uint32_t kDmaTrigger = 0x2, kDmaLoad = 0x10;
 
 std::uint32_t sprs[1024];
-std::uint64_t tb_offset = 0;          // timebase = ticks(now) + offset
+std::uint64_t tb_offset = 0; // timebase = ticks(now) + offset
 std::uint64_t dec_written_tb = 0;
 std::uint32_t dec_value = 0xFFFFFFFFu;
 bool dec_armed = false;
@@ -170,9 +180,9 @@ static void locked_cache_dma() {
 
 void cpu_init(const Program& program) {
     std::memset(sprs, 0, sizeof sprs);
-    sprs[SPR_PVR] = 0x00083214;    // Gekko
-    sprs[SPR_HID0] = 0x0011C464;   // as the IPL leaves it: caches and BHT enabled
-    sprs[SPR_HID2] = 0xE0000000;   // LSQE, WPE, PSE
+    sprs[SPR_PVR] = 0x00083214;  // Gekko
+    sprs[SPR_HID0] = 0x0011C464; // as the IPL leaves it: caches and BHT enabled
+    sprs[SPR_HID2] = 0xE0000000; // LSQE, WPE, PSE
     set_timebase(0);
     std::uint32_t lo = 0x80000000u, hi = 0x80000000u + kRamSize;
     for (unsigned i = 0; i < program.count; ++i) {
@@ -192,7 +202,8 @@ void cpu_init(const Program& program) {
 void register_functions(const gc_func_entry* functions, unsigned count) {
     for (unsigned i = 0; i < count; ++i) {
         std::uint32_t index = (functions[i].start - table_base) / 4;
-        if ((functions[i].start & 3) || index >= table_size) fatal("function %08x outside the function table", functions[i].start);
+        if ((functions[i].start & 3) || index >= table_size)
+            fatal("function %08x outside the function table", functions[i].start);
         table[index] = functions[i].func;
     }
     std::memset(recent, 0, sizeof recent);
@@ -253,7 +264,7 @@ uint32_t gc_mfspr(gc_ctx*, uint32_t n) {
     case SPR_DEC: return read_dec();
     case SPR_TBL: return static_cast<uint32_t>(timebase());
     case SPR_TBU: return static_cast<uint32_t>(timebase() >> 32);
-    case SPR_WPAR: return sprs[SPR_WPAR] & ~1u;   // the gather buffer always reads as drained
+    case SPR_WPAR: return sprs[SPR_WPAR] & ~1u; // the gather buffer always reads as drained
     default: return sprs[n & 1023];
     }
 }
@@ -294,9 +305,7 @@ void hle_OSNotifyUnlink(gc_ctx*) { modules_changed(); }
 
 void gc_rfi(gc_ctx*, uint32_t pc) { fatal("rfi at %08x outside the replaced OS context code", pc); }
 
-void gc_trap(gc_ctx* c, uint32_t pc) {
-    fatal("trap at %08x (lr %08x r3 %08x r4 %08x)", pc, c->lr, c->r[3], c->r[4]);
-}
+void gc_trap(gc_ctx* c, uint32_t pc) { fatal("trap at %08x (lr %08x r3 %08x r4 %08x)", pc, c->lr, c->r[3], c->r[4]); }
 
 void gc_illegal(gc_ctx*, uint32_t pc, uint32_t word) { fatal("illegal instruction %08x at %08x", word, pc); }
 

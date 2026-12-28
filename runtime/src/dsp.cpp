@@ -45,11 +45,25 @@ starlet::dsp::Options model_options() {
 }
 
 enum : std::uint16_t {
-    CR_RES = 0x1, CR_PIINT = 0x2, CR_HALT = 0x4, CR_AIDINT = 0x8, CR_AIDINTMSK = 0x10, CR_ARINT = 0x20,
-    CR_ARINTMSK = 0x40, CR_DSPINT = 0x80, CR_DSPINTMSK = 0x100, CR_DSPDMA = 0x200, CR_INIT = 0x800,
+    CR_RES = 0x1,
+    CR_PIINT = 0x2,
+    CR_HALT = 0x4,
+    CR_AIDINT = 0x8,
+    CR_AIDINTMSK = 0x10,
+    CR_ARINT = 0x20,
+    CR_ARINTMSK = 0x40,
+    CR_DSPINT = 0x80,
+    CR_DSPINTMSK = 0x100,
+    CR_DSPDMA = 0x200,
+    CR_INIT = 0x800,
 };
 enum : std::uint32_t {
-    AI_PSTAT = 0x1, AI_AFR = 0x2, AI_AIINTMSK = 0x4, AI_AIINT = 0x8, AI_SCRESET = 0x20, AI_DMA_32KHZ = 0x40,
+    AI_PSTAT = 0x1,
+    AI_AFR = 0x2,
+    AI_AIINTMSK = 0x4,
+    AI_AIINT = 0x8,
+    AI_SCRESET = 0x20,
+    AI_DMA_32KHZ = 0x40,
 };
 constexpr std::uint32_t kAramMode = 0x16;
 // The most a late guest catches up. After a longer stall this much sound stays queued, as extra delay.
@@ -59,7 +73,10 @@ constexpr std::int64_t kAiQueueLow = 20000000, kAiSteerWindow = 1000000000, kAiS
 constexpr std::int64_t kAiSteerMostPpm = 5000;
 
 enum BootMail : std::uint32_t {
-    kIramMainAddress = 0x80F3A001, kIramLength = 0x80F3A002, kIramAddress = 0x80F3C002, kDramLength = 0x80F3B002,
+    kIramMainAddress = 0x80F3A001,
+    kIramLength = 0x80F3A002,
+    kIramAddress = 0x80F3C002,
+    kDramLength = 0x80F3B002,
     kInitVector = 0x80F3D001,
 };
 constexpr std::size_t kBootMailCount = 10;
@@ -201,7 +218,7 @@ struct DspInterface final : Device {
             return lo;
         }
         case 0x0A: return regs[5] & ~CR_RES;
-        case kAramMode: return regs[kAramMode / 2] | 1;   // initialised
+        case kAramMode: return regs[kAramMode / 2] | 1; // initialised
         case 0x3A: return ai_blocks_left();
         default: return o < 0x80 ? regs[o / 2] : 0;
         }
@@ -210,14 +227,12 @@ struct DspInterface final : Device {
         if (o >= 0x80) return;
         if (verbosity > 2 && o != 0x00 && o != 0x02) log("DSP: write %02x = %04x\n", o, v);
         switch (o) {
-        case 0x00:
-            to_dsp = (to_dsp & 0xFFFF) | (v << 16);
+        case 0x00: to_dsp = (to_dsp & 0xFFFF) | (v << 16);
 #ifdef GCRT_DSP_LLE
             if (lle) lle->write_mail_high(static_cast<std::uint16_t>(v));
 #endif
             return;
-        case 0x02:
-            to_dsp = (to_dsp & 0xFFFF0000u) | (v & 0xFFFF);
+        case 0x02: to_dsp = (to_dsp & 0xFFFF0000u) | (v & 0xFFFF);
 #ifdef GCRT_DSP_LLE
             if (lle) lle->write_mail_low(static_cast<std::uint16_t>(v));
 #endif
@@ -302,7 +317,9 @@ struct DspInterface final : Device {
             gx_flush();
         }
         gx_before_dma(mm, length, to_main);
-        if (verbosity > 3) log("ARAM DMA %s main %08x aram %08x len %x mode %04x\n", to_main ? "->main" : "->aram", mm, ar, length, regs[0x12 / 2]);
+        if (verbosity > 3)
+            log("ARAM DMA %s main %08x aram %08x len %x mode %04x\n", to_main ? "->main" : "->aram", mm, ar, length,
+                regs[0x12 / 2]);
         if (to_main && mm < 0x3100) log("ARAM DMA into low memory: %08x+%x from %08x\n", mm, length, ar);
         // 16 MiB of internal ARAM, no expansion. The mode sets the chip size the controller decodes for
         // (2 MiB << mode); past it, writes are lost and reads return zero. In the 32 MiB mode a 16 MiB chip ignores
@@ -350,7 +367,8 @@ struct DspInterface final : Device {
         if (queued < 0) return;
         ai_low = std::min(ai_low, std::int64_t(queued) * 1000000000 / rate());
         if (now - ai_window < std::uint64_t(kAiSteerWindow)) return;
-        ai_correction_ppm = std::clamp((ai_low - kAiQueueLow) * 1000000 / kAiSteerTime, -kAiSteerMostPpm, kAiSteerMostPpm);
+        ai_correction_ppm =
+            std::clamp((ai_low - kAiQueueLow) * 1000000 / kAiSteerTime, -kAiSteerMostPpm, kAiSteerMostPpm);
         ai_window = now;
         ai_low = INT64_MAX;
     }
@@ -481,7 +499,7 @@ struct AudioInterface final : Device {
         switch (o) {
         case 0x00: {
             std::uint32_t current = counter();
-            std::uint32_t status = (dsp.ai_cr & AI_AIINT) & ~(v & AI_AIINT);   // cleared by writing one
+            std::uint32_t status = (dsp.ai_cr & AI_AIINT) & ~(v & AI_AIINT); // cleared by writing one
             dsp.ai_cr = status | (v & ~(AI_AIINT | AI_SCRESET));
             scnt_base = (v & AI_SCRESET) ? 0 : current;
             if (v & AI_PSTAT) scnt_since = now_ns();

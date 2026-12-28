@@ -14,9 +14,9 @@ extern "C" {
 
 typedef struct gc_ctx {
     uint32_t r[32];
-    double f[32];      /* ps0 */
+    double f[32]; /* ps0 */
     double ps1[32];
-    uint8_t cr[32];    /* one byte per CR bit; bit 4n+0 LT, +1 GT, +2 EQ, +3 SO */
+    uint8_t cr[32]; /* one byte per CR bit; bit 4n+0 LT, +1 GT, +2 EQ, +3 SO */
     uint32_t lr, ctr;
     uint8_t ca, so, ov, bc;
     uint32_t fpscr;
@@ -48,7 +48,7 @@ extern uint32_t gc_sr[16];
 #define GC_GATHER_RUN 72u
 typedef struct gc_gather {
     uint8_t bytes[GC_GATHER_BATCH + GC_GATHER_RUN];
-    uint32_t fill;                        /* below GC_GATHER_BATCH between stores */
+    uint32_t fill; /* below GC_GATHER_BATCH between stores */
 } gc_gather;
 /* Translated code reaches it through one register; the gather bytes must come first. */
 typedef struct gc_hot_state {
@@ -104,7 +104,9 @@ void hle_DrawPass(gc_ctx*);
 void hle_MapCapture(gc_ctx*);
 void gc_bad_return(uint32_t pc, uint32_t lr, uint32_t expected);
 /* gcrt_setjmp returns 0, then the nonzero value given to gcrt_longjmp, which the call site takes as r3. */
-typedef struct gc_jmp { uint64_t words[22]; } gc_jmp;
+typedef struct gc_jmp {
+    uint64_t words[22];
+} gc_jmp;
 int gcrt_setjmp(gc_jmp*) __attribute__((returns_twice));
 void gcrt_longjmp(gc_jmp*, int value) __attribute__((noreturn));
 gc_jmp* gc_resume_slot(gc_ctx*, uint32_t context);
@@ -121,15 +123,30 @@ void gc_io_write64(uint32_t, uint64_t);
 #define GC_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
 #ifdef GC_VIRTUAL_TIME
-#define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn | (++gc_steps >= gc_step_deadline))) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
+#define GC_BACKEDGE(r1)                                                                                                \
+    do {                                                                                                               \
+        if (GC_UNLIKELY(gc_attn | (++gc_steps >= gc_step_deadline))) {                                                 \
+            c->r[1] = (r1);                                                                                            \
+            gc_safepoint(c);                                                                                           \
+        }                                                                                                              \
+    } while (0)
 #else
-#define GC_BACKEDGE(r1) do { if (GC_UNLIKELY(gc_attn)) { c->r[1] = (r1); gc_safepoint(c); } } while (0)
+#define GC_BACKEDGE(r1)                                                                                                \
+    do {                                                                                                               \
+        if (GC_UNLIKELY(gc_attn)) {                                                                                    \
+            c->r[1] = (r1);                                                                                            \
+            gc_safepoint(c);                                                                                           \
+        }                                                                                                              \
+    } while (0)
 #endif
 static inline uint32_t gc_rotl(uint32_t x, uint32_t n) { return x << (n & 31) | x >> (-n & 31); }
 #define GC_ROTL(x, n) gc_rotl((uint32_t)(x), (uint32_t)(n))
 
 #ifdef GC_CHECK_RETURNS
-#define GC_CHECK_RETURN(pc, lr, expected) do { if ((lr) != (expected)) gc_bad_return((pc), (lr), (expected)); } while (0)
+#define GC_CHECK_RETURN(pc, lr, expected)                                                                              \
+    do {                                                                                                               \
+        if ((lr) != (expected)) gc_bad_return((pc), (lr), (expected));                                                 \
+    } while (0)
 #else
 #define GC_CHECK_RETURN(pc, lr, expected) ((void)0)
 #endif
@@ -138,7 +155,11 @@ static inline uint32_t gc_rotl(uint32_t x, uint32_t n) { return x << (n & 31) | 
 extern uint32_t gc_watch_lo, gc_watch_hi;
 void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
 #ifdef GC_WATCH
-#define GC_WATCH_STORE(ea, size, v) do { if (GC_UNLIKELY(((ea) & 0x01FFFFFFu) - gc_watch_lo < gc_watch_hi - gc_watch_lo)) gc_watch_hit((ea), (size), (v)); } while (0)
+#define GC_WATCH_STORE(ea, size, v)                                                                                    \
+    do {                                                                                                               \
+        if (GC_UNLIKELY(((ea) & 0x01FFFFFFu) - gc_watch_lo < gc_watch_hi - gc_watch_lo))                               \
+            gc_watch_hit((ea), (size), (v));                                                                           \
+    } while (0)
 #else
 #define GC_WATCH_STORE(ea, size, v) ((void)0)
 #endif
@@ -160,9 +181,7 @@ static inline int gc_gather_store(uint32_t ea, uint64_t v, unsigned size) {
 }
 
 /* As integers: m is null when guest addresses are host addresses. */
-static inline uint8_t* gc_ptr(uint8_t* m, uint32_t ea) {
-    return (uint8_t*)((uintptr_t)m + (uintptr_t)ea);
-}
+static inline uint8_t* gc_ptr(uint8_t* m, uint32_t ea) { return (uint8_t*)((uintptr_t)m + (uintptr_t)ea); }
 
 static inline uint32_t gc_ld32(uint8_t* m, uint32_t ea) {
     if (GC_UNLIKELY(gc_is_io(ea))) return gc_io_read32(ea);
@@ -187,33 +206,61 @@ static inline uint64_t gc_ld64(uint8_t* m, uint32_t ea) {
     return __builtin_bswap64(v);
 }
 static inline void gc_st32(uint8_t* m, uint32_t ea, uint32_t v) {
-    if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v, 4)) gc_io_write32(ea, v); return; }
+    if (GC_UNLIKELY(gc_is_io(ea))) {
+        if (!gc_gather_store(ea, v, 4)) gc_io_write32(ea, v);
+        return;
+    }
     GC_WATCH_STORE(ea, 4, v);
     v = __builtin_bswap32(v);
     memcpy(gc_ptr(m, ea), &v, 4);
 }
 static inline void gc_st16(uint8_t* m, uint32_t ea, uint32_t v) {
-    if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v & 0xFFFF, 2)) gc_io_write16(ea, (uint16_t)v); return; }
+    if (GC_UNLIKELY(gc_is_io(ea))) {
+        if (!gc_gather_store(ea, v & 0xFFFF, 2)) gc_io_write16(ea, (uint16_t)v);
+        return;
+    }
     GC_WATCH_STORE(ea, 2, v);
     uint16_t h = __builtin_bswap16((uint16_t)v);
     memcpy(gc_ptr(m, ea), &h, 2);
 }
 static inline void gc_st8(uint8_t* m, uint32_t ea, uint32_t v) {
-    if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v & 0xFF, 1)) gc_io_write8(ea, (uint8_t)v); return; }
+    if (GC_UNLIKELY(gc_is_io(ea))) {
+        if (!gc_gather_store(ea, v & 0xFF, 1)) gc_io_write8(ea, (uint8_t)v);
+        return;
+    }
     GC_WATCH_STORE(ea, 1, v);
     *gc_ptr(m, ea) = (uint8_t)v;
 }
 static inline void gc_st64(uint8_t* m, uint32_t ea, uint64_t v) {
-    if (GC_UNLIKELY(gc_is_io(ea))) { if (!gc_gather_store(ea, v, 8)) gc_io_write64(ea, v); return; }
+    if (GC_UNLIKELY(gc_is_io(ea))) {
+        if (!gc_gather_store(ea, v, 8)) gc_io_write64(ea, v);
+        return;
+    }
     GC_WATCH_STORE(ea, 8, v);
     v = __builtin_bswap64(v);
     memcpy(gc_ptr(m, ea), &v, 8);
 }
 
-static inline uint32_t gc_f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-static inline float gc_u2f(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
-static inline uint64_t gc_d2u(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
-static inline double gc_u2d(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
+static inline uint32_t gc_f2u(float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return u;
+}
+static inline float gc_u2f(uint32_t u) {
+    float f;
+    memcpy(&f, &u, 4);
+    return f;
+}
+static inline uint64_t gc_d2u(double d) {
+    uint64_t u;
+    memcpy(&u, &d, 8);
+    return u;
+}
+static inline double gc_u2d(uint64_t u) {
+    double d;
+    memcpy(&d, &u, 8);
+    return d;
+}
 static inline double gc_rs(double x) { return (double)(float)x; }
 
 /* Clang makes one FNMADD of a multiply-add and its negation, which returns +0 where the PowerPC returns -0. */
@@ -254,9 +301,7 @@ static inline uint32_t gc_saturate_s32(double d) {
     if (d <= -2147483648.0) return 0x80000000u;
     return (uint32_t)(int32_t)d;
 }
-static inline double gc_fctiwz(double d) {
-    return gc_u2d(0xFFF8000000000000ull | gc_saturate_s32(d));
-}
+static inline double gc_fctiwz(double d) { return gc_u2d(0xFFF8000000000000ull | gc_saturate_s32(d)); }
 double gc_fctiw(gc_ctx*, double);
 
 static inline void gc_dcbz(uint8_t* m, uint32_t ea) {
@@ -312,10 +357,12 @@ static inline void gc_psq_st(gc_ctx* c, uint8_t* m, uint32_t ea, uint32_t w, uin
     }
     uint32_t size = (type == 4 || type == 6) ? 1 : 2;
     uint32_t a = gc_quantize(gqr, type, ps0);
-    if (size == 1) gc_st8(m, ea, a); else gc_st16(m, ea, a);
+    if (size == 1) gc_st8(m, ea, a);
+    else gc_st16(m, ea, a);
     if (!w) {
         uint32_t b = gc_quantize(gqr, type, ps1);
-        if (size == 1) gc_st8(m, ea + 1, b); else gc_st16(m, ea + 2, b);
+        if (size == 1) gc_st8(m, ea + 1, b);
+        else gc_st16(m, ea + 2, b);
     }
 }
 

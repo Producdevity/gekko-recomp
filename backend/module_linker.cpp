@@ -64,8 +64,9 @@ bool ModuleLinker::link(std::vector<std::uint8_t> rel, std::uint32_t address, st
         std::uint8_t* list = &m.rel[imports + i + 4];
         put32(list, be32(list) + address);
     }
-    for (unsigned n = 0; n < 3; ++n)   // prolog, epilog, unresolved
-        if (const unsigned index = m.rel[0x30 + n]) put32(&m.rel[0x34 + 4 * n], be32(&m.rel[0x34 + 4 * n]) + section(m, index));
+    for (unsigned n = 0; n < 3; ++n) // prolog, epilog, unresolved
+        if (const unsigned index = m.rel[0x30 + n])
+            put32(&m.rel[0x34 + 4 * n], be32(&m.rel[0x34 + 4 * n]) + section(m, index));
     if (!relocate(nullptr, m) || !relocate(&m, m)) return bad("bad relocation");
     for (auto& other : modules_)
         if (!relocate(&other, m) || !relocate(&m, other)) return bad("bad relocation");
@@ -98,14 +99,19 @@ bool ModuleLinker::relocate(const Placed* from, Placed& to) {
             const std::uint32_t x = (from ? section(*from, index) : 0) + be32(&to.rel[r + 4]);
             const auto patch = [&](std::uint32_t mask, std::uint32_t v) { put32(p, (be32(p) & ~mask) | (v & mask)); };
             switch (type) {
-            case 1: put32(p, x); break;                      // ADDR32
-            case 2: patch(0x03FFFFFCu, x); break;            // ADDR24
-            case 3: case 4: put16(p, x); break;              // ADDR16, ADDR16_LO
-            case 5: put16(p, x >> 16); break;                // ADDR16_HI
-            case 6: put16(p, (x + 0x8000u) >> 16); break;    // ADDR16_HA
-            case 7: case 8: case 9: patch(0xFFFCu, x); break;                 // ADDR14
-            case 10: patch(0x03FFFFFCu, x - at); break;                       // REL24
-            case 11: case 12: case 13: patch(0xFFFCu, x - at); break;         // REL14
+            case 1: put32(p, x); break;           // ADDR32
+            case 2: patch(0x03FFFFFCu, x); break; // ADDR24
+            case 3:
+            case 4: put16(p, x); break;                   // ADDR16, ADDR16_LO
+            case 5: put16(p, x >> 16); break;             // ADDR16_HI
+            case 6: put16(p, (x + 0x8000u) >> 16); break; // ADDR16_HA
+            case 7:
+            case 8:
+            case 9: patch(0xFFFCu, x); break;           // ADDR14
+            case 10: patch(0x03FFFFFCu, x - at); break; // REL24
+            case 11:
+            case 12:
+            case 13: patch(0xFFFCu, x - at); break; // REL14
             default: return false;
             }
         }

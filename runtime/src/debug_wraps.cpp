@@ -29,7 +29,8 @@ extern "C" {
 void wrap_TraceAlloc(gc_ctx* c, gc_func original) {
     std::uint32_t size = c->r[3], align = c->r[4];
     original(c);
-    static const std::uint32_t report_size = std::getenv("GCRT_ALLOC_SIZE") ? std::strtoul(std::getenv("GCRT_ALLOC_SIZE"), nullptr, 16) : 0;
+    static const std::uint32_t report_size =
+        std::getenv("GCRT_ALLOC_SIZE") ? std::strtoul(std::getenv("GCRT_ALLOC_SIZE"), nullptr, 16) : 0;
     if (c->r[3] && size != report_size) return;
     std::uint32_t result = c->r[3];
     const char* sda = std::getenv("GCRT_HEAP_SDA");
@@ -38,7 +39,8 @@ void wrap_TraceAlloc(gc_ctx* c, gc_func original) {
         read32(heap + 0x30), read32(heap + 0x34), read32(heap + 0x38));
     if (heap) {
         std::uint32_t vtable = read32(heap);
-        log("  vtable+36 -> %x, vtable+40 -> %x\n", call_guest(c, read32(vtable + 36), heap), call_guest(c, read32(vtable + 40), heap));
+        log("  vtable+36 -> %x, vtable+40 -> %x\n", call_guest(c, read32(vtable + 36), heap),
+            call_guest(c, read32(vtable + 40), heap));
     }
     log_guest_stack("  failed alloc");
     if (heap) {
@@ -66,7 +68,6 @@ void wrap_TraceAlloc(gc_ctx* c, gc_func original) {
     }
     c->r[3] = result;
 }
-
 }
 
 namespace {
@@ -75,7 +76,8 @@ std::uint64_t heap_accounted(std::uint32_t heap, unsigned& blocks) {
     std::uint64_t total = 0;
     blocks = 0;
     for (std::uint32_t field : {0x74u, 0x7Cu})
-        for (std::uint32_t b = read32(heap + field); b >= lo && b < hi && blocks < 100000; b = read32(b + 0xC), ++blocks)
+        for (std::uint32_t b = read32(heap + field); b >= lo && b < hi && blocks < 100000;
+             b = read32(b + 0xC), ++blocks)
             total += read32(b + 4) + 16;
     return total;
 }
@@ -94,7 +96,8 @@ void wrap_HeapCheck(gc_ctx* c, gc_func original) {
     std::int64_t lost = static_cast<std::int64_t>(before) - static_cast<std::int64_t>(after);
     if (lost > 0x10000 && reports++ < 5) {
         log("heap %08x lost %llx bytes of block coverage in a call from %08x (r4 %08x r5 %08x): %llx of %x after, %u blocks "
-            "(before %u)\n", heap, static_cast<unsigned long long>(lost), lr, r4, r5, static_cast<unsigned long long>(after), size,
+            "(before %u)\n",
+            heap, static_cast<unsigned long long>(lost), lr, r4, r5, static_cast<unsigned long long>(after), size,
             blocks, before_blocks);
         log_guest_stack("  heap call");
     }
@@ -120,7 +123,8 @@ void heap_monitor() {
         log("  list +%02x:\n", field);
         for (std::uint32_t b = read32(heap + field), n = 0; n < 64; b = read32(b + 0xC), ++n) {
             log("    %08x: %08x size %08x prev %08x next %08x\n", b, b >= lo && b < hi ? read32(b) : 0,
-                b >= lo && b < hi ? read32(b + 4) : 0, b >= lo && b < hi ? read32(b + 8) : 0, b >= lo && b < hi ? read32(b + 12) : 0);
+                b >= lo && b < hi ? read32(b + 4) : 0, b >= lo && b < hi ? read32(b + 8) : 0,
+                b >= lo && b < hi ? read32(b + 12) : 0);
             if (b < lo || b >= hi) break;
         }
     }
@@ -153,7 +157,8 @@ std::vector<std::uint8_t> yay0(std::uint32_t src, std::uint32_t& consumed_links)
         links += 2;
         std::uint32_t distance = (v & 0xFFF) + 1, count = v >> 12;
         count = count ? count + 2 : read8(chunks++) + 0x12;
-        for (std::uint32_t i = 0; i < count; ++i) out.push_back(distance <= out.size() ? out[out.size() - distance] : 0);
+        for (std::uint32_t i = 0; i < count; ++i)
+            out.push_back(distance <= out.size() ? out[out.size() - distance] : 0);
     }
     consumed_links = links;
     return out;
@@ -173,7 +178,7 @@ extern "C" void wrap_CheckYay0(gc_ctx* c, gc_func original) {
     for (int i = 0; i < 64; ++i) past[i] = static_cast<std::uint8_t>(read8(dst + size + i));
     for (int i = 0; i < 64; ++i) write8(dst + size + i, 0xA5);
     if (verbosity > 1) log("yay0 call %08x (%08x) -> %08x size %x\n", src, read32(src), dst, size);
-    if (const char* file = std::getenv("GCRT_YAY0_FILE")) {   // FILE:SRC compares the source with a file
+    if (const char* file = std::getenv("GCRT_YAY0_FILE")) { // FILE:SRC compares the source with a file
         const char* colon = std::strrchr(file, ':');
         std::uint32_t want = colon ? static_cast<std::uint32_t>(std::strtoul(colon + 1, nullptr, 16)) : 0;
         if (src == want) {
@@ -186,7 +191,8 @@ extern "C" void wrap_CheckYay0(gc_ctx* c, gc_func original) {
                 for (std::size_t i = 0; i < n; ++i)
                     if (read8(src + static_cast<std::uint32_t>(i)) != bytes[i]) {
                         if (differences++ < 8)
-                            log("yay0 source %08x+%zx differs: %02x, file %02x\n", src, i, read8(src + static_cast<std::uint32_t>(i)), bytes[i]);
+                            log("yay0 source %08x+%zx differs: %02x, file %02x\n", src, i,
+                                read8(src + static_cast<std::uint32_t>(i)), bytes[i]);
                     }
                 log("yay0 source %08x: %u bytes differ from %s\n", src, differences, path.c_str());
             }
@@ -252,7 +258,8 @@ void wrap_HeapFree(gc_ctx* c, gc_func original) {
     if (heap != watched_heap()) return;
     auto it = live.find(ptr);
     if (it == live.end()) return;
-    if (it->second.size >= 0x10000) log("heap -%08x %7x from %08x at %.2fs\n", ptr, it->second.size, lr, (now_ns() - boot) / 1e9);
+    if (it->second.size >= 0x10000)
+        log("heap -%08x %7x from %08x at %.2fs\n", ptr, it->second.size, lr, (now_ns() - boot) / 1e9);
     live.erase(it);
 }
 }

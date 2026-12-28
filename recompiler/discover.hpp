@@ -11,9 +11,9 @@ enum class Found : std::uint8_t {
     entry,
     call,
     tail,
-    pointer,    // data word pointing into text (vtables, callback tables)
-    code_ref,   // lis/addi or lis/ori pair in code pointing into text
-    gap,        // code after a function's end that nothing reaches
+    pointer,  // data word pointing into text (vtables, callback tables)
+    code_ref, // lis/addi or lis/ori pair in code pointing into text
+    gap,      // code after a function's end that nothing reaches
 };
 const char* found_name(Found);
 

@@ -17,13 +17,14 @@ namespace gcrt {
 namespace {
 
 namespace globals {
-constexpr std::uint32_t kDiscMagic = 0x80000018, kMem1Size = 0x80003100, kMem1SimulatedSize = 0x80003104, kMem1End = 0x80003108,
-                        kMem1ArenaLow = 0x8000310C, kMem1ArenaHigh = 0x80003110, kMem2PhysicalSize = 0x80003118,
-                        kMem2SimulatedSize = 0x8000311C, kMem2End = 0x80003120, kMem2ArenaLow = 0x80003124,
-                        kMem2ArenaHigh = 0x80003128, kIpcHeapLow = 0x80003130, kIpcHeapHigh = 0x80003134,
-                        kHollywoodRevision = 0x80003138, kIosVersion = 0x80003140, kIosBuildDate = 0x80003144,
-                        kGddrVendor = 0x80003158, kLegacyDi = 0x8000315C, kGameId = 0x80003180, kLaunchedFrom = 0x80003184,
-                        kExpectedIosVersion = 0x80003188, kDiscLayers = 0x8000319C;
+constexpr std::uint32_t kDiscMagic = 0x80000018, kMem1Size = 0x80003100, kMem1SimulatedSize = 0x80003104,
+                        kMem1End = 0x80003108, kMem1ArenaLow = 0x8000310C, kMem1ArenaHigh = 0x80003110,
+                        kMem2PhysicalSize = 0x80003118, kMem2SimulatedSize = 0x8000311C, kMem2End = 0x80003120,
+                        kMem2ArenaLow = 0x80003124, kMem2ArenaHigh = 0x80003128, kIpcHeapLow = 0x80003130,
+                        kIpcHeapHigh = 0x80003134, kHollywoodRevision = 0x80003138, kIosVersion = 0x80003140,
+                        kIosBuildDate = 0x80003144, kGddrVendor = 0x80003158, kLegacyDi = 0x8000315C,
+                        kGameId = 0x80003180, kLaunchedFrom = 0x80003184, kExpectedIosVersion = 0x80003188,
+                        kDiscLayers = 0x8000319C;
 }
 
 class IosHost final : public starlet::ios::Host {
@@ -63,7 +64,7 @@ bool wii_boot(const std::uint8_t* boot_bin, const std::string& saves, RemoteSour
     write32(globals::kMem1Size, kRamSize);
     write32(globals::kMem1SimulatedSize, kRamSize);
     write32(globals::kMem1End, 0x81800000);
-    write32(globals::kMem1ArenaLow, 0);   // with zeros OSInit takes the linker's and the one at 0x80000034
+    write32(globals::kMem1ArenaLow, 0); // with zeros OSInit takes the linker's and the one at 0x80000034
     write32(globals::kMem1ArenaHigh, 0);
     write32(globals::kMem2PhysicalSize, kMem2Size);
     write32(globals::kMem2SimulatedSize, kMem2Size);
@@ -73,12 +74,12 @@ bool wii_boot(const std::uint8_t* boot_bin, const std::string& saves, RemoteSour
     write32(globals::kIpcHeapLow, 0x933E0000);
     write32(globals::kIpcHeapHigh, 0x93400000);
     write32(globals::kHollywoodRevision, 0x00000011);
-    write32(globals::kIosVersion, ios_version << 16 | 0xFFFF);   // version, revision
+    write32(globals::kIosVersion, ios_version << 16 | 0xFFFF); // version, revision
     write32(globals::kIosBuildDate, 0x00062507);
     write32(globals::kGddrVendor, 0x0000FF16);
-    write32(globals::kLegacyDi, 0x80);   // off
+    write32(globals::kLegacyDi, 0x80); // off
     write32(globals::kGameId, be32(boot_bin));
-    write32(globals::kLaunchedFrom, 0x80000000u);   // a disc
+    write32(globals::kLaunchedFrom, 0x80000000u); // a disc
     write32(globals::kExpectedIosVersion, ios_version << 16 | 0xFFFF);
     write8(globals::kDiscLayers, disc_size() > kSingleLayerSize ? 0x81 : 0x80);
 

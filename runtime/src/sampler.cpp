@@ -28,7 +28,7 @@ namespace {
 
 constexpr int kDepth = 48;
 constexpr std::size_t kSlots = 1 << 16;
-constexpr std::uint32_t kCurrentThread = 0x800000E4;   // __OSCurrentThread
+constexpr std::uint32_t kCurrentThread = 0x800000E4; // __OSCurrentThread
 struct Sample {
     void* frames[kDepth];
     void* pc;
@@ -70,7 +70,10 @@ void handler(int, siginfo_t*, void* context) {
     s.frames[0] = s.pc;
     int count = 1;
     std::uintptr_t low = 0, high = 0;
-    if (!fiber_stack_range(low, high) || sp < low || sp >= high) { low = thread_low; high = thread_high; }
+    if (!fiber_stack_range(low, high) || sp < low || sp >= high) {
+        low = thread_low;
+        high = thread_high;
+    }
     if (sp > low) low = sp;
     while (count < kDepth && fp >= low && fp + 16 <= high && !(fp & 15)) {
         const auto* record = reinterpret_cast<const std::uintptr_t*>(fp);
@@ -152,8 +155,11 @@ void sampler_report(unsigned top) {
             auto it = host_names.find(samples[i].pc);
             if (it == host_names.end()) {
                 Dl_info dl{};
-                it = host_names.emplace(samples[i].pc, dladdr(samples[i].pc, &dl) && dl.dli_sname ? dl.dli_sname
-                                                         : (dl.dli_fname ? dl.dli_fname : "?")).first;
+                it = host_names
+                         .emplace(samples[i].pc, dladdr(samples[i].pc, &dl) && dl.dli_sname
+                                                     ? dl.dli_sname
+                                                     : (dl.dli_fname ? dl.dli_fname : "?"))
+                         .first;
             }
             ++host[it->second];
             ++host_samples;
@@ -262,12 +268,11 @@ void fault(int signal, siginfo_t* info, void* context) {
     if (memory_ready() && address >= base && address < base + 0x100000000ull)
         std::snprintf(line, sizeof line, "gcrt: fatal signal %d at guest address %08llx\n", signal,
                       static_cast<unsigned long long>(address - base));
-    else
-        std::snprintf(line, sizeof line, "gcrt: fatal signal %d at host address %p\n", signal, info->si_addr);
+    else std::snprintf(line, sizeof line, "gcrt: fatal signal %d at host address %p\n", signal, info->si_addr);
     write(2, line, std::strlen(line));
     if (gc_ctx* c = current_context()) {
-        std::snprintf(line, sizeof line, "  last guest call: lr %08x r1 %08x r3 %08x r4 %08x r31 %08x\n", c->lr, c->r[1], c->r[3],
-                      c->r[4], c->r[31]);
+        std::snprintf(line, sizeof line, "  last guest call: lr %08x r1 %08x r3 %08x r4 %08x r31 %08x\n", c->lr,
+                      c->r[1], c->r[3], c->r[4], c->r[31]);
         write(2, line, std::strlen(line));
     }
     if (const char* d = std::getenv("GCRT_HEAP_DUMP")) {
@@ -276,8 +281,8 @@ void fault(int signal, siginfo_t* info, void* context) {
             std::snprintf(line, sizeof line, "  r13 %08x current heap %08x\n", c->r[13], heap);
             write(2, line, std::strlen(line));
             for (int i = 0; i < 0x80; i += 16) {
-                std::snprintf(line, sizeof line, "  +%02x: %08x %08x %08x %08x\n", i, read32(heap + i), read32(heap + i + 4),
-                              read32(heap + i + 8), read32(heap + i + 12));
+                std::snprintf(line, sizeof line, "  +%02x: %08x %08x %08x %08x\n", i, read32(heap + i),
+                              read32(heap + i + 4), read32(heap + i + 8), read32(heap + i + 12));
                 write(2, line, std::strlen(line));
             }
         }

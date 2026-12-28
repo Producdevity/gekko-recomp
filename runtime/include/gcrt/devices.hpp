@@ -11,19 +11,17 @@ namespace gcrt {
 // Runs on the guest thread at each display interrupt: the top field's physical address and a running field count.
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
 void vi_init(RetraceHook, std::uint32_t retrace_wait = 0);
-void vi_guest_idle();   // delivers a held retrace if the guest has come to wait for it
+void vi_guest_idle(); // delivers a held retrace if the guest has come to wait for it
 
 struct PadState {
     bool connected = false;
-    std::uint16_t buttons = 0;       // PadButton bits (input.hpp)
+    std::uint16_t buttons = 0; // PadButton bits (input.hpp)
     std::uint8_t stick_x = 128, stick_y = 128, cstick_x = 128, cstick_y = 128;
     std::uint8_t trigger_l = 0, trigger_r = 0;
 };
 using PadSource = std::function<PadState(int port)>;
-// On the guest thread; stop and hard stop both disable the host motor.
-using PadMotorSink = std::function<void(int port, bool enabled)>;
-void si_init(PadSource);
-void si_set_motor_sink(PadMotorSink);
+using PadMotor = std::function<void(int port, bool on)>; // on changes, from the guest thread
+void si_init(PadSource, PadMotor = {});
 
 // A Wii Remote without an extension.
 namespace remote = starlet::ios::remote;
@@ -53,7 +51,10 @@ void memory_cards_flush();
 // Returns the frames queued before these, or -1 when nothing plays them.
 using AudioSink = std::function<int(const std::int16_t* stereo, std::size_t frames, unsigned rate)>;
 void dsp_init(AudioSink);
-struct AudioClock { std::uint64_t block_late_ns; int correction_ppm; };
+struct AudioClock {
+    std::uint64_t block_late_ns;
+    int correction_ppm;
+};
 AudioClock audio_clock();
 
 } // namespace gcrt
