@@ -61,7 +61,8 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0x200000; i < iso.size(); ++i) iso[i] = std::uint8_t("gekko-recomp RVZ test "[i % 22]);
 
     std::string error;
-    const std::string plain = dir + "/rvz-none.rvz", zstd = dir + "/rvz-zstd.rvz", again = dir + "/rvz-recompressed.rvz";
+    const std::string plain = dir + "/rvz-none.rvz", zstd = dir + "/rvz-zstd.rvz",
+                      again = dir + "/rvz-recompressed.rvz";
     check(rvzw::from_iso(iso, kChunk, 0, 0, plain, error), "write uncompressed: " + error);
     check(same(plain, iso, error), "uncompressed RVZ reads back: " + error);
     check(rvzw::from_iso(iso, kChunk, 5, 5, zstd, error), "write zstd: " + error);

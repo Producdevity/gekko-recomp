@@ -23,14 +23,25 @@ namespace gcrt {
 namespace {
 
 enum : std::uint32_t {
-    CSR_EXIINTMSK = 0x1, CSR_EXIINT = 0x2, CSR_TCINTMSK = 0x4, CSR_TCINT = 0x8, CSR_EXTINTMSK = 0x400, CSR_EXTINT = 0x800,
-    CSR_EXT_ATTACHED = 0x1000, CSR_INTERRUPTS = CSR_EXIINT | CSR_TCINT | CSR_EXTINT,
+    CSR_EXIINTMSK = 0x1,
+    CSR_EXIINT = 0x2,
+    CSR_TCINTMSK = 0x4,
+    CSR_TCINT = 0x8,
+    CSR_EXTINTMSK = 0x400,
+    CSR_EXTINT = 0x800,
+    CSR_EXT_ATTACHED = 0x1000,
+    CSR_INTERRUPTS = CSR_EXIINT | CSR_TCINT | CSR_EXTINT,
 };
 
 enum IplCommand : std::uint32_t { kRtc = 0x20000000, kSram = 0x20000100, kUart = 0x20010000 };
 
 enum CardCommand : std::uint8_t {
-    kReadId = 0x00, kReadArray = 0x52, kInterruptEnable = 0x81, kReadStatus = 0x83, kEraseSector = 0xF1, kProgramPage = 0xF2,
+    kReadId = 0x00,
+    kReadArray = 0x52,
+    kInterruptEnable = 0x81,
+    kReadStatus = 0x83,
+    kEraseSector = 0xF1,
+    kProgramPage = 0xF2,
     kEraseCard = 0xF4,
 };
 constexpr std::uint8_t kStatusUnlocked = 0x40;
@@ -51,8 +62,8 @@ struct IplChip final : ExiDevice {
     std::string uart;
 
     IplChip() {
-        sram[0x12] = 0;      // language: English
-        sram[0x13] = 0x04;   // flags: stereo
+        sram[0x12] = 0;    // language: English
+        sram[0x13] = 0x04; // flags: stereo
         checksum();
     }
     void checksum() {
@@ -62,10 +73,16 @@ struct IplChip final : ExiDevice {
             sum = static_cast<std::uint16_t>(sum + w);
             inv = static_cast<std::uint16_t>(inv + static_cast<std::uint16_t>(~w));
         }
-        sram[0] = sum >> 8; sram[1] = sum & 0xFF;
-        sram[2] = inv >> 8; sram[3] = inv & 0xFF;
+        sram[0] = sum >> 8;
+        sram[1] = sum & 0xFF;
+        sram[2] = inv >> 8;
+        sram[3] = inv & 0xFF;
     }
-    void select() override { header = 0; command = 0; position = 0; }
+    void select() override {
+        header = 0;
+        command = 0;
+        position = 0;
+    }
     void deselect() override {
         if (!uart.empty()) {
             log("%s", uart.c_str());
@@ -89,7 +106,10 @@ struct IplChip final : ExiDevice {
             }
             if ((command & 0x7FFFFF00u) == kUart) {
                 if (b[i]) uart.push_back(static_cast<char>(b[i]));
-                if (b[i] == '\n') { log("%s", uart.c_str()); uart.clear(); }
+                if (b[i] == '\n') {
+                    log("%s", uart.c_str());
+                    uart.clear();
+                }
             } else if ((command & 0x7FFFFF00u) == kSram) {
                 std::uint32_t at = (command & 0xFF) + position++;
                 if (at < 64) sram[at] = b[i];
@@ -100,7 +120,8 @@ struct IplChip final : ExiDevice {
         std::memset(out, 0, n);
         if ((command & 0x7FFFFFFFu) == kRtc) {
             std::uint32_t t = rtc();
-            for (std::size_t i = 0; i < n && position < 4; ++i, ++position) out[i] = static_cast<std::uint8_t>(t >> (24 - 8 * position));
+            for (std::size_t i = 0; i < n && position < 4; ++i, ++position)
+                out[i] = static_cast<std::uint8_t>(t >> (24 - 8 * position));
         } else if ((command & 0x7FFFFF00u) == kSram) {
             for (std::size_t i = 0; i < n; ++i) {
                 std::uint32_t at = (command & 0xFF) + position++;
@@ -117,7 +138,7 @@ struct IplChip final : ExiDevice {
 struct MemoryCard final : ExiDevice {
     std::unique_ptr<starlet::card::Folder> folder;
     std::vector<std::uint8_t> image;
-    std::mutex flushing;                   // guards queued_image, queued, storing
+    std::mutex flushing; // guards queued_image, queued, storing
     std::condition_variable wake, idle;
     std::vector<std::uint8_t> queued_image;
     bool queued = false, storing = false, writer_started = false;
@@ -132,13 +153,18 @@ struct MemoryCard final : ExiDevice {
 
     static unsigned command_length(std::uint8_t c) {
         switch (c) {
-        case kReadArray: case kProgramPage: return 5;
-        case kEraseSector: case kEraseCard: return 3;
-        case kReadId: case kInterruptEnable: case kReadStatus: return 2;
+        case kReadArray:
+        case kProgramPage: return 5;
+        case kEraseSector:
+        case kEraseCard: return 3;
+        case kReadId:
+        case kInterruptEnable:
+        case kReadStatus: return 2;
         default: return 1;
         }
     }
-    bool load(const std::string& saves, starlet::card::Region region, unsigned slot, const starlet::card::Console& console) {
+    bool load(const std::string& saves, starlet::card::Region region, unsigned slot,
+              const starlet::card::Console& console) {
         namespace sc = starlet::card;
         folder = std::make_unique<sc::Folder>(sc::folder_for(saves, region, int(slot)), int(slot), console, 16,
                                               [](const std::string& line) { log("memory card: %s\n", line.c_str()); });
@@ -158,8 +184,7 @@ struct MemoryCard final : ExiDevice {
                 const auto result = folder->import_image(old.data(), old.size());
                 if (result == sc::ready && std::rename(raw.c_str(), (raw + ".imported").c_str()) == 0)
                     log("memory card: imported %s into %s\n", raw.c_str(), folder->path().c_str());
-                else
-                    log("memory card: %s not imported (result %d)\n", raw.c_str(), int(result));
+                else log("memory card: %s not imported (result %d)\n", raw.c_str(), int(result));
             }
         }
         image = folder->image();
@@ -173,8 +198,7 @@ struct MemoryCard final : ExiDevice {
         const auto result = folder->store_image(snapshot.data(), snapshot.size());
         if (result != starlet::card::ready && (final || verbosity > 0))
             log("memory card: image not stored (result %d)\n", int(result));
-        else if (verbosity > 0)
-            log("memory card: stored in %.1f ms\n", (now_ns() - start) / 1e6);
+        else if (verbosity > 0) log("memory card: stored in %.1f ms\n", (now_ns() - start) / 1e6);
     }
     // Guest thread.
     void flush() {
@@ -221,7 +245,11 @@ struct MemoryCard final : ExiDevice {
         }
         if (interrupts && raise_interrupt) schedule_in(busy_ns, raise_interrupt);
     }
-    void select() override { header = 0; position = 0; programmed = 0; }
+    void select() override {
+        header = 0;
+        position = 0;
+        programmed = 0;
+    }
     void deselect() override {
         if (header < command_length(command[0])) return;
         const std::size_t sector = 8 * 1024;
@@ -317,7 +345,7 @@ struct ExternalInterface final : Device {
         switch (o % 0x14) {
         case 0x00: {
             std::uint32_t keep = c.csr & CSR_INTERRUPTS;
-            keep &= ~(v & CSR_INTERRUPTS);   // cleared by writing ones
+            keep &= ~(v & CSR_INTERRUPTS); // cleared by writing ones
             c.csr = keep | (v & ~CSR_INTERRUPTS & 0x3FF5u);
             ExiDevice* next = nullptr;
             for (int d = 0; d < 3; ++d)
@@ -330,7 +358,7 @@ struct ExternalInterface final : Device {
             interrupts_changed();
             break;
         }
-        case 0x04: c.mar = v & (wii() ? 0x1FFFFFE0u : 0x03FFFFE0u); break;   // a Wii also reaches MEM2
+        case 0x04: c.mar = v & (wii() ? 0x1FFFFFE0u : 0x03FFFFE0u); break; // a Wii also reaches MEM2
         case 0x08: c.length = v & 0x03FFFFE0u; break;
         case 0x0C:
             c.cr = v & 0x3F;
@@ -369,7 +397,8 @@ struct ExternalInterface final : Device {
                 std::uint8_t in[4] = {};
                 if (rw == 2) d->write(b, len);
                 d->read(in, len);
-                c.data = (std::uint32_t(in[0]) << 24) | (std::uint32_t(in[1]) << 16) | (std::uint32_t(in[2]) << 8) | in[3];
+                c.data =
+                    (std::uint32_t(in[0]) << 24) | (std::uint32_t(in[1]) << 16) | (std::uint32_t(in[2]) << 8) | in[3];
             }
         }
         c.cr &= ~1u;

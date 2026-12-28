@@ -17,8 +17,9 @@ namespace {
 bool ends_with(const std::string& name, const char* suffix) {
     const std::string s(suffix);
     if (name.size() < s.size()) return false;
-    return std::equal(s.begin(), s.end(), name.end() - static_cast<std::ptrdiff_t>(s.size()),
-                      [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    return std::equal(s.begin(), s.end(), name.end() - static_cast<std::ptrdiff_t>(s.size()), [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+    });
 }
 
 constexpr std::uint8_t kRelocAddr32 = 1, kRelocAddr16Lo = 4, kRelocAddr16Hi = 5, kRelocAddr16Ha = 6;
@@ -112,7 +113,8 @@ std::vector<ModuleFile> module_files(starlet::disc::GameVolume& volume) {
     return files;
 }
 
-bool read_module(starlet::disc::GameVolume& volume, const ModuleFile& file, std::vector<std::uint8_t>& rel, std::string& error) {
+bool read_module(starlet::disc::GameVolume& volume, const ModuleFile& file, std::vector<std::uint8_t>& rel,
+                 std::string& error) {
     if (file.length > kMaxModuleBytes) {
         error = "too large";
         return false;
@@ -149,7 +151,8 @@ std::vector<ModuleEntry> module_entries(starlet::disc::GameVolume& volume, const
     std::vector<std::uint8_t> rel;
     for (const ModuleFile& f : files) {
         std::string problem;
-        if (read_module(volume, f, rel, problem) && !rel_module_entries(rel.data(), rel.size(), entries)) problem = "not a REL";
+        if (read_module(volume, f, rel, problem) && !rel_module_entries(rel.data(), rel.size(), entries))
+            problem = "not a REL";
         if (!problem.empty()) std::fprintf(stderr, "modules: %s skipped: %s\n", f.path.c_str(), problem.c_str());
     }
     std::sort(entries.begin(), entries.end(), [](const ModuleEntry& a, const ModuleEntry& b) {

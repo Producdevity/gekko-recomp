@@ -40,7 +40,9 @@ void bp(std::uint32_t word) {
     gcrt::write8(kPipe, 0x61);
     gcrt::write32(kPipe, word);
 }
-void flush() { for (int i = 0; i < 8; ++i) gcrt::write32(kPipe, 0); }   // GXFlush
+void flush() {
+    for (int i = 0; i < 8; ++i) gcrt::write32(kPipe, 0);
+} // GXFlush
 void set_draw_done() {
     bp(0x45000002u);
     flush();
@@ -73,7 +75,9 @@ bool run_until(const std::function<bool()>& pred, int ms) {
 bool finished() { return gcrt::read16(kPeStatus) & kFinish; }
 bool finish_interrupt() { return gcrt::read32(0xCC003000u) & gcrt::PI_PE_FINISH; }
 void acknowledge() { gcrt::write16(kPeStatus, kFinish | kFinishEnable); }
-std::uint32_t cp_pair(std::uint32_t lo) { return gcrt::read16(0xCC000002u + lo) << 16 | gcrt::read16(0xCC000000u + lo); }
+std::uint32_t cp_pair(std::uint32_t lo) {
+    return gcrt::read16(0xCC000002u + lo) << 16 | gcrt::read16(0xCC000000u + lo);
+}
 void set_cp_pair(std::uint32_t lo, std::uint32_t value) {
     gcrt::write16(0xCC000000u + lo, value & 0xFFFF);
     gcrt::write16(0xCC000002u + lo, value >> 16);
@@ -88,7 +92,9 @@ void link_fifo() {
     set_cp_pair(0x38, kFifo);
     gcrt::write16(0xCC000002u, 0x11);
 }
-void fill_feed() { for (int i = 0; i < 0x1400; i += 4) gcrt::write32(kPipe, 0); }
+void fill_feed() {
+    for (int i = 0; i < 0x1400; i += 4) gcrt::write32(kPipe, 0);
+}
 } // namespace
 
 int main() {
@@ -110,11 +116,17 @@ int main() {
         call_list(kList);
         if (i % 3 == 0) {
             set_draw_done();
-            intact = intact && run_until([] { gcrt::gx_flush(); return finished(); }, 1000);
+            intact = intact && run_until(
+                                   [] {
+                                       gcrt::gx_flush();
+                                       return finished();
+                                   },
+                                   1000);
             acknowledge();
         } else {
             flush();
-            while (cp_pair(0x38) != (gcrt::read32(0xCC003014u) & 0x03FFFFE0u) || cp_pair(0x30)) std::this_thread::yield();
+            while (cp_pair(0x38) != (gcrt::read32(0xCC003014u) & 0x03FFFFE0u) || cp_pair(0x30))
+                std::this_thread::yield();
         }
         write_token_list(kInner, 0xDEAD);
         write_token_list(kList, 0xDEAD);

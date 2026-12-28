@@ -61,7 +61,8 @@ int main() {
     const std::uint64_t faults = gcrt::ram_tracking_faults();
     for (std::uint32_t k = 0; k < 4; ++k) gcrt::write32(0x80000000u + c + k * page + 8, k);
     check(gcrt::ram_tracking_faults() == faults + 4, "one fault per protected page");
-    for (std::uint32_t k = 0; k < 4; ++k) check(gcrt::ram_range_generation(c + k * page, 4) > g5, "every page of a mixed range advances");
+    for (std::uint32_t k = 0; k < 4; ++k)
+        check(gcrt::ram_range_generation(c + k * page, 4) > g5, "every page of a mixed range advances");
 
     // Written between three queries in a row, a page stays unprotected for 65536 queries: no generation and no faults.
     const std::uint32_t d = 0x00400000u;
@@ -72,7 +73,8 @@ int main() {
     check(gcrt::ram_range_generation(d, 16) == 0, "a page written at every query is left untracked");
     const std::uint64_t before = gcrt::ram_tracking_faults();
     gcrt::write32(0x80000000u + d, 9);
-    check(gcrt::ram_tracking_faults() == before && gcrt::ram_range_generation(d, 16) == 0, "an untracked page does not fault");
+    check(gcrt::ram_tracking_faults() == before && gcrt::ram_range_generation(d, 16) == 0,
+          "an untracked page does not fault");
     for (int k = 0; k < 65536; ++k) gcrt::ram_range_generation(c, 4);
     check(gcrt::ram_range_generation(d, 16) != 0, "the page is tracked again later");
     gcrt::write32(0x80000000u + d, 10);
@@ -93,11 +95,13 @@ int main() {
     fd = mkstemp(path);
     check(fd >= 0 && write(fd, text, sizeof text) == static_cast<ssize_t>(sizeof text), "temporary file");
     gcrt::ram_will_write(n, sizeof text);
-    check(pread(fd, gcrt::phys(n), sizeof text, 0) == static_cast<ssize_t>(sizeof text), "pread into a tracked MEM2 page");
+    check(pread(fd, gcrt::phys(n), sizeof text, 0) == static_cast<ssize_t>(sizeof text),
+          "pread into a tracked MEM2 page");
     check(gcrt::ram_range_generation(n, 64) > m3, "a system call write to MEM2 counts");
     close(fd);
     unlink(path);
-    check(gcrt::ram_range_generation(gcrt::kMem2Physical + gcrt::kMem2Size - 16, 32) == 0, "ranges past MEM2's end have none");
+    check(gcrt::ram_range_generation(gcrt::kMem2Physical + gcrt::kMem2Size - 16, 32) == 0,
+          "ranges past MEM2's end have none");
     check(gcrt::ram_range_generation(gcrt::kRamSize - 16, 32) == 0, "ranges past MEM1's end have none");
 
     std::printf("%u failures\n", failures);

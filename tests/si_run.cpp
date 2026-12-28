@@ -16,7 +16,8 @@ int main() {
     pad.trigger_l = 0xFF;
     pad.trigger_r = 0x56;
     gcrt::si_init([&pad](int) { return pad; });
-    const std::uint32_t expected[8] = {0x1234F500, 0x13FF5600, 0x13F50000, 0x1234FF56, 0x12340000, 0x1234F500, 0x1234F500, 0x1234F500};
+    const std::uint32_t expected[8] = {0x1234F500, 0x13FF5600, 0x13F50000, 0x1234FF56,
+                                       0x12340000, 0x1234F500, 0x1234F500, 0x1234F500};
     unsigned failures = 0;
     for (std::uint32_t mode = 0; mode < 8; ++mode) {
         gcrt::write32(0xCC006480u, 0x40000000u | mode << 16);

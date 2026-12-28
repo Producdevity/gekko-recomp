@@ -82,7 +82,8 @@ void steering() {
         device.missing = 0;
         run_device(5000);
         check(device.missing == 0, "frames missing after a long stall", device.missing);
-        check(device.lowest / 32 > 8 && device.lowest / 32 < 34, "lowest queue, in ms, after a long stall", device.lowest / 32);
+        check(device.lowest / 32 > 8 && device.lowest / 32 < 34, "lowest queue, in ms, after a long stall",
+              device.lowest / 32);
     }
     device_on = false;
 }
@@ -139,7 +140,8 @@ int main() {
         check(queued >= kStartMs, "sound left in the queue after two long stalls", queued);
     }
     steering();
-    check(blocks - interrupts <= 1, "blocks without an interrupt of their own", static_cast<double>(blocks - interrupts));
+    check(blocks - interrupts <= 1, "blocks without an interrupt of their own",
+          static_cast<double>(blocks - interrupts));
     if (!failures) std::printf("ai dma: ok\n");
     return failures ? 1 : 0;
 }

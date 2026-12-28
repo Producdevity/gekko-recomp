@@ -80,7 +80,8 @@ std::uint32_t get_guest32(std::uint32_t address) {
 }
 
 const std::uint8_t* guest_mem1(std::uint32_t address, std::uint32_t size) {
-    if (address < kBase || address - kBase > gcrt::kRamSize || size > gcrt::kRamSize - (address - kBase)) return nullptr;
+    if (address < kBase || address - kBase > gcrt::kRamSize || size > gcrt::kRamSize - (address - kBase))
+        return nullptr;
     return gcrt::host(address);
 }
 
@@ -92,10 +93,10 @@ void reloc(std::uint32_t& at, std::uint16_t offset, std::uint8_t type, std::uint
 
 void link_other(std::uint32_t text, std::uint32_t callee, std::uint32_t load, std::uint32_t store) {
     put_guest32(text + 0x0C, bl(text + 0x0C, callee));
-    put_guest32(text + 0x10, 0x3C600000u | ((load + 0x8000) >> 16));   // lis r3, load@ha
-    put_guest32(text + 0x14, 0x38630000u | (load & 0xFFFF));            // addi r3, r3, load@l
-    put_guest32(text + 0x1C, 0x3CC00000u | ((store + 0x8000) >> 16));  // lis r6, store@ha
-    put_guest32(text + 0x20, 0x90860000u | (store & 0xFFFF));           // stw r4, store@l(r6)
+    put_guest32(text + 0x10, 0x3C600000u | ((load + 0x8000) >> 16));  // lis r3, load@ha
+    put_guest32(text + 0x14, 0x38630000u | (load & 0xFFFF));          // addi r3, r3, load@l
+    put_guest32(text + 0x1C, 0x3CC00000u | ((store + 0x8000) >> 16)); // lis r6, store@ha
+    put_guest32(text + 0x20, 0x90860000u | (store & 0xFFFF));         // stw r4, store@l(r6)
 }
 
 void run_sites(const std::string& dir) {
@@ -107,16 +108,15 @@ void run_sites(const std::string& dir) {
     const std::uint32_t c = 0x80100000u, sections = c + 0x100, imports = c + 0x140, text = c + 0x200;
     const std::uint32_t f = text, g = text + 0x40, h = text + 0x50, unresolved = text + 0x60, called = 0x80140000u;
     const std::uint32_t code[] = {
-        0x7C0802A6u, 0x90010004u, 0x9421FFF0u,
-        bl(text + 0x0C, unresolved),   // site: bl into module 6
-        0x3C600000u, 0x38630000u,      // sites: lis/addi r3 of module 6's data
-        0x80830000u,                   // lwz r4, 0(r3)
-        0x3CC00000u, 0x90860000u,      // sites: lis r6 and stw r4 into module 6's data
+        0x7C0802A6u, 0x90010004u, 0x9421FFF0u, bl(text + 0x0C, unresolved), // site: bl into module 6
+        0x3C600000u, 0x38630000u,                                           // sites: lis/addi r3 of module 6's data
+        0x80830000u,                                                        // lwz r4, 0(r3)
+        0x3CC00000u, 0x90860000u, // sites: lis r6 and stw r4 into module 6's data
         0x80010014u, 0x38210010u, 0x7C0803A6u, 0x4E800020u,
-        0, 0, 0,
-        0x38A00055u, 0x3CE08014u, 0x90A70000u, 0x4E800020u,   // g: stores 0x55 at `called`
-        0x38A00066u, 0x3CE08014u, 0x90A70000u, 0x4E800020u,   // h: stores 0x66 there
-        0x4E800020u,                   // unresolved
+        0,           0,           0,           0x38A00055u,
+        0x3CE08014u, 0x90A70000u, 0x4E800020u,              // g: stores 0x55 at `called`
+        0x38A00066u, 0x3CE08014u, 0x90A70000u, 0x4E800020u, // h: stores 0x66 there
+        0x4E800020u,                                        // unresolved
     };
     for (std::uint32_t k = 0; k < sizeof code / 4; ++k) put_guest32(text + 4 * k, code[k]);
     put_guest32(sections, 0);
@@ -193,7 +193,8 @@ void run_sites(const std::string& dir) {
         ctx.r[1] = 0x80130000u;
         put_guest32(called, 0);
         gcrt::lookup(f)(&ctx);
-        check(ctx.r[3] == data && ctx.r[4] == value && get_guest32(out) == value && get_guest32(called) == callee, what);
+        check(ctx.r[3] == data && ctx.r[4] == value && get_guest32(out) == value && get_guest32(called) == callee,
+              what);
     };
     run(d0, 0x11111111u, out0, 0x55, "sites as module 6 first links");
     link_other(text, h, d1, out1);
@@ -214,7 +215,7 @@ struct RelFile {
         put(0x0C, 3);
         put(0x10, 0x48);
         put(0x1C, 3);
-        bytes[0x30] = 1;   // prolog at the start of the text
+        bytes[0x30] = 1; // prolog at the start of the text
         put(0x50, 0x60 | 1);
         put(0x54, std::uint32_t(code.size() * 4));
         put(0x5C, bss_size);
@@ -251,11 +252,11 @@ struct RelFile {
 void run_linker() {
     const std::uint32_t a = 0x80100000u, a_bss = 0x80108000u, b = 0x80200000u, b_bss = 0x8020F000u;
     RelFile first(1, {0x48000001u, 0x3C600000u, 0x38630000u, 0x48000001u, 0x4E800020u, 0}, 0x20);
-    first.relocations(2, {{0x0C, 10, 1, 4}});                        // bl module 2's text + 4
-    first.relocations(1, {{0x06, 6, 2, 0x10}, {0x04, 4, 2, 0x10}});  // lis/addi of its own bss + 0x10
+    first.relocations(2, {{0x0C, 10, 1, 4}});                       // bl module 2's text + 4
+    first.relocations(1, {{0x06, 6, 2, 0x10}, {0x04, 4, 2, 0x10}}); // lis/addi of its own bss + 0x10
     first.relocations(0, {{0x00, 10, 0, 0x80004000u}, {0x14, 1, 0, 0x80005678u}});
     RelFile second(2, {0x4E800020u, 0x4E800020u, 0, 0x3C80DEADu}, 0x10);
-    second.relocations(1, {{0x08, 1, 1, 8}, {0x06, 5, 2, 0}});       // a pointer into module 1's text, its bss@h
+    second.relocations(1, {{0x08, 1, 1, 8}, {0x06, 5, 2, 0}}); // a pointer into module 1's text, its bss@h
 
     gcbe::ModuleLinker linker;
     std::string error;
@@ -265,7 +266,8 @@ void run_linker() {
     };
     const std::vector<std::uint8_t> rel = first.finish();
     check(linker.link(rel, a, a_bss, error), "link the first REL");
-    check(word(a + 0x60) == bl(a + 0x60, 0x80004000u) && word(a + 0x74) == 0x80005678u, "relocations against the executable");
+    check(word(a + 0x60) == bl(a + 0x60, 0x80004000u) && word(a + 0x74) == 0x80005678u,
+          "relocations against the executable");
     check(word(a + 0x64) == 0x3C608011u && word(a + 0x68) == 0x38638010u, "@ha and @l of its own bss");
     check(word(a + 0x6C) == 0x48000001u, "a relocation waits for its module");
     check(linker.link(second.finish(), b, b_bss, error), "link the second REL");
@@ -274,7 +276,8 @@ void run_linker() {
     check(linker.bytes(b_bss, 0x10) && !linker.bytes(b_bss, 0x11) && !linker.bytes(b - 4, 4), "linked ranges");
 
     gcbe::Module m;
-    check(gcbe::read_linked_module([&](std::uint32_t at, std::uint32_t size) { return linker.bytes(at, size); }, a, m, error) &&
+    check(gcbe::read_linked_module([&](std::uint32_t at, std::uint32_t size) { return linker.bytes(at, size); }, a, m,
+                                   error) &&
               m.prolog == a + 0x60 && m.sections.size() == 2 && m.sections[1].bss && m.sections[1].address == a_bss &&
               m.sites.size() == 1 && m.sites[0].address == a + 0x6C,
           "a linked REL reads as a module");
@@ -292,25 +295,24 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: gc-rel-modules-test WORKDIR\n");
         return 2;
     }
-    const std::uint32_t a = 0x80010000u, a_sections = a + 0x100, text = a + 0x200, ctors = a + 0x400,
-                        data = a + 0x420, bss = 0x80020000u;
+    const std::uint32_t a = 0x80010000u, a_sections = a + 0x100, text = a + 0x200, ctors = a + 0x400, data = a + 0x420,
+                        bss = 0x80020000u;
     // by_ctor is reached only through .ctors, internal by the prolog's bl, by_vtable through a vtable in .data.
     const std::uint32_t prolog = text, epilog = text + 0x20, unresolved = text + 0x24, by_ctor = text + 0x28,
                         internal = text + 0x30, by_vtable = text + 0x38;
     const std::uint32_t code[] = {
         0x9421FFF0u, 0x7C0802A6u, 0x90010014u, bl(text + 0x0C, internal), 0x80010014u, 0x7C0803A6u, 0x38210010u,
-        0x4E800020u,                // prolog
-        0x4E800020u,                // epilog
-        0x4E800020u,                // unresolved
-        0x38600001u, 0x4E800020u,   // by_ctor
-        0x38600002u, 0x4E800020u,   // internal
-        0x38600003u, 0x4E800020u,   // by_vtable
+        0x4E800020u,              // prolog
+        0x4E800020u,              // epilog
+        0x4E800020u,              // unresolved
+        0x38600001u, 0x4E800020u, // by_ctor
+        0x38600002u, 0x4E800020u, // internal
+        0x38600003u, 0x4E800020u, // by_vtable
     };
     for (std::uint32_t k = 0; k < sizeof code / 4; ++k) put32(text + 4 * k, code[k]);
     put32(ctors, by_ctor);
     put32(data + 4, by_vtable);
-    const std::uint32_t a_table[][2] = {
-        {0, 0}, {text | 1, sizeof code}, {ctors, 8}, {data, 0x10}, {bss, 0x40}};
+    const std::uint32_t a_table[][2] = {{0, 0}, {text | 1, sizeof code}, {ctors, 8}, {data, 0x10}, {bss, 0x40}};
     for (std::uint32_t i = 0; i < 5; ++i) {
         put32(a_sections + 8 * i, a_table[i][0]);
         put32(a_sections + 8 * i + 4, a_table[i][1]);
@@ -384,7 +386,8 @@ int main(int argc, char** argv) {
         std::ofstream(request.config) << "# two\n";
         gcbe::source_sha1(dol, request, after);
         check(std::memcmp(before, after, 20) != 0, "a changed config changes the source key");
-        check(!gcbe_cache_valid(request.out.c_str(), after, gcbe_flags(program)), "an image made without the config is stale");
+        check(!gcbe_cache_valid(request.out.c_str(), after, gcbe_flags(program)),
+              "an image made without the config is stale");
         std::ifstream in(request.out, std::ios::binary);
         std::vector<char> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         gcbe_header h;

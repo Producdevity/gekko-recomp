@@ -13,13 +13,26 @@ namespace gcrt {
 namespace {
 
 enum : std::uint32_t {
-    SR_BRK = 0x1, SR_DEINTMSK = 0x2, SR_DEINT = 0x4, SR_TCINTMSK = 0x8, SR_TCINT = 0x10, SR_BRKINTMSK = 0x20, SR_BRKINT = 0x40,
-    SR_MASKS = SR_DEINTMSK | SR_TCINTMSK | SR_BRKINTMSK, SR_INTERRUPTS = SR_DEINT | SR_TCINT | SR_BRKINT,
+    SR_BRK = 0x1,
+    SR_DEINTMSK = 0x2,
+    SR_DEINT = 0x4,
+    SR_TCINTMSK = 0x8,
+    SR_TCINT = 0x10,
+    SR_BRKINTMSK = 0x20,
+    SR_BRKINT = 0x40,
+    SR_MASKS = SR_DEINTMSK | SR_TCINTMSK | SR_BRKINTMSK,
+    SR_INTERRUPTS = SR_DEINT | SR_TCINT | SR_BRKINT,
 };
 
 enum Command : std::uint32_t {
-    kInquiry = 0x12, kRead = 0xA8, kSeek = 0xAB, kRequestError = 0xE0, kAudioStream = 0xE1, kAudioStatus = 0xE2,
-    kStopMotor = 0xE3, kAudioBufferConfig = 0xE4,
+    kInquiry = 0x12,
+    kRead = 0xA8,
+    kSeek = 0xAB,
+    kRequestError = 0xE0,
+    kAudioStream = 0xE1,
+    kAudioStatus = 0xE2,
+    kStopMotor = 0xE3,
+    kAudioBufferConfig = 0xE4,
 };
 
 std::unique_ptr<starlet::disc::DiscImage> disc;
@@ -55,7 +68,7 @@ struct DiscInterface final : Device {
         switch (o) {
         case 0x00:
             sr = (sr & ~SR_MASKS) | (v & SR_MASKS);
-            sr &= ~(v & SR_INTERRUPTS);   // cleared by writing ones
+            sr &= ~(v & SR_INTERRUPTS); // cleared by writing ones
             if (v & SR_BRK) {
                 sr |= SR_BRKINT;
             }
@@ -87,7 +100,7 @@ struct DiscInterface final : Device {
     }
 
     void dma_disc(std::uint64_t offset) {
-        gx_flush();   // before memory changes under earlier GP commands
+        gx_flush(); // before memory changes under earlier GP commands
         if (!phys_ok(mar, length)) fatal("DI DMA outside RAM: %08x+%x", mar, length);
         if (mar < 0x3100) {
             log("DI DMA into low memory: %08x+%x from disc %llx\n", mar, length, (unsigned long long)offset);
@@ -99,7 +112,8 @@ struct DiscInterface final : Device {
         // pread fails with EFAULT when another thread write-protects the page meanwhile, so the read goes through host
         // memory.
         bounce.resize(length);
-        if (!disc_read(offset, bounce.data(), length)) fatal("disc read %llx+%x failed", (unsigned long long)offset, length);
+        if (!disc_read(offset, bounce.data(), length))
+            fatal("disc read %llx+%x failed", (unsigned long long)offset, length);
         std::memcpy(phys(mar), bounce.data(), length);
     }
     std::vector<std::uint8_t> bounce;
@@ -130,9 +144,8 @@ struct DiscInterface final : Device {
             schedule_in(delay, [this, offset] { dma_disc(offset); });
             break;
         }
-        case kSeek:
-            break;
-        case kInquiry: {   // revision, device code, release date
+        case kSeek: break;
+        case kInquiry: { // revision, device code, release date
             std::uint8_t info[32] = {0x00, 0x02, 0x00, 0x00, 0x20, 0x02, 0x04, 0x02, 0x61};
             if (phys_ok(mar, 32)) std::memcpy(phys(mar), info, std::min<std::uint32_t>(length, 32));
             break;

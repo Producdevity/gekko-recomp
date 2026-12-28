@@ -10,7 +10,7 @@ namespace gcrt {
 
 struct BootOptions {
     std::string disc;
-    Program program;   // must be made from this disc's DOL
+    Program program; // must be made from this disc's DOL
     // Memory card A as a Dolphin GCI folder (<saves>/USA/Card A); empty: no card.
     std::string saves;
     GxBackend* gx = nullptr;

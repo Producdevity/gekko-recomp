@@ -17,12 +17,12 @@ enum Cls : std::uint8_t { M_NONE, M_CTX, M_STACK, M_GUEST, M_LIT, M_OTHER };
 constexpr unsigned kSP = 31, kV = 32, kNZCV = 64, kRegs = 65;
 
 struct Info {
-    std::uint32_t rx = 0, wx = 0, rv = 0, wv = 0;   // bit 31 of rx/wx: SP
+    std::uint32_t rx = 0, wx = 0, rv = 0, wv = 0; // bit 31 of rx/wx: SP
     bool rf = false, wf = false;
-    std::uint32_t addr_x = 0;   // read without forwarding (addresses, store data)
-    std::uint32_t late_x = 0;   // read one cycle later than ALU operands
+    std::uint32_t addr_x = 0; // read without forwarding (addresses, store data)
+    std::uint32_t late_x = 0; // read one cycle later than ALU operands
     std::uint8_t unit = U_ALU, slots = 1, busy = 1, lat = 3;
-    bool int_result = false;    // forwarded early to ALU operands
+    bool int_result = false; // forwarded early to ALU operands
     bool alu_read = false;
     bool term = false, barrier = false;
     std::uint8_t mem = 0;
@@ -35,8 +35,8 @@ struct Info {
     std::array<std::uint8_t, 4> fs{};
 };
 
-inline std::uint32_t gx(unsigned r) { return r == 31 ? 0u : 1u << r; }        // 31 is XZR
-inline std::uint32_t gs(unsigned r) { return 1u << r; }                         // 31 is SP
+inline std::uint32_t gx(unsigned r) { return r == 31 ? 0u : 1u << r; } // 31 is XZR
+inline std::uint32_t gs(unsigned r) { return 1u << r; }                // 31 is SP
 inline std::uint32_t vx(unsigned r) { return 1u << r; }
 inline std::int32_t sext(std::uint32_t v, unsigned bits) {
     return static_cast<std::int32_t>(v << (32 - bits)) >> (32 - bits);
@@ -72,78 +72,96 @@ Info decode(std::uint32_t w, bool zero_mem) {
     auto transfer = [&](bool load, bool simd, unsigned rt) {
         if (simd) (load ? d.wv : d.rv) |= vx(rt);
         else if (load) d.wx |= gx(rt);
-        else { d.rx |= gx(rt); d.addr_x |= gx(rt); }
+        else {
+            d.rx |= gx(rt);
+            d.addr_x |= gx(rt);
+        }
     };
 
-    if ((w & 0x1F800000u) == 0x11000000u) {            // add/sub (immediate)
-        fg(0); fg(5);
+    if ((w & 0x1F800000u) == 0x11000000u) { // add/sub (immediate)
+        fg(0);
+        fg(5);
         const bool s = (w >> 29) & 1;
         alu(3);
         d.rx = gs(rn);
         d.wx = s ? gx(rd) : gs(rd);
         d.wf = s;
-    } else if ((w & 0x1F200000u) == 0x0B000000u) {     // add/sub (shifted register)
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x1F200000u) == 0x0B000000u) { // add/sub (shifted register)
+        fg(0);
+        fg(5);
+        fg(16);
         alu(3);
         d.rx = gx(rn) | gx(rm);
         d.wx = gx(rd);
         d.wf = (w >> 29) & 1;
         if ((w >> 10) & 63) d.late_x = gx(rm);
-    } else if ((w & 0x1FE00000u) == 0x0B200000u) {     // add/sub (extended register)
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x1FE00000u) == 0x0B200000u) { // add/sub (extended register)
+        fg(0);
+        fg(5);
+        fg(16);
         const bool s = (w >> 29) & 1;
         alu(3);
         d.rx = gs(rn) | gx(rm);
         d.wx = s ? gx(rd) : gs(rd);
         d.wf = s;
         d.late_x = gx(rm);
-    } else if ((w & 0x1FE0FC00u) == 0x1A000000u) {     // adc/sbc
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x1FE0FC00u) == 0x1A000000u) { // adc/sbc
+        fg(0);
+        fg(5);
+        fg(16);
         alu(3);
         d.rx = gx(rn) | gx(rm);
         d.rf = true;
         d.wx = gx(rd);
         d.wf = (w >> 29) & 1;
-    } else if ((w & 0x7FE00C10u) == 0x7A400800u) {     // conditional compare (immediate)
+    } else if ((w & 0x7FE00C10u) == 0x7A400800u) { // conditional compare (immediate)
         fg(5);
         alu(3);
         d.rx = gx(rn);
         d.rf = d.wf = true;
-    } else if ((w & 0x1F000000u) == 0x0A000000u) {     // logical (shifted register)
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x1F000000u) == 0x0A000000u) { // logical (shifted register)
+        fg(0);
+        fg(5);
+        fg(16);
         alu(3);
         d.rx = gx(rn) | gx(rm);
         d.wx = gx(rd);
         d.wf = ((w >> 29) & 3) == 3;
         if ((w >> 10) & 63) d.late_x = gx(rm);
-    } else if ((w & 0x1F800000u) == 0x12000000u) {     // logical (immediate)
-        fg(0); fg(5);
+    } else if ((w & 0x1F800000u) == 0x12000000u) { // logical (immediate)
+        fg(0);
+        fg(5);
         const bool s = ((w >> 29) & 3) == 3;
         alu(3);
         d.rx = gx(rn);
         d.wx = s ? gx(rd) : gs(rd);
         d.wf = s;
-    } else if ((w & 0x1F800000u) == 0x12800000u) {     // move wide
+    } else if ((w & 0x1F800000u) == 0x12800000u) { // move wide
         fg(0);
         const unsigned opc = (w >> 29) & 3;
         alu(3);
         if (opc == 3) d.rx = gx(rd);
         d.wx = gx(rd);
         if (opc == 1) d.barrier = true;
-    } else if ((w & 0x1F800000u) == 0x13000000u) {     // bitfield
-        fg(0); fg(5);
+    } else if ((w & 0x1F800000u) == 0x13000000u) { // bitfield
+        fg(0);
+        fg(5);
         const unsigned opc = (w >> 29) & 3;
         alu(2);
         d.rx = gx(rn) | (opc == 1 ? gx(rd) : 0u);
         d.wx = gx(rd);
         if (opc == 3) d.barrier = true;
-    } else if ((w & 0x1FA00000u) == 0x13800000u) {     // extract
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x1FA00000u) == 0x13800000u) { // extract
+        fg(0);
+        fg(5);
+        fg(16);
         alu(3);
         d.rx = gx(rn) | gx(rm);
         d.wx = gx(rd);
-    } else if ((w & 0x5FE00000u) == 0x1AC00000u) {     // data processing (2 source)
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x5FE00000u) == 0x1AC00000u) { // data processing (2 source)
+        fg(0);
+        fg(5);
+        fg(16);
         const unsigned op = (w >> 10) & 63;
         if (op == 2 || op == 3) {
             alu(4);
@@ -156,67 +174,91 @@ Info decode(std::uint32_t w, bool zero_mem) {
         }
         d.rx = gx(rn) | gx(rm);
         d.wx = gx(rd);
-    } else if ((w & 0x5FE00000u) == 0x5AC00000u) {     // data processing (1 source)
-        fg(0); fg(5);
+    } else if ((w & 0x5FE00000u) == 0x5AC00000u) { // data processing (1 source)
+        fg(0);
+        fg(5);
         alu(3);
         d.rx = gx(rn);
         d.wx = gx(rd);
         if ((w >> 16) & 31) d.barrier = true;
-    } else if ((w & 0x1F000000u) == 0x1B000000u) {     // data processing (3 source)
-        fg(0); fg(5); fg(16); fg(10);
+    } else if ((w & 0x1F000000u) == 0x1B000000u) { // data processing (3 source)
+        fg(0);
+        fg(5);
+        fg(16);
+        fg(10);
         alu(4);
         d.unit = U_MAC;
         d.rx = gx(rn) | gx(rm) | gx(ra);
         d.wx = gx(rd);
         d.late_x = gx(rn) | gx(rm);
-    } else if ((w & 0x3FE00800u) == 0x1A800000u) {     // conditional select
-        fg(0); fg(5); fg(16);
+    } else if ((w & 0x3FE00800u) == 0x1A800000u) { // conditional select
+        fg(0);
+        fg(5);
+        fg(16);
         alu(3);
         d.rx = gx(rn) | gx(rm);
         d.rf = true;
         d.wx = gx(rd);
-    } else if ((w & 0x3FE00410u) == 0x3A400000u) {     // conditional compare
+    } else if ((w & 0x3FE00410u) == 0x3A400000u) { // conditional compare
         fg(5);
         if (!((w >> 11) & 1)) fg(16);
         alu(3);
         d.rx = gx(rn) | (((w >> 11) & 1) ? 0u : gx(rm));
         d.rf = d.wf = true;
-    } else if ((w & 0x3B000000u) == 0x39000000u) {     // load/store (unsigned offset)
-        fsimd(0, (w >> 26) & 1); fg(5);
+    } else if ((w & 0x3B000000u) == 0x39000000u) { // load/store (unsigned offset)
+        fsimd(0, (w >> 26) & 1);
+        fg(5);
         const unsigned size = w >> 30, opc = (w >> 22) & 3;
         const bool simd = (w >> 26) & 1;
-        if (!simd && size == 3 && opc == 2) { d.barrier = true; return d; }
+        if (!simd && size == 3 && opc == 2) {
+            d.barrier = true;
+            return d;
+        }
         const bool load = opc != 0;
         const unsigned bytes = simd && opc >= 2 ? 16u : 1u << size;
         mem_base(load, rn, M_OTHER);
         transfer(load, simd, rd);
         d.off = static_cast<std::int32_t>(((w >> 10) & 0xFFF) * bytes);
         d.size = static_cast<std::int32_t>(bytes);
-    } else if ((w & 0x3B200C00u) == 0x38000000u) {     // load/store (unscaled offset)
-        fsimd(0, (w >> 26) & 1); fg(5);
+    } else if ((w & 0x3B200C00u) == 0x38000000u) { // load/store (unscaled offset)
+        fsimd(0, (w >> 26) & 1);
+        fg(5);
         const unsigned size = w >> 30, opc = (w >> 22) & 3;
         const bool simd = (w >> 26) & 1, load = opc != 0;
-        if (opc > 1) { d.barrier = true; return d; }
+        if (opc > 1) {
+            d.barrier = true;
+            return d;
+        }
         mem_base(load, rn, M_OTHER);
         transfer(load, simd, rd);
         d.off = sext((w >> 12) & 0x1FF, 9);
         d.size = 1 << size;
-    } else if ((w & 0x3B200C00u) == 0x38200800u) {     // load/store (register offset)
-        fsimd(0, (w >> 26) & 1); fg(5); fg(16);
+    } else if ((w & 0x3B200C00u) == 0x38200800u) { // load/store (register offset)
+        fsimd(0, (w >> 26) & 1);
+        fg(5);
+        fg(16);
         const unsigned opc = (w >> 22) & 3;
         const bool simd = (w >> 26) & 1;
         const bool load = opc != 0;
-        if (!simd && (w >> 30) == 3 && opc == 2) { d.barrier = true; return d; }
+        if (!simd && (w >> 30) == 3 && opc == 2) {
+            d.barrier = true;
+            return d;
+        }
         mem_base(load, rn, M_OTHER);
         if (d.cls != M_GUEST) d.cls = M_OTHER;
         d.rx |= gx(rm);
         d.addr_x |= gx(rm);
         transfer(load, simd, rd);
-    } else if ((w & 0x3A000000u) == 0x28000000u) {     // load/store pair
-        fsimd(0, (w >> 26) & 1); fsimd(10, (w >> 26) & 1); fg(5);
+    } else if ((w & 0x3A000000u) == 0x28000000u) { // load/store pair
+        fsimd(0, (w >> 26) & 1);
+        fsimd(10, (w >> 26) & 1);
+        fg(5);
         const unsigned opc = w >> 30, mode = (w >> 23) & 3, rt2 = (w >> 10) & 31;
         const bool simd = (w >> 26) & 1, load = (w >> 22) & 1;
-        if (mode == 0 || opc == 3) { d.barrier = true; return d; }
+        if (mode == 0 || opc == 3) {
+            d.barrier = true;
+            return d;
+        }
         const unsigned bytes = simd ? 4u << opc : opc == 2 ? 8u : 4u;
         mem_base(load, rn, M_OTHER);
         transfer(load, simd, rd);
@@ -229,7 +271,7 @@ Info decode(std::uint32_t w, bool zero_mem) {
         d.size = 2 * static_cast<std::int32_t>(bytes);
         d.slots = 2;
         d.busy = load ? 2 : 1;
-    } else if ((w & 0x3B000000u) == 0x18000000u) {     // load literal
+    } else if ((w & 0x3B000000u) == 0x18000000u) { // load literal
         fsimd(0, (w >> 26) & 1);
         const bool simd = (w >> 26) & 1;
         d.mem = 1;
@@ -237,28 +279,28 @@ Info decode(std::uint32_t w, bool zero_mem) {
         d.lat = 4;
         d.cls = M_LIT;
         transfer(true, simd, rd);
-        if (!simd && (w >> 30) == 3) d.barrier = true;   // prfm
+        if (!simd && (w >> 30) == 3) d.barrier = true; // prfm
     } else if ((w & 0x9F000000u) == 0x10000000u) {     // adr
         fg(0);
         alu(3);
         d.wx = gx(rd);
-    } else if ((w & 0x7C000000u) == 0x14000000u) {     // b, bl
+    } else if ((w & 0x7C000000u) == 0x14000000u) { // b, bl
         d.unit = U_BR;
         d.lat = 1;
         d.term = true;
         if (w >> 31) d.wx = gx(30);
-    } else if ((w & 0xFF000010u) == 0x54000000u) {     // b.cond
+    } else if ((w & 0xFF000010u) == 0x54000000u) { // b.cond
         d.unit = U_BR;
         d.lat = 1;
         d.term = true;
         d.rf = true;
-    } else if ((w & 0x7C000000u) == 0x34000000u) {     // cbz/cbnz, tbz/tbnz
+    } else if ((w & 0x7C000000u) == 0x34000000u) { // cbz/cbnz, tbz/tbnz
         fg(0);
         d.unit = U_BR;
         d.lat = 1;
         d.term = true;
         d.rx = gx(rd);
-    } else if ((w & 0xFE000000u) == 0xD6000000u) {     // br, blr, ret
+    } else if ((w & 0xFE000000u) == 0xD6000000u) { // br, blr, ret
         fg(5);
         d.unit = U_BR;
         d.lat = 1;
@@ -266,8 +308,10 @@ Info decode(std::uint32_t w, bool zero_mem) {
         d.rx = gx(rn);
         if (((w >> 21) & 15) == 1) d.wx = gx(30);
         if (((w >> 21) & 15) > 2) d.barrier = true;
-    } else if ((w & 0xFF200C00u) == 0x1E200800u) {     // FP data processing (2 source)
-        fsimd(0); fsimd(5); fsimd(16);
+    } else if ((w & 0xFF200C00u) == 0x1E200800u) { // FP data processing (2 source)
+        fsimd(0);
+        fsimd(5);
+        fsimd(16);
         const unsigned op = (w >> 12) & 15, type = (w >> 22) & 3;
         d.rv = vx(rn) | vx(rm);
         d.wv = vx(rd);
@@ -276,8 +320,9 @@ Info decode(std::uint32_t w, bool zero_mem) {
         else if (op == 1) fp(U_FPMDS, type ? 32 : 18, type ? 28 : 14);
         else if (op <= 7) fp(U_FPALU, 6);
         else d.barrier = true;
-    } else if ((w & 0xFF207C00u) == 0x1E204000u) {     // FP data processing (1 source)
-        fsimd(0); fsimd(5);
+    } else if ((w & 0xFF207C00u) == 0x1E204000u) { // FP data processing (1 source)
+        fsimd(0);
+        fsimd(5);
         const unsigned op = (w >> 15) & 63, type = (w >> 22) & 3;
         d.rv = vx(rn);
         d.wv = vx(rd);
@@ -285,52 +330,72 @@ Info decode(std::uint32_t w, bool zero_mem) {
         else if (op <= 15) fp(U_FPALU, 6);
         else d.barrier = true;
         if (type == 2) d.barrier = true;
-    } else if ((w & 0xFF000000u) == 0x1F000000u) {     // FP data processing (3 source)
-        fsimd(0); fsimd(5); fsimd(16); fsimd(10);
+    } else if ((w & 0xFF000000u) == 0x1F000000u) { // FP data processing (3 source)
+        fsimd(0);
+        fsimd(5);
+        fsimd(16);
+        fsimd(10);
         d.rv = vx(rn) | vx(rm) | vx(ra);
         d.wv = vx(rd);
         fp(U_FPMDS, 10);
         if (((w >> 22) & 3) > 1) d.barrier = true;
-    } else if ((w & 0xFF20FC07u) == 0x1E202000u) {     // FP compare
+    } else if ((w & 0xFF20FC07u) == 0x1E202000u) { // FP compare
         fsimd(5);
         if (!((w >> 3) & 1)) fsimd(16);
         d.rv = vx(rn) | (((w >> 3) & 1) ? 0u : vx(rm));
         d.wf = true;
         fp(U_FPALU, 6);
-    } else if ((w & 0xFF200C00u) == 0x1E200C00u) {     // FP conditional select
-        fsimd(0); fsimd(5); fsimd(16);
+    } else if ((w & 0xFF200C00u) == 0x1E200C00u) { // FP conditional select
+        fsimd(0);
+        fsimd(5);
+        fsimd(16);
         d.rv = vx(rn) | vx(rm);
         d.rf = true;
         d.wv = vx(rd);
         fp(U_FPALU, 6);
-    } else if ((w & 0xFF201FE0u) == 0x1E201000u) {     // FP immediate
+    } else if ((w & 0xFF201FE0u) == 0x1E201000u) { // FP immediate
         fsimd(0);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
-    } else if ((w & 0x7F20FC00u) == 0x1E200000u) {     // FP <-> integer conversion and moves
+    } else if ((w & 0x7F20FC00u) == 0x1E200000u) { // FP <-> integer conversion and moves
         const unsigned op = (w >> 16) & 7;
         const bool to_int = op == 0 || op == 1 || op == 4 || op == 5 || op == 6;
-        if (to_int) { d.rv = vx(rn); d.wx = gx(rd); fg(0); fsimd(5); }
-        else { d.rx = gx(rn); d.addr_x = gx(rn); d.wv = vx(rd); fsimd(0); fg(5); }
+        if (to_int) {
+            d.rv = vx(rn);
+            d.wx = gx(rd);
+            fg(0);
+            fsimd(5);
+        } else {
+            d.rx = gx(rn);
+            d.addr_x = gx(rn);
+            d.wv = vx(rd);
+            fsimd(0);
+            fg(5);
+        }
         fp(U_FPALU, 6);
         if (((w >> 22) & 3) > 1) d.barrier = true;
-    } else if ((w & 0x9F3E0C00u) == 0x0E200800u) {     // AdvSIMD two-register miscellaneous
-        fsimd(0); fsimd(5);
+    } else if ((w & 0x9F3E0C00u) == 0x0E200800u) { // AdvSIMD two-register miscellaneous
+        fsimd(0);
+        fsimd(5);
         d.rv = vx(rn) | (((w >> 30) & 1) ? vx(rd) : 0u);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
-    } else if ((w & 0xFFE0FC00u) == 0x4EC03800u) {     // ZIP1 (2D)
-        fsimd(0); fsimd(5); fsimd(16);
+    } else if ((w & 0xFFE0FC00u) == 0x4EC03800u) { // ZIP1 (2D)
+        fsimd(0);
+        fsimd(5);
+        fsimd(16);
         d.rv = vx(rn) | vx(rm);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
-    } else if ((w & 0xFFE08400u) == 0x6E000400u) {     // INS (element)
-        fsimd(0); fsimd(5);
+    } else if ((w & 0xFFE08400u) == 0x6E000400u) { // INS (element)
+        fsimd(0);
+        fsimd(5);
         d.rv = vx(rn) | vx(rd);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
-    } else if ((w & 0xBFE0FC00u) == 0x0E000400u || (w & 0xFFE0FC00u) == 0x5E000400u) {   // DUP (element)
-        fsimd(0); fsimd(5);
+    } else if ((w & 0xBFE0FC00u) == 0x0E000400u || (w & 0xFFE0FC00u) == 0x5E000400u) { // DUP (element)
+        fsimd(0);
+        fsimd(5);
         d.rv = vx(rn);
         d.wv = vx(rd);
         fp(U_FPALU, 6);
@@ -341,7 +406,10 @@ Info decode(std::uint32_t w, bool zero_mem) {
     return d;
 }
 
-void mark_ref(Info& c, std::uint8_t ref) { c.ref = ref; c.cls = M_GUEST; }
+void mark_ref(Info& c, std::uint8_t ref) {
+    c.ref = ref;
+    c.cls = M_GUEST;
+}
 void decode_again(Info& c, std::uint32_t w, bool zero_mem) {
     const std::uint8_t ref = c.ref;
     c = decode(w, zero_mem);
@@ -361,19 +429,26 @@ bool conflict(const Info& a, const Info& b) {
 struct State {
     std::array<int, kRegs> ready{};
     std::array<bool, kRegs> int_result{};
-    void clear() { ready.fill(0); int_result.fill(false); }
+    void clear() {
+        ready.fill(0);
+        int_result.fill(false);
+    }
 };
 
 template <typename F> void each_x(std::uint32_t m, F f) {
-    while (m) { unsigned r = static_cast<unsigned>(__builtin_ctz(m)); m &= m - 1; f(r); }
+    while (m) {
+        unsigned r = static_cast<unsigned>(__builtin_ctz(m));
+        m &= m - 1;
+        f(r);
+    }
 }
 
 int latency(const Info& p, const Info& c, unsigned reg) {
     int l = p.lat;
     if (reg < kV && p.int_result) {
         const std::uint32_t bit = 1u << reg;
-        if (c.addr_x & bit) {}
-        else if (c.late_x & bit) l -= 1;
+        if (c.addr_x & bit) {
+        } else if (c.late_x & bit) l -= 1;
         else if (c.alu_read) l -= 2;
     }
     return std::max(l, 1);
@@ -382,8 +457,8 @@ int incoming(const State& st, const Info& c, unsigned reg) {
     int t = st.ready[reg];
     if (reg < kV && st.int_result[reg]) {
         const std::uint32_t bit = 1u << reg;
-        if (c.addr_x & bit) {}
-        else if (c.late_x & bit) t -= 1;
+        if (c.addr_x & bit) {
+        } else if (c.late_x & bit) t -= 1;
         else if (c.alu_read) t -= 2;
     }
     return t;
@@ -409,7 +484,8 @@ public:
         for (const Edge& e : edges_) succ_[fill_[e.from]++] = {e.to, e.lat};
         for (std::size_t j = n; j-- > 0;) {
             int h = info[j].lat;
-            for (std::uint32_t q = first_[j]; q < first_[j + 1]; ++q) h = std::max(h, succ_[q].lat + height_[succ_[q].to]);
+            for (std::uint32_t q = first_[j]; q < first_[j + 1]; ++q)
+                h = std::max(h, succ_[q].lat + height_[succ_[q].to]);
             height_[j] = h;
         }
         select(info, order);
@@ -450,7 +526,9 @@ private:
                 const int base = c.ref & kHostRef ? last[c.base] : -1;
                 for (const Mem& m : mems_) {
                     const Info& o = info[m.at];
-                    if (o.ref == kHostRef && c.ref == kHostRef && o.base == c.base && m.base == base && (o.off + o.size <= c.off || c.off + c.size <= o.off)) continue;
+                    if (o.ref == kHostRef && c.ref == kHostRef && o.base == c.base && m.base == base &&
+                        (o.off + o.size <= c.off || c.off + c.size <= o.off))
+                        continue;
                     if (conflict(o, c)) edge(m.at, j, o.mem == 2 && c.mem == 1 ? 1 : 0);
                 }
                 mems_.push_back({j, base});
@@ -493,7 +571,8 @@ private:
                 const std::size_t j = avail[k];
                 const Info& c = info[j];
                 if (j == pinned && order.size() + 1 < n_) continue;
-                if (ready_[j] > cycle || c.slots > slots || used[c.unit] >= kUnitWidth[c.unit] || free_at[c.unit] > cycle)
+                if (ready_[j] > cycle || c.slots > slots || used[c.unit] >= kUnitWidth[c.unit] ||
+                    free_at[c.unit] > cycle)
                     continue;
                 best = j;
                 at = k;
@@ -503,7 +582,8 @@ private:
                 int next = cycle + 1;
                 int soonest = std::numeric_limits<int>::max();
                 for (std::size_t j : avail)
-                    if (j != pinned || order.size() + 1 == n_) soonest = std::min(soonest, std::max(ready_[j], free_at[info[j].unit]));
+                    if (j != pinned || order.size() + 1 == n_)
+                        soonest = std::min(soonest, std::max(ready_[j], free_at[info[j].unit]));
                 cycle = std::max(next, soonest);
                 slots = 2;
                 used.fill(0);
@@ -546,28 +626,35 @@ private:
     }
 
     std::size_t n_ = 0;
-    struct Edge { std::uint32_t from, to; int lat; };
-    struct Succ { std::uint32_t to; int lat; };
+    struct Edge {
+        std::uint32_t from, to;
+        int lat;
+    };
+    struct Succ {
+        std::uint32_t to;
+        int lat;
+    };
     std::vector<Edge> edges_;
     std::vector<Succ> succ_;
     std::vector<std::uint32_t> first_, fill_;
     std::vector<int> npred_, ready_, height_, issue_;
     std::array<std::vector<int>, kRegs> readers_;
     std::vector<unsigned> touched_;
-    struct Mem { std::size_t at; int base; };
+    struct Mem {
+        std::size_t at;
+        int base;
+    };
     std::vector<Mem> mems_;
     std::vector<std::size_t> avail_;
 };
 
 bool falls_through(std::uint32_t w) {
-    if ((w & 0xFC000000u) == 0x14000000u) return false;              // b
-    if ((w & 0xFF00001Fu) == 0x5400000Eu) return false;              // b.al
-    if ((w & 0xFE000000u) == 0xD6000000u && ((w >> 21) & 15) != 1) return false;   // br, ret
+    if ((w & 0xFC000000u) == 0x14000000u) return false;                          // b
+    if ((w & 0xFF00001Fu) == 0x5400000Eu) return false;                          // b.al
+    if ((w & 0xFE000000u) == 0xD6000000u && ((w >> 21) & 15) != 1) return false; // br, ret
     return true;
 }
-bool is_call(std::uint32_t w) {
-    return (w & 0xFC000000u) == 0x94000000u || (w & 0xFFFFFC1Fu) == 0xD63F0000u;
-}
+bool is_call(std::uint32_t w) { return (w & 0xFC000000u) == 0x94000000u || (w & 0xFFFFFC1Fu) == 0xD63F0000u; }
 
 // Bits 0-30 X0-X30, 32-63 V0-V31. SP and NZCV are never renamed.
 using Mask = std::uint64_t;
@@ -588,8 +675,8 @@ Mask live_before(std::uint32_t w, const Info& c, Mask after, bool has_target) {
     if (c.barrier) return kAll;
     if (is_call(w)) return (after & ~kCallClobbers & ~writes(c)) | kCallUses | reads(c);
     if ((w & 0xFE000000u) == 0xD6000000u) {
-        if (((w >> 21) & 15) == 2) return kExitUses | reads(c);   // ret
-        return kAll;                                               // br: tail jumps and tables
+        if (((w >> 21) & 15) == 2) return kExitUses | reads(c); // ret
+        return kAll;                                            // br: tail jumps and tables
     }
     if (c.term && !has_target) return (w & 0xFC000000u) == 0x14000000u ? kExitUses : kAll;
     return (after & ~writes(c)) | reads(c);
@@ -604,8 +691,8 @@ std::uint32_t rewrite(std::uint32_t w, const Info& c, unsigned from, unsigned to
     return w;
 }
 
-void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out, std::vector<Mask>& after,
-                  bool zero_mem) {
+void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_t n, Mask live_out,
+                  std::vector<Mask>& after, bool zero_mem) {
     Mask seen = 0;
     bool any = false;
     for (std::size_t j = 0; j < n && !any; ++j) {
@@ -648,12 +735,17 @@ void rename_block(std::uint32_t* code, Info* info, const int* target, std::size_
                 const unsigned t = static_cast<unsigned>(__builtin_ctzll(c));
                 c &= c - 1;
                 if (last_ref[t] >= last_ref[r]) continue;
-                if (best < 0) { best = static_cast<int>(t); continue; }
+                if (best < 0) {
+                    best = static_cast<int>(t);
+                    continue;
+                }
                 const bool tu = (used_after >> t) & 1, bu = (used_after >> best) & 1;
-                if (last_ref[t] < last_ref[best] || (last_ref[t] == last_ref[best] && !tu && bu)) best = static_cast<int>(t);
+                if (last_ref[t] < last_ref[best] || (last_ref[t] == last_ref[best] && !tu && bu))
+                    best = static_cast<int>(t);
             }
             if (best < 0) continue;
-            const unsigned from = simd ? r - 32 : r, to = simd ? static_cast<unsigned>(best) - 32 : static_cast<unsigned>(best);
+            const unsigned from = simd ? r - 32 : r,
+                           to = simd ? static_cast<unsigned>(best) - 32 : static_cast<unsigned>(best);
             const Mask nbit = 1ull << best;
             code[j] = rewrite(code[j], info[j], from, to, simd);
             decode_again(info[j], code[j], zero_mem);
@@ -675,9 +767,11 @@ struct Flow {
     std::vector<std::size_t> start;
     std::vector<std::uint32_t> block_of;
     std::vector<Mask> live_in, live_out;
-    Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end, const std::vector<bool>& leader, const std::vector<int>& target);
+    Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end,
+         const std::vector<bool>& leader, const std::vector<int>& target);
 };
-Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end, const std::vector<bool>& leader, const std::vector<int>& target) {
+Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info, std::size_t end,
+           const std::vector<bool>& leader, const std::vector<int>& target) {
     block_of.assign(end + 1, 0);
     for (std::size_t k = 0; k < end; ++k) {
         if (k == 0 || leader[k] || info[k - 1].term || info[k - 1].barrier || info[k].barrier) start.push_back(k);
@@ -706,7 +800,8 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
             const std::size_t last = start[b + 1] - 1;
             Mask out = 0;
             if ((!info[last].term || falls_through(code[last])) && start[b + 1] < end) out |= live_in[b + 1];
-            if (target[last] >= 0 && static_cast<std::size_t>(target[last]) < end) out |= live_in[block_of[static_cast<std::size_t>(target[last])]];
+            if (target[last] >= 0 && static_cast<std::size_t>(target[last]) < end)
+                out |= live_in[block_of[static_cast<std::size_t>(target[last])]];
             else if (target[last] >= 0) out = kAll;
             live_out[b] = out;
             const Mask live = (out & ~kill[b]) | gen[b];
@@ -719,11 +814,11 @@ Flow::Flow(const std::vector<std::uint32_t>& code, const std::vector<Info>& info
 }
 
 // MOV W and FMOV D clear the upper bits, so wider results don't qualify.
-bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::size_t start,
-               std::size_t k, Mask live, bool zero_mem) {
+bool fold_copy(std::vector<std::uint32_t>& code, std::vector<Info>& info, std::size_t start, std::size_t k, Mask live,
+               bool zero_mem) {
     const auto w = code[k];
-    const bool fp = (w & 0xFFFFFC00u) == 0x1E604000u;   // FMOV Dd, Dn
-    if (!fp && (w & 0xFFE0FFE0u) != 0x2A0003E0u) return false;   // MOV Wd, Wm
+    const bool fp = (w & 0xFFFFFC00u) == 0x1E604000u;          // FMOV Dd, Dn
+    if (!fp && (w & 0xFFE0FFE0u) != 0x2A0003E0u) return false; // MOV Wd, Wm
     const unsigned dst = w & 31, src = (w >> (fp ? 5 : 16)) & 31;
     if (!fp && (src >= 27 || dst >= 27)) return false;
     const Mask from = reads(info[k]), to = writes(info[k]);
@@ -775,13 +870,20 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
     auto length = [&](std::size_t k) -> std::size_t {
         if (zero_mem) return 1;
         const std::uint32_t t = code[k] & 31;
-        return k + 1 < end && !leader[k + 1] && (code[k + 1] & 0xBFC003FFu) == ((0x91400000u & 0xBFC00000u) | t << 5 | t) ? 2 : 1;
+        return k + 1 < end && !leader[k + 1] &&
+                       (code[k + 1] & 0xBFC003FFu) == ((0x91400000u & 0xBFC00000u) | t << 5 | t)
+                   ? 2
+                   : 1;
     };
-    struct Use { std::size_t at, last; };
+    struct Use {
+        std::size_t at, last;
+    };
     std::vector<Use> uses;
     for (std::size_t s = 0, e; s < end; s = e) {
         for (e = s + 1; e < end && !leader[e] && !info[e].barrier && !info[e - 1].barrier && !is_call(code[e - 1]) &&
-                        (!info[e - 1].term || falls_through(code[e - 1])); ++e) {}
+                        (!info[e - 1].term || falls_through(code[e - 1]));
+             ++e) {
+        }
         for (std::size_t j = s; j < e; ++j) {
             if (!base_add(j)) continue;
             const std::size_t len = length(j);
@@ -803,10 +905,9 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             uses.clear();
             if (t == src) continue;
             for (std::size_t k = j; k < e; ++k) {
-                const bool match = zero_mem
-                    ? (base_add(k) && code[k] == code[j])
-                    : (base_add(k) && (code[k] & 31) == t && ((code[k] >> 16) & 31) == src && length(k) == len &&
-                       (len == 1 || code[k + 1] == far));
+                const bool match = zero_mem ? (base_add(k) && code[k] == code[j])
+                                            : (base_add(k) && (code[k] & 31) == t && ((code[k] >> 16) & 31) == src &&
+                                               length(k) == len && (len == 1 || code[k + 1] == far));
                 if (match) {
                     const std::size_t last = last_use(k);
                     if (last == end) break;
@@ -828,7 +929,10 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
             for (std::size_t n = 0; n < uses.size(); ++n) {
                 for (std::size_t q = uses[n].at; q <= uses[n].last; ++q) {
                     const bool def = q < uses[n].at + len;
-                    if (def && n) { gone[q] = true; continue; }
+                    if (def && n) {
+                        gone[q] = true;
+                        continue;
+                    }
                     code[q] = rewrite(code[q], info[q], t, f, false);
                     info[q] = decode(code[q], zero_mem);
                 }
@@ -847,9 +951,9 @@ std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const s
     return moved;
 }
 
-std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end, const std::vector<bool>& leader,
-                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs,
-                                        bool zero_mem) {
+std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end,
+                                        const std::vector<bool>& leader, const std::vector<int>& target,
+                                        const std::vector<std::uint8_t>& refs, bool zero_mem) {
     std::vector<std::uint32_t> moved(end);
     for (std::size_t k = 0; k < end; ++k) moved[k] = static_cast<std::uint32_t>(k);
     std::vector<Info> info(end);

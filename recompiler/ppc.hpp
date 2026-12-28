@@ -36,7 +36,7 @@ enum class Op : std::uint16_t {
 #define GCR_ENUM(name) name,
     GCR_OPS(GCR_ENUM)
 #undef GCR_ENUM
-    count
+        count
 };
 
 const char* op_name(Op);

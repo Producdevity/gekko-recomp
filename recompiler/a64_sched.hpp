@@ -7,15 +7,15 @@
 namespace a64 {
 
 enum RefKind : std::uint8_t {
-    kHostRef = 1,      // through the host address of a guest base
-    kUnknownRef = 2,   // might be a hardware register: kept in order
+    kHostRef = 1,    // through the host address of a guest base
+    kUnknownRef = 2, // might be a hardware register: kept in order
 };
 
 // Returns each instruction's new position. leader[k]: branches or entries reach k. target[k]: -1 when outside the
 // function.
-std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end, const std::vector<bool>& leader,
-                                        const std::vector<int>& target, const std::vector<std::uint8_t>& refs,
-                                        bool zero_mem = false);
+std::vector<std::uint32_t> schedule_a53(std::vector<std::uint32_t>& code, std::size_t end,
+                                        const std::vector<bool>& leader, const std::vector<int>& target,
+                                        const std::vector<std::uint8_t>& refs, bool zero_mem = false);
 
 // Returns the new position of each instruction, and of the end.
 std::vector<std::uint32_t> compact_a53(std::vector<std::uint32_t>& code, const std::vector<bool>& leader,

@@ -37,7 +37,9 @@
 #include <cstdlib>
 #include <ctime>
 
-namespace gcrt { void heap_monitor(); }
+namespace gcrt {
+void heap_monitor();
+}
 
 static std::FILE* wav = nullptr;
 static unsigned wav_rate = 32000;
@@ -45,13 +47,20 @@ static std::uint64_t wav_frames = 0;
 
 static void close_wav() {
     if (wav) {
-        auto le32 = [](std::uint8_t* p, std::uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; };
-        std::uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0};
+        auto le32 = [](std::uint8_t* p, std::uint32_t v) {
+            p[0] = v;
+            p[1] = v >> 8;
+            p[2] = v >> 16;
+            p[3] = v >> 24;
+        };
+        std::uint8_t h[44] = {'R', 'I', 'F', 'F', 0,  0, 0, 0, 'W', 'A', 'V', 'E',
+                              'f', 'm', 't', ' ', 16, 0, 0, 0, 1,   0,   2,   0};
         std::uint32_t bytes = static_cast<std::uint32_t>(wav_frames * 4);
         le32(h + 4, 36 + bytes);
         le32(h + 24, wav_rate);
         le32(h + 28, wav_rate * 4);
-        h[32] = 4; h[34] = 16;
+        h[32] = 4;
+        h[34] = 16;
         std::memcpy(h + 36, "data", 4);
         le32(h + 40, bytes);
         std::fseek(wav, 0, SEEK_SET);
@@ -62,15 +71,18 @@ static void close_wav() {
 }
 
 #ifdef GCRT_TRANSLATED
-extern "C" { __attribute__((visibility("default"), used)) std::uint32_t* gc_block_log = nullptr; }
+extern "C" {
+__attribute__((visibility("default"), used)) std::uint32_t* gc_block_log = nullptr;
+}
 
 // Emptied at every field.
 static std::uint32_t* block_log = nullptr;
 static std::uint64_t dol_hash = 0;
-static std::unordered_map<std::uint64_t, std::uint64_t> block_steps;   // from << 32 | to
+static std::unordered_map<std::uint64_t, std::uint64_t> block_steps; // from << 32 | to
 
 static bool open_block_log() {
-    void* p = mmap(nullptr, std::size_t{1} << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    void* p =
+        mmap(nullptr, std::size_t{1} << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) return false;
     gc_block_log = block_log = static_cast<std::uint32_t*>(p);
     return true;
@@ -78,7 +90,8 @@ static bool open_block_log() {
 
 static void count_blocks(bool keep) {
     static std::uint32_t from = 0;
-    for (const std::uint32_t* p = block_log; keep && p != gc_block_log; from = *p++) ++block_steps[std::uint64_t{from} << 32 | *p];
+    for (const std::uint32_t* p = block_log; keep && p != gc_block_log; from = *p++)
+        ++block_steps[std::uint64_t{from} << 32 | *p];
     gc_block_log = block_log;
 }
 
@@ -88,7 +101,8 @@ static void write_blocks() {
     if (!f) return;
     std::fprintf(f, "dol %llx\n", (unsigned long long)dol_hash);
     for (const auto& [step, count] : block_steps)
-        std::fprintf(f, "%x %x %llu\n", static_cast<unsigned>(step >> 32), static_cast<unsigned>(step), (unsigned long long)count);
+        std::fprintf(f, "%x %x %llu\n", static_cast<unsigned>(step >> 32), static_cast<unsigned>(step),
+                     (unsigned long long)count);
     std::fclose(f);
 }
 #endif
@@ -192,12 +206,14 @@ int main(int argc, char** argv) {
         fields_seen.store(field, std::memory_order_relaxed);
         gcrt::heap_monitor();
 #ifdef GCRT_TRANSLATED
-        static const double count_from = std::getenv("GCRT_BLOCKS_FROM") ? std::atof(std::getenv("GCRT_BLOCKS_FROM")) : 0;
+        static const double count_from =
+            std::getenv("GCRT_BLOCKS_FROM") ? std::atof(std::getenv("GCRT_BLOCKS_FROM")) : 0;
         count_blocks(std::getenv("GCRT_BLOCKS") && (gcrt::now_ns() - boot_ns) / 1e9 >= count_from);
 #endif
         probe.retrace((gcrt::now_ns() - boot_ns) / 1e9, field);
         static const double slow_ms = std::getenv("GCRT_SLOW_MS") ? std::atof(std::getenv("GCRT_SLOW_MS")) : 0;
-        if (gcrt::virtual_time && slow_ms > 0) gcrt::advance_virtual_time(gcrt::now_ns() + static_cast<std::uint64_t>(slow_ms * 1e6));
+        if (gcrt::virtual_time && slow_ms > 0)
+            gcrt::advance_virtual_time(gcrt::now_ns() + static_cast<std::uint64_t>(slow_ms * 1e6));
         if (gcrt::virtual_time && gcrt::now_ns() - start >= static_cast<std::uint64_t>(seconds * 1e9)) {
             if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_report(30);
             if (const char* dump = std::getenv("GCRT_SAMPLE_DUMP")) gcrt::sampler_dump(dump);
@@ -216,40 +232,43 @@ int main(int argc, char** argv) {
             std::size_t stride = 0;
             gcrt::xfb_info(xfb, w, h, stride);
             std::printf("  xfb %dx%d stride %zu, ARAM size %08x\n", w, h, stride, gcrt::read32(0x800000D0));
-            std::printf("[%.1fs] fields %llu xfb %08x gx %llu bytes %llu draws %llu copies %llu done, cpu %.0f%%, fibers %llu\n",
-                        (now - start) / 1e9, (unsigned long long)field, xfb, (unsigned long long)s.bytes,
-                        (unsigned long long)s.draws, (unsigned long long)s.display_copies, (unsigned long long)s.draw_dones,
-                        100.0 * double(cpu - cpu_last) / CLOCKS_PER_SEC / ((now - last) / 1e9),
-                        (unsigned long long)gcrt::fiber_count());
+            std::printf(
+                "[%.1fs] fields %llu xfb %08x gx %llu bytes %llu draws %llu copies %llu done, cpu %.0f%%, fibers %llu\n",
+                (now - start) / 1e9, (unsigned long long)field, xfb, (unsigned long long)s.bytes,
+                (unsigned long long)s.draws, (unsigned long long)s.display_copies, (unsigned long long)s.draw_dones,
+                100.0 * double(cpu - cpu_last) / CLOCKS_PER_SEC / ((now - last) / 1e9),
+                (unsigned long long)gcrt::fiber_count());
             last = now;
             cpu_last = cpu;
         }
     };
-    if (!gcrt::virtual_time) std::thread([seconds] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long>(seconds * 1000)));
-        if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_report(30);
-        gcrt::dsp_finish();
-            finish();
-        gcrt::memory_cards_flush();
-        std::printf("headless: done after %.1f s\n", seconds);
-        std::fflush(nullptr);
-        std::_Exit(0);
-    }).detach();
-    if (gcrt::virtual_time) std::thread([] {
-        std::uint64_t seen = ~0ull;
-        for (;;) {
-            std::this_thread::sleep_for(std::chrono::seconds(10));
-            const std::uint64_t now = fields_seen.load(std::memory_order_relaxed);
-            if (now != seen) {
-                seen = now;
-                continue;
-            }
-            std::printf("headless: no field for 10 s of host time after field %llu\n", (unsigned long long)now);
+    if (!gcrt::virtual_time)
+        std::thread([seconds] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long>(seconds * 1000)));
             if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_report(30);
+            gcrt::dsp_finish();
+            finish();
+            gcrt::memory_cards_flush();
+            std::printf("headless: done after %.1f s\n", seconds);
             std::fflush(nullptr);
-            std::_Exit(2);
-        }
-    }).detach();
+            std::_Exit(0);
+        }).detach();
+    if (gcrt::virtual_time)
+        std::thread([] {
+            std::uint64_t seen = ~0ull;
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(10));
+                const std::uint64_t now = fields_seen.load(std::memory_order_relaxed);
+                if (now != seen) {
+                    seen = now;
+                    continue;
+                }
+                std::printf("headless: no field for 10 s of host time after field %llu\n", (unsigned long long)now);
+                if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_report(30);
+                std::fflush(nullptr);
+                std::_Exit(2);
+            }
+        }).detach();
     if (std::getenv("GCRT_SAMPLE")) gcrt::sampler_start(1000);
     if (const char* from = std::getenv("GCRT_SAMPLE_FROM")) {
         double at = std::atof(from);

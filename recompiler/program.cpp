@@ -14,7 +14,8 @@ namespace {
 
 void add_call_targets(const Image& image, std::vector<Function>& functions) {
     for (int round = 0; round < 4; ++round) {
-        std::sort(functions.begin(), functions.end(), [](const Function& a, const Function& b) { return a.start < b.start; });
+        std::sort(functions.begin(), functions.end(),
+                  [](const Function& a, const Function& b) { return a.start < b.start; });
         std::map<std::uint32_t, std::size_t> starts;
         for (std::size_t n = 0; n < functions.size(); ++n) starts[functions[n].start] = n;
         std::map<std::uint32_t, std::uint32_t> added;
@@ -69,26 +70,27 @@ bool is_spin_loop(const Image& image, std::uint32_t target, std::uint32_t branch
         Insn i{image.read32(a)};
         Op op = decode(i);
         switch (op) {
-        case Op::lwz: case Op::lhz: case Op::lha: case Op::lbz:
+        case Op::lwz:
+        case Op::lhz:
+        case Op::lha:
+        case Op::lbz:
             if (i.ra()) addressing |= 1u << i.ra();
             loaded |= 1u << i.rd();
             break;
-        case Op::cmpi: case Op::cmpli: case Op::cmp: case Op::cmpl:
-            break;
-        case Op::andi_rc: case Op::andis_rc:
-            loaded |= 1u << i.ra();
-            break;
-        case Op::rlwinm:
-            loaded |= 1u << i.ra();
-            break;
+        case Op::cmpi:
+        case Op::cmpli:
+        case Op::cmp:
+        case Op::cmpl: break;
+        case Op::andi_rc:
+        case Op::andis_rc: loaded |= 1u << i.ra(); break;
+        case Op::rlwinm: loaded |= 1u << i.ra(); break;
         case Op::bc:
             if (!(i.bo() & 4)) return false;
             break;
         case Op::b:
             if (i.lk()) return false;
             break;
-        default:
-            return false;
+        default: return false;
         }
     }
     return (loaded & addressing) == 0;

@@ -54,9 +54,10 @@ int main() {
     cp_pair(0x24, 0x00110000u - 32);
     cp_pair(0x34, 0x00100000u);
     cp_pair(0x38, 0x00100000u);
-    gcrt::write16(0xCC000002u, 0x11);   // GP read and link enabled
+    gcrt::write16(0xCC000002u, 0x11); // GP read and link enabled
 
-    for (std::uint32_t value : {0x43000000u, 0x49000000u, 0x4A077E7Fu, 0x4D000028u, 0x4E000100u, 0x53595000u, 0x54000015u})
+    for (std::uint32_t value :
+         {0x43000000u, 0x49000000u, 0x4A077E7Fu, 0x4D000028u, 0x4E000100u, 0x53595000u, 0x54000015u})
         bp(value);
 
     for (int i = 0; i < 7; ++i) display_copy();

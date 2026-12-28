@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Writes the layout file that places a game's hot code together (Layout in recompiler/a64_backend.hpp).
 
-  gcbe --disc GAME ... --blocks blocks.txt --out record.gcbe      (and the port's own options)
-  GCRT_VIRTUAL_TIME=1 GCBE_BLOB=record.gcbe GCRT_BLOCKS=run1.txt gc-headless-gcbe GAME SECONDS
-  layout.py blocks.txt run1.txt [run2.txt ...] > layout.list
+gcbe --disc GAME ... --blocks blocks.txt --out record.gcbe      (and the port's own options)
+GCRT_VIRTUAL_TIME=1 GCBE_BLOB=record.gcbe GCRT_BLOCKS=run1.txt gc-headless-gcbe GAME SECONDS
+layout.py blocks.txt run1.txt [run2.txt ...] > layout.list
 """
+
 import sys
 from bisect import bisect_right
 from collections import Counter, defaultdict

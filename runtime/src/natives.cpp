@@ -51,10 +51,18 @@ void sf(std::uint8_t* p, double v) {
     const std::uint32_t w = __builtin_bswap32(gc_f2u(static_cast<float>(v)));
     std::memcpy(p, &w, 4);
 }
-struct P { double ps0, ps1; };
+struct P {
+    double ps0, ps1;
+};
 P psq_l(const std::uint8_t* p) { return {lf(p), lf(p + 4)}; }
-void psq_st(std::uint8_t* p, P v) { sf(p, v.ps0); sf(p + 4, v.ps1); }
-void set_f(gc_ctx* c, unsigned n, P v) { c->f[n] = v.ps0; c->ps1[n] = v.ps1; }
+void psq_st(std::uint8_t* p, P v) {
+    sf(p, v.ps0);
+    sf(p + 4, v.ps1);
+}
+void set_f(gc_ctx* c, unsigned n, P v) {
+    c->f[n] = v.ps0;
+    c->ps1[n] = v.ps1;
+}
 std::uint8_t* vec(std::uint32_t ea) { return matrix(ea, 12); }
 double lfs(std::uint32_t ea) { return static_cast<double>(gc_u2f(gcrt::read32(ea))); }
 float32x2_t load2(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
@@ -81,7 +89,11 @@ constexpr std::uint32_t kFourOverPiM1 = 0x803E67C8u, kSinCosOnQuadrant = 0x803AB
 double madds(double a, double c, double b) { return gc_rs(std::fma(a, c, b)); }
 double poly(unsigned i) { return lfs(kSinCosPoly + 4 * i); }
 double quadrant(unsigned n, unsigned i) { return lfs(kSinCosOnQuadrant + 8 * n + 4 * i); }
-struct Reduced { double fraction, square; unsigned n; bool small; };
+struct Reduced {
+    double fraction, square;
+    unsigned n;
+    bool small;
+};
 // x minus the nearest multiple of pi/2, scaled to the polynomials' range, and its quadrant.
 Reduced trig_reduce(gc_ctx* c) {
     const float stored = static_cast<float>(c->f[1]);
@@ -129,7 +141,7 @@ void hle_cosf(gc_ctx* c) {
     set_f1(c, gc_rs(t * quadrant(r.n, 1)));
 }
 
-constexpr std::uint32_t kFloatNan = 0x80429BB8;   // __float_nan
+constexpr std::uint32_t kFloatNan = 0x80429BB8; // __float_nan
 constexpr std::uint32_t kEdom = 33;
 
 // MSL's e_sqrt.c rounds to nearest too.
@@ -155,9 +167,11 @@ void hle_PSMTXConcat(gc_ctx* c) {
     const std::uint8_t* a = matrix(c->r[3], 48);
     const std::uint8_t* b = matrix(c->r[4], 48);
     std::uint8_t* ab = matrix(c->r[5], 48);
-    const Pair a0 = load(a), a1 = load(a + 8), a2 = load(a + 16), a3 = load(a + 24), a4 = load(a + 32), a5 = load(a + 40);
-    const Pair b0 = load(b), b1 = load(b + 8), b2 = load(b + 16), b3 = load(b + 24), b4 = load(b + 32), b5 = load(b + 40);
-    const Pair unit = {0.0, 1.0};   // the SDK's Unit01
+    const Pair a0 = load(a), a1 = load(a + 8), a2 = load(a + 16), a3 = load(a + 24), a4 = load(a + 32),
+               a5 = load(a + 40);
+    const Pair b0 = load(b), b1 = load(b + 8), b2 = load(b + 16), b3 = load(b + 24), b4 = load(b + 32),
+               b5 = load(b + 40);
+    const Pair unit = {0.0, 1.0}; // the SDK's Unit01
     Pair r0 = muls<0>(b0, a0), r1 = muls<0>(b1, a0), r2 = muls<0>(b0, a2), r3 = muls<0>(b1, a2);
     r0 = madds<1>(b2, a0, r0);
     r2 = madds<1>(b2, a2, r2);
@@ -281,9 +295,22 @@ static void vec_mag(gc_ctx* c, std::uint32_t caller_sp, std::uint32_t lr) {
     if (!(x > lfs(c->r[2] - 16752))) return;
     const double half = gc_u2d(gc_ld64(gc_mem, c->r[2] - 16744)), three = gc_u2d(gc_ld64(gc_mem, c->r[2] - 16736));
     double e = 1.0 / std::sqrt(x), t;
-    t = e * e; e = half * e; t = x * t; t = three - t; e = e * t;
-    t = e * e; e = half * e; t = x * t; t = three - t; e = e * t;
-    t = e * e; e = half * e; t = x * t; t = three - t; t = e * t; t = x * t;
+    t = e * e;
+    e = half * e;
+    t = x * t;
+    t = three - t;
+    e = e * t;
+    t = e * e;
+    e = half * e;
+    t = x * t;
+    t = three - t;
+    e = e * t;
+    t = e * e;
+    e = half * e;
+    t = x * t;
+    t = three - t;
+    t = e * t;
+    t = x * t;
     c->f[1] = c->ps1[1] = rs1(t);
     c->f[2] = e;
     stf(sp + 12, static_cast<float>(c->f[1]));
@@ -488,17 +515,29 @@ void hle_FindEntryByKey(gc_ctx* c, std::uint32_t start) {
 
 namespace reverb {
 namespace {
-struct Span { std::uint32_t lo, hi; bool written; };
+struct Span {
+    std::uint32_t lo, hi;
+    bool written;
+};
 bool plain(const Span& s) { return s.hi > s.lo && !gc_is_io(s.lo) && (s.lo >> 27) == ((s.hi - 1) >> 27); }
-std::uint32_t word(const std::uint8_t* p) { std::uint32_t w; std::memcpy(&w, p, 4); return __builtin_bswap32(w); }
+std::uint32_t word(const std::uint8_t* p) {
+    std::uint32_t w;
+    std::memcpy(&w, p, 4);
+    return __builtin_bswap32(w);
+}
 float rd(const std::uint8_t* p) { return gc_u2f(word(p)); }
-void wrw(std::uint8_t* p, std::uint32_t v) { v = __builtin_bswap32(v); std::memcpy(p, &v, 4); }
+void wrw(std::uint8_t* p, std::uint32_t v) {
+    v = __builtin_bswap32(v);
+    std::memcpy(p, &v, 4);
+}
 void wrf(std::uint8_t* p, float v) { wrw(p, gc_f2u(v)); }
 struct Line {
     std::uint8_t* base;
     std::uint32_t at, length;
     std::uint8_t* here() const { return base + 4 * at; }
-    void step() { if (!(++at < length)) at = 0; }
+    void step() {
+        if (!(++at < length)) at = 0;
+    }
 };
 
 // The results of the last sample, which the guest leaves in its stack frame.
@@ -553,17 +592,24 @@ bool plan(Plan& p, std::uint32_t rv, std::uint32_t r2, const std::uint32_t aux_a
     };
     for (unsigned ch = 0; ch < 3; ++ch) {
         if (!line(p.early[ch], word(st + 4 * ch), 0, p.early_length)) return false;
-        if (p.predelay_length && !line(p.predelay[ch], word(st + 4 * ch + 44), word(st + 56), p.predelay_length)) return false;
+        if (p.predelay_length && !line(p.predelay[ch], word(st + 4 * ch + 44), word(st + 56), p.predelay_length))
+            return false;
         for (unsigned k = 0; k < 3; ++k)
-            if (!line(p.comb[ch][k], word(st + 12 * ch + 68 + 4 * k), word(st + 104 + 4 * k), word(st + 116 + 4 * k))) return false;
+            if (!line(p.comb[ch][k], word(st + 12 * ch + 68 + 4 * k), word(st + 104 + 4 * k), word(st + 116 + 4 * k)))
+                return false;
         for (unsigned k = 0; k < 2; ++k)
-            if (!line(p.allpass[ch][k], word(st + 8 * ch + 152 + 4 * k), word(st + 176 + 4 * k), word(st + 184 + 4 * k))) return false;
-        if (!line(p.final_[ch], word(st + 4 * ch + 200), word(st + 4 * ch + 212), word(st + 4 * ch + 224))) return false;
+            if (!line(p.allpass[ch][k], word(st + 8 * ch + 152 + 4 * k), word(st + 176 + 4 * k),
+                      word(st + 184 + 4 * k)))
+                return false;
+        if (!line(p.final_[ch], word(st + 4 * ch + 200), word(st + 4 * ch + 212), word(st + 4 * ch + 224)))
+            return false;
     }
     for (unsigned a = 0; a < p.n; ++a) {
         if (!plain(p.spans[a])) return false;
         for (unsigned b = a + 1; b < p.n; ++b)
-            if ((p.spans[a].written || p.spans[b].written) && p.spans[a].lo < p.spans[b].hi && p.spans[b].lo < p.spans[a].hi) return false;
+            if ((p.spans[a].written || p.spans[b].written) && p.spans[a].lo < p.spans[b].hi &&
+                p.spans[b].lo < p.spans[a].hi)
+                return false;
     }
     p.c32 = rd(st + 32);
     p.c36 = rd(st + 36);
@@ -583,7 +629,8 @@ bool plan(Plan& p, std::uint32_t rv, std::uint32_t r2, const std::uint32_t aux_a
 bool overlap(const Plan& a, const Plan& b) {
     for (unsigned i = 0; i < a.n; ++i)
         for (unsigned j = 0; j < b.n; ++j)
-            if ((a.spans[i].written || b.spans[j].written) && a.spans[i].lo < b.spans[j].hi && b.spans[j].lo < a.spans[i].hi)
+            if ((a.spans[i].written || b.spans[j].written) && a.spans[i].lo < b.spans[j].hi &&
+                b.spans[j].lo < a.spans[i].hi)
                 return true;
     return false;
 }
@@ -721,8 +768,11 @@ public:
             const char* e = std::getenv("GCRT_REVERB");
             const std::string v = e ? e : "";
             // GCRT_REVERB=sync|defer|async; deterministic runs default to the guest's order.
-            n->mode = v == "async" ? Mode::async : v == "defer" ? Mode::defer : v == "sync" ? Mode::sync
-                      : gcrt::dsp_renders_inline() ? Mode::sync : Mode::async;
+            n->mode = v == "async"                 ? Mode::async
+                      : v == "defer"               ? Mode::defer
+                      : v == "sync"                ? Mode::sync
+                      : gcrt::dsp_renders_inline() ? Mode::sync
+                                                   : Mode::async;
             return n;
         }();
         return *w;
@@ -763,7 +813,7 @@ public:
 private:
     std::mutex m_;
     std::condition_variable wake_, idle_;
-    std::deque<Plan> queue_;   // the front runs; push_back keeps references to it
+    std::deque<Plan> queue_; // the front runs; push_back keeps references to it
     std::thread thread_;
 
     void main() {
@@ -979,7 +1029,6 @@ void hle_AuxFxEnter(gc_ctx*, std::uint32_t start) {
         if (seen == base) return;
     }
 }
-
 }
 
 namespace gcrt {

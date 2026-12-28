@@ -8,6 +8,7 @@ Usage: python3 -I triage.py --bin BUILD_DIR --work DIR [--seconds N] DISC...
 Writes DIR/<disc>.gcbe, .log and -saves/, prints a Markdown table and saves it as DIR/triage.md.
 A Wii disc must be RVZ or WIA: an encrypted ISO is refused at translation.
 """
+
 import argparse
 import os
 import re
@@ -58,7 +59,7 @@ def classify(log, returncode, seconds, killed_after=None):
         elif m := UNMAPPED.search(fatal):
             stop = f"unhandled register {m.group(2)} ({m.group(1)})"
         elif fatal.startswith("GX stream:"):
-            stop = "GX error: " + fatal[len("GX stream:"):].strip().split("\n")[0]
+            stop = "GX error: " + fatal[len("GX stream:") :].strip().split("\n")[0]
         else:
             stop = "fatal: " + fatal
     elif stall:
@@ -75,8 +76,14 @@ def classify(log, returncode, seconds, killed_after=None):
         stop = "running"
     else:
         stop = f"exit {returncode}"
-    return {"game": game, "system": system, "stop": stop, "frames": frames, "last_frame": last_frame,
-            "dsp": "; ".join(dsp) or "not started"}
+    return {
+        "game": game,
+        "system": system,
+        "stop": stop,
+        "frames": frames,
+        "last_frame": last_frame,
+        "dsp": "; ".join(dsp) or "not started",
+    }
 
 
 def slug(path):
@@ -86,10 +93,21 @@ def slug(path):
 def triage(disc, args):
     name = slug(disc)
     blob = os.path.join(args.work, name + ".gcbe")
-    row = {"disc": os.path.basename(disc), "game": "?", "system": "?", "functions": "-", "stop": "", "frames": 0,
-           "last_frame": 0.0, "dsp": "-"}
-    t = subprocess.run([os.path.join(args.bin, "gcbe"), "--disc", disc, "--virtual-time", "--out", blob],
-                       capture_output=True, text=True)
+    row = {
+        "disc": os.path.basename(disc),
+        "game": "?",
+        "system": "?",
+        "functions": "-",
+        "stop": "",
+        "frames": 0,
+        "last_frame": 0.0,
+        "dsp": "-",
+    }
+    t = subprocess.run(
+        [os.path.join(args.bin, "gcbe"), "--disc", disc, "--virtual-time", "--out", blob],
+        capture_output=True,
+        text=True,
+    )
     if t.returncode != 0:
         row["stop"] = "translation: " + (t.stderr.strip().splitlines() or ["failed"])[-1]
         return row
@@ -100,9 +118,16 @@ def triage(disc, args):
     env = dict(os.environ, GCBE_BLOB=blob, GCRT_VIRTUAL_TIME="1", GCRT_SAVES=saves)
     killed_after = None
     try:
-        r = subprocess.run([os.path.join(args.bin, "gc-headless-gcbe"), disc, str(args.seconds)], cwd=args.work,
-                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                           timeout=args.timeout)
+        r = subprocess.run(
+            [os.path.join(args.bin, "gc-headless-gcbe"), disc, str(args.seconds)],
+            cwd=args.work,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            timeout=args.timeout,
+        )
         out, code = r.stdout, r.returncode
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -124,12 +149,16 @@ def main():
     args.timeout = args.timeout or args.seconds * 10 + 60
     args.bin, args.work = os.path.abspath(args.bin), os.path.abspath(args.work)
     os.makedirs(args.work, exist_ok=True)
-    lines = ["| Disc | Game | System | Functions | Stop | Frames | Last new frame | DSP microcode |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = [
+        "| Disc | Game | System | Functions | Stop | Frames | Last new frame | DSP microcode |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
     for disc in args.discs:
         r = triage(os.path.abspath(disc), args)
-        lines.append(f"| {r['disc']} | {r['game']} | {r['system']} | {r['functions']} | {r['stop']} | {r['frames']} | "
-                     f"{r['last_frame']:.0f} s | {r['dsp']} |")
+        lines.append(
+            f"| {r['disc']} | {r['game']} | {r['system']} | {r['functions']} | {r['stop']} | {r['frames']} | "
+            f"{r['last_frame']:.0f} s | {r['dsp']} |"
+        )
         print(lines[-1], file=sys.stderr)
     table = "\n".join(lines) + "\n"
     with open(os.path.join(args.work, "triage.md"), "w") as f:

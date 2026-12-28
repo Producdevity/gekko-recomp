@@ -15,9 +15,9 @@ struct Function {
     std::uint32_t start = 0, end = 0;
     std::string name;
     std::string hle;
-    std::string wrap;         // replaced by the runtime's wrap_<wrap>, which gets the original as a gc_func
-    bool exact = false;       // write back every written register at calls and returns
-    std::string entry;        // hle_<entry>(c, start) runs before the function's own code
+    std::string wrap;   // replaced by the runtime's wrap_<wrap>, which gets the original as a gc_func
+    bool exact = false; // write back every written register at calls and returns
+    std::string entry;  // hle_<entry>(c, start) runs before the function's own code
     bool hle_takes_start = false;
 };
 

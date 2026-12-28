@@ -17,16 +17,35 @@ public:
     virtual void draw(const starlet::gx::State&, const starlet::gx::Draw&, starlet::gx::MemoryReader&) = 0;
     virtual void display_copy(const starlet::gx::DisplayCopy&, std::uint32_t xfb) = 0;
     virtual void texture_copy(const starlet::gx::TextureCopy&, std::uint32_t address) = 0;
-    virtual std::uint32_t peek(bool depth, int x, int y) { (void)depth; (void)x; (void)y; return 0; }
+    virtual std::uint32_t peek(bool depth, int x, int y) {
+        (void)depth;
+        (void)x;
+        (void)y;
+        return 0;
+    }
     virtual int snapshot_efb() { return -1; }
-    virtual int snapshot_efb(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; return snapshot_efb(); }
+    virtual int snapshot_efb(int x, int y, int width, int height) {
+        (void)x;
+        (void)y;
+        (void)width;
+        (void)height;
+        return snapshot_efb();
+    }
     virtual void release_snapshot(int) {}
     virtual bool snapshot_ready(int) const { return false; }
     virtual bool peek_snapshot(int, bool, int, int, std::uint32_t&) const { return false; }
     virtual std::uint32_t peek_snapshot_wait(int, bool depth, int x, int y) { return peek(depth, x, y); }
     virtual void wait_snapshot(int index) { (void)peek_snapshot_wait(index, true, 0, 0); }
-    virtual bool resident_in(std::uint32_t physical, std::uint32_t size) const { (void)physical; (void)size; return false; }
-    virtual void before_dma(std::uint32_t physical, std::uint32_t size, bool write) { (void)physical; (void)size; (void)write; }
+    virtual bool resident_in(std::uint32_t physical, std::uint32_t size) const {
+        (void)physical;
+        (void)size;
+        return false;
+    }
+    virtual void before_dma(std::uint32_t physical, std::uint32_t size, bool write) {
+        (void)physical;
+        (void)size;
+        (void)write;
+    }
 };
 
 struct GxStats {

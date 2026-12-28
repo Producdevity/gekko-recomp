@@ -13,32 +13,98 @@ DSP = "DSP: microcode 64d75375 (6112 bytes at 0038f340, entry 0000): Jaudio (ear
 
 
 def seconds(*copies):
-    return "".join(f"[{n + 1}.0s] fields {60 * (n + 1)} xfb 00610880 gx 4096 bytes 300 draws {c} copies {2 * c + 7} done,"
-               f" cpu 1%,"
-                   f" fibers 4\n" for n, c in enumerate(copies))
+    return "".join(
+        f"[{n + 1}.0s] fields {60 * (n + 1)} xfb 00610880 gx 4096 bytes 300 draws {c} copies {2 * c + 7} done,"
+        f" cpu 1%,"
+        f" fibers 4\n"
+        for n, c in enumerate(copies)
+    )
 
 
 cases = [
-    (BOOT + DSP + seconds(10, 20, 30) + "headless: done after 3.0 s of guest time\n", 0, 3, None,
-     "running", 30, "64d75375 Jaudio (early)"),
-    (BOOT + seconds(10, 20) + seconds(*[20] * 10) + "headless: done after 12.0 s of guest time\n", 0, 12, None,
-     "running, no new frame after 2 s", 20, "not started"),
-    (BOOT + seconds(0, 0) + "headless: done after 2.0 s of guest time\n", 0, 2, None, "running, no frame", 0,
-     "not started"),
-    (BOOT + seconds(5) + "gcrt: fatal: call to 80123450: no recompiled function there (lr 80001234)\n", -6, 60, None,
-     "unknown address 80123450 (call, lr 80001234)", 5, "not started"),
-    (BOOT + "gcrt: fatal: indirect jump from 80010000 to 80020004: not a function start\n", -6, 60, None,
-     "unknown address 80020004 (jump from 80010000)", 0, "not started"),
-    (BOOT + "gcrt: fatal: 16-bit read of unmapped hardware address cc00a000\n", -6, 60, None,
-     "unhandled register cc00a000 (16-bit read)", 0, "not started"),
-    (BOOT + "gcrt: fatal: GX stream: unknown opcode 0x57 (chunk of 32 bytes, 64 bytes before)\n", -6, 60, None,
-     "GX error: unknown opcode 0x57 (chunk of 32 bytes, 64 bytes before)", 0, "not started"),
-    (BOOT + "gcrt: fatal: trap at 80001000 (lr 80002000 r3 00000000 r4 00000000)\n", -6, 60, None,
-     "fatal: trap at 80001000 (lr 80002000 r3 00000000 r4 00000000)", 0, "not started"),
+    (
+        BOOT + DSP + seconds(10, 20, 30) + "headless: done after 3.0 s of guest time\n",
+        0,
+        3,
+        None,
+        "running",
+        30,
+        "64d75375 Jaudio (early)",
+    ),
+    (
+        BOOT + seconds(10, 20) + seconds(*[20] * 10) + "headless: done after 12.0 s of guest time\n",
+        0,
+        12,
+        None,
+        "running, no new frame after 2 s",
+        20,
+        "not started",
+    ),
+    (
+        BOOT + seconds(0, 0) + "headless: done after 2.0 s of guest time\n",
+        0,
+        2,
+        None,
+        "running, no frame",
+        0,
+        "not started",
+    ),
+    (
+        BOOT + seconds(5) + "gcrt: fatal: call to 80123450: no recompiled function there (lr 80001234)\n",
+        -6,
+        60,
+        None,
+        "unknown address 80123450 (call, lr 80001234)",
+        5,
+        "not started",
+    ),
+    (
+        BOOT + "gcrt: fatal: indirect jump from 80010000 to 80020004: not a function start\n",
+        -6,
+        60,
+        None,
+        "unknown address 80020004 (jump from 80010000)",
+        0,
+        "not started",
+    ),
+    (
+        BOOT + "gcrt: fatal: 16-bit read of unmapped hardware address cc00a000\n",
+        -6,
+        60,
+        None,
+        "unhandled register cc00a000 (16-bit read)",
+        0,
+        "not started",
+    ),
+    (
+        BOOT + "gcrt: fatal: GX stream: unknown opcode 0x57 (chunk of 32 bytes, 64 bytes before)\n",
+        -6,
+        60,
+        None,
+        "GX error: unknown opcode 0x57 (chunk of 32 bytes, 64 bytes before)",
+        0,
+        "not started",
+    ),
+    (
+        BOOT + "gcrt: fatal: trap at 80001000 (lr 80002000 r3 00000000 r4 00000000)\n",
+        -6,
+        60,
+        None,
+        "fatal: trap at 80001000 (lr 80002000 r3 00000000 r4 00000000)",
+        0,
+        "not started",
+    ),
     (BOOT + seconds(1), -signal.SIGSEGV, 60, None, "crash: SIGSEGV", 1, "not started"),
     (BOOT, -signal.SIGKILL, 60, 660, "timeout: 660 s wall, guest time not finished", 0, "not started"),
-    (BOOT + seconds(3) + "headless: no field for 10 s of host time after field 180\n", 2, 60, None,
-     "stalled: no field for 10 s wall after field 180", 3, "not started"),
+    (
+        BOOT + seconds(3) + "headless: no field for 10 s of host time after field 180\n",
+        2,
+        60,
+        None,
+        "stalled: no field for 10 s wall after field 180",
+        3,
+        "not started",
+    ),
 ]
 wii_cases = [
     (WII + BOOT + seconds(4) + "headless: done after 1.0 s of guest time\n", "Wii IOS53"),

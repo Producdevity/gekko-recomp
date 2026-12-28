@@ -27,7 +27,7 @@ struct SerialInterface final : Device {
             unsigned chan = o / 12, reg = o % 12;
             if (reg == 0) return outbuf[chan];
             if (reg == 4) {
-                status &= ~(0x20000000u >> (8 * chan));   // reading clears RDST
+                status &= ~(0x20000000u >> (8 * chan)); // reading clears RDST
                 interrupts_changed();
                 return inbuf_h[chan];
             }
@@ -48,7 +48,10 @@ struct SerialInterface final : Device {
     void write32(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x80 && o < 0x100) {
             std::uint8_t* b = buffer + (o - 0x80);
-            b[0] = v >> 24; b[1] = v >> 16; b[2] = v >> 8; b[3] = v;
+            b[0] = v >> 24;
+            b[1] = v >> 16;
+            b[2] = v >> 8;
+            b[3] = v;
             return;
         }
         if (o < 0x30) {
@@ -95,18 +98,18 @@ struct SerialInterface final : Device {
             switch (buffer[0]) {
             case 0x00:
             case 0xFF:
-                reply[0] = 0x09; reply[1] = 0x00; reply[2] = 0x00;
+                reply[0] = 0x09;
+                reply[1] = 0x00;
+                reply[2] = 0x00;
                 break;
             case 0x41:
             case 0x42:
-                reply[0] = 0x00; reply[1] = 0x80;
+                reply[0] = 0x00;
+                reply[1] = 0x80;
                 reply[2] = reply[3] = reply[4] = reply[5] = 0x80;
                 break;
-            case 0x40:
-                fill(p, buffer[1], reply);
-                break;
-            default:
-                break;
+            case 0x40: fill(p, buffer[1], reply); break;
+            default: break;
             }
             std::memcpy(buffer, reply, in);
         }
@@ -116,15 +119,30 @@ struct SerialInterface final : Device {
 
     // mode, the poll command's second byte: how the C stick, the triggers and analog A and B share the last four bytes.
     static void fill(const PadState& p, std::uint8_t mode, std::uint8_t* b) {
-        const auto packed = [](std::uint8_t high, std::uint8_t low) { return static_cast<std::uint8_t>((high & 0xF0) | low >> 4); };
+        const auto packed = [](std::uint8_t high, std::uint8_t low) {
+            return static_cast<std::uint8_t>((high & 0xF0) | low >> 4);
+        };
         b[0] = static_cast<std::uint8_t>((p.buttons >> 8) & 0x1F);
         b[1] = static_cast<std::uint8_t>(0x80 | (p.buttons & 0x7F));
-        b[2] = p.stick_x; b[3] = p.stick_y;
-        b[4] = p.cstick_x; b[5] = p.cstick_y; b[6] = b[7] = 0;
+        b[2] = p.stick_x;
+        b[3] = p.stick_y;
+        b[4] = p.cstick_x;
+        b[5] = p.cstick_y;
+        b[6] = b[7] = 0;
         switch (mode & 7) {
-        case 1: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = p.trigger_l; b[6] = p.trigger_r; break;
-        case 2: b[4] = packed(p.cstick_x, p.cstick_y); b[5] = packed(p.trigger_l, p.trigger_r); break;
-        case 3: b[6] = p.trigger_l; b[7] = p.trigger_r; break;
+        case 1:
+            b[4] = packed(p.cstick_x, p.cstick_y);
+            b[5] = p.trigger_l;
+            b[6] = p.trigger_r;
+            break;
+        case 2:
+            b[4] = packed(p.cstick_x, p.cstick_y);
+            b[5] = packed(p.trigger_l, p.trigger_r);
+            break;
+        case 3:
+            b[6] = p.trigger_l;
+            b[7] = p.trigger_r;
+            break;
         case 4: break;
         default: b[6] = packed(p.trigger_l, p.trigger_r); break;
         }
@@ -142,8 +160,10 @@ struct SerialInterface final : Device {
             } else {
                 std::uint8_t b[8];
                 fill(p, static_cast<std::uint8_t>(outbuf[chan] >> 8), b);
-                inbuf_h[chan] = (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
-                inbuf_l[chan] = (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
+                inbuf_h[chan] =
+                    (std::uint32_t(b[0]) << 24) | (std::uint32_t(b[1]) << 16) | (std::uint32_t(b[2]) << 8) | b[3];
+                inbuf_l[chan] =
+                    (std::uint32_t(b[4]) << 24) | (std::uint32_t(b[5]) << 16) | (std::uint32_t(b[6]) << 8) | b[7];
             }
             status |= 0x20000000u >> (8 * chan);
         }

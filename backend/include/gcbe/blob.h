@@ -14,7 +14,7 @@ enum { GCBE_FLAG_VIRTUAL_TIME = 1u, GCBE_FLAG_DISCOVERED = 2u, GCBE_FLAG_ZERO_ME
 
 typedef struct gcbe_header {
     uint32_t magic, version, flags, translator;
-    uint64_t dol_hash;          /* FNV-1a of the DOL, the runtime's gc_dol_hash */
+    uint64_t dol_hash; /* FNV-1a of the DOL, the runtime's gc_dol_hash */
     uint8_t dol_sha1[20];
     uint32_t function_count, import_count, reloc_count, code_size;
     uint32_t functions_offset, imports_offset, relocs_offset, code_offset;

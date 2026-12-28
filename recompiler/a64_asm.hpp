@@ -72,9 +72,10 @@ public:
     void cmp_imm(unsigned rn, unsigned imm, bool x = false) { addsub_imm(x, true, true, ZR, rn, imm); }
     void cmn_imm(unsigned rn, unsigned imm, bool x = false) { addsub_imm(x, false, true, ZR, rn, imm); }
     // shift: 0 LSL, 1 LSR, 2 ASR
-    void addsub_reg(bool x, bool sub, bool flags, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0, unsigned amount = 0) {
-        emit((x ? 1u << 31 : 0) | (sub ? 1u << 30 : 0) | (flags ? 1u << 29 : 0) | 0x0B000000u | (shift << 22) | (rm << 16) |
-             (amount << 10) | (rn << 5) | rd);
+    void addsub_reg(bool x, bool sub, bool flags, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0,
+                    unsigned amount = 0) {
+        emit((x ? 1u << 31 : 0) | (sub ? 1u << 30 : 0) | (flags ? 1u << 29 : 0) | 0x0B000000u | (shift << 22) |
+             (rm << 16) | (amount << 10) | (rn << 5) | rd);
     }
     void add(unsigned rd, unsigned rn, unsigned rm, bool x = false) { addsub_reg(x, false, false, rd, rn, rm); }
     void adds(unsigned rd, unsigned rn, unsigned rm) { addsub_reg(false, false, true, rd, rn, rm); }
@@ -85,11 +86,16 @@ public:
     void negs(unsigned rd, unsigned rm) { addsub_reg(false, true, true, rd, ZR, rm); }
     void add_uxtw(unsigned xd, unsigned xn, unsigned wm) { emit(0x8B204000u | (wm << 16) | (xn << 5) | xd); }
     void cmp_sxtw(unsigned xn, unsigned wm) { emit(0xEB20C000u | (wm << 16) | (xn << 5) | ZR); }
-    void adc(unsigned rd, unsigned rn, unsigned rm, bool flags) { emit((flags ? 0x3A000000u : 0x1A000000u) | (rm << 16) | (rn << 5) | rd); }
-    void sbc(unsigned rd, unsigned rn, unsigned rm, bool flags) { emit((flags ? 0x7A000000u : 0x5A000000u) | (rm << 16) | (rn << 5) | rd); }
+    void adc(unsigned rd, unsigned rn, unsigned rm, bool flags) {
+        emit((flags ? 0x3A000000u : 0x1A000000u) | (rm << 16) | (rn << 5) | rd);
+    }
+    void sbc(unsigned rd, unsigned rn, unsigned rm, bool flags) {
+        emit((flags ? 0x7A000000u : 0x5A000000u) | (rm << 16) | (rn << 5) | rd);
+    }
 
     // opc: 0 AND, 1 ORR, 2 EOR, 3 ANDS; inv: BIC, ORN, EON, BICS
-    void logic_reg(bool x, unsigned opc, bool inv, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0, unsigned amount = 0) {
+    void logic_reg(bool x, unsigned opc, bool inv, unsigned rd, unsigned rn, unsigned rm, unsigned shift = 0,
+                   unsigned amount = 0) {
         emit((x ? 1u << 31 : 0) | (opc << 29) | 0x0A000000u | (shift << 22) | (inv ? 1u << 21 : 0) | (rm << 16) |
              (amount << 10) | (rn << 5) | rd);
     }
@@ -115,15 +121,33 @@ public:
         return true;
     }
 
-    void movz(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) { emit((x ? 0xD2800000u : 0x52800000u) | (hw << 21) | (imm16 << 5) | rd); }
-    void movn(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) { emit((x ? 0x92800000u : 0x12800000u) | (hw << 21) | (imm16 << 5) | rd); }
-    void movk(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) { emit((x ? 0xF2800000u : 0x72800000u) | (hw << 21) | (imm16 << 5) | rd); }
+    void movz(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) {
+        emit((x ? 0xD2800000u : 0x52800000u) | (hw << 21) | (imm16 << 5) | rd);
+    }
+    void movn(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) {
+        emit((x ? 0x92800000u : 0x12800000u) | (hw << 21) | (imm16 << 5) | rd);
+    }
+    void movk(unsigned rd, unsigned imm16, unsigned hw = 0, bool x = false) {
+        emit((x ? 0xF2800000u : 0x72800000u) | (hw << 21) | (imm16 << 5) | rd);
+    }
     void mov32(unsigned rd, std::uint32_t v) {
         std::uint32_t lo = v & 0xFFFF, hi = v >> 16;
-        if (hi == 0) { movz(rd, lo); return; }
-        if (lo == 0) { movz(rd, hi, 1); return; }
-        if (hi == 0xFFFF) { movn(rd, (~v) & 0xFFFF); return; }
-        if (lo == 0xFFFF) { movn(rd, (~v >> 16) & 0xFFFF, 1); return; }
+        if (hi == 0) {
+            movz(rd, lo);
+            return;
+        }
+        if (lo == 0) {
+            movz(rd, hi, 1);
+            return;
+        }
+        if (hi == 0xFFFF) {
+            movn(rd, (~v) & 0xFFFF);
+            return;
+        }
+        if (lo == 0xFFFF) {
+            movn(rd, (~v >> 16) & 0xFFFF, 1);
+            return;
+        }
         if (logic_imm(false, 1, rd, ZR, v)) return;
         movz(rd, lo);
         movk(rd, hi, 1);
@@ -143,9 +167,13 @@ public:
     void bfm_(unsigned opc, bool x, unsigned rd, unsigned rn, unsigned immr, unsigned imms) {
         emit((x ? 0x80400000u : 0) | (opc << 29) | 0x13000000u | (immr << 16) | (imms << 10) | (rn << 5) | rd);
     }
-    void sbfm(unsigned rd, unsigned rn, unsigned immr, unsigned imms, bool x = false) { bfm_(0, x, rd, rn, immr, imms); }
+    void sbfm(unsigned rd, unsigned rn, unsigned immr, unsigned imms, bool x = false) {
+        bfm_(0, x, rd, rn, immr, imms);
+    }
     void bfm(unsigned rd, unsigned rn, unsigned immr, unsigned imms) { bfm_(1, false, rd, rn, immr, imms); }
-    void ubfm(unsigned rd, unsigned rn, unsigned immr, unsigned imms, bool x = false) { bfm_(2, x, rd, rn, immr, imms); }
+    void ubfm(unsigned rd, unsigned rn, unsigned immr, unsigned imms, bool x = false) {
+        bfm_(2, x, rd, rn, immr, imms);
+    }
     void lsl_imm(unsigned rd, unsigned rn, unsigned s) { ubfm(rd, rn, (32 - s) & 31, 31 - s); }
     void lsr_imm(unsigned rd, unsigned rn, unsigned s, bool x = false) { ubfm(rd, rn, s, x ? 63 : 31, x); }
     void asr_imm(unsigned rd, unsigned rn, unsigned s) { sbfm(rd, rn, s, 31); }
@@ -174,13 +202,23 @@ public:
     void smull(unsigned xd, unsigned wn, unsigned wm) { emit(0x9B200000u | (wm << 16) | (ZR << 10) | (wn << 5) | xd); }
     void umull(unsigned xd, unsigned wn, unsigned wm) { emit(0x9BA00000u | (wm << 16) | (ZR << 10) | (wn << 5) | xd); }
 
-    void csel(unsigned rd, unsigned rn, unsigned rm, Cond c) { emit(0x1A800000u | (rm << 16) | (c << 12) | (rn << 5) | rd); }
-    void csinc(unsigned rd, unsigned rn, unsigned rm, Cond c) { emit(0x1A800400u | (rm << 16) | (c << 12) | (rn << 5) | rd); }
+    void csel(unsigned rd, unsigned rn, unsigned rm, Cond c) {
+        emit(0x1A800000u | (rm << 16) | (c << 12) | (rn << 5) | rd);
+    }
+    void csinc(unsigned rd, unsigned rn, unsigned rm, Cond c) {
+        emit(0x1A800400u | (rm << 16) | (c << 12) | (rn << 5) | rd);
+    }
     void cset(unsigned rd, Cond c) { csinc(rd, ZR, ZR, invert(c)); }
     void csetm(unsigned rd, Cond c) { emit(0x5A800000u | (ZR << 16) | (invert(c) << 12) | (ZR << 5) | rd); }
-    void ccmp_imm(unsigned rn, unsigned imm5, unsigned nzcv, Cond c) { emit(0x7A400800u | (imm5 << 16) | (c << 12) | (rn << 5) | nzcv); }
-    void ccmn_imm(unsigned rn, unsigned imm5, unsigned nzcv, Cond c) { emit(0x3A400800u | (imm5 << 16) | (c << 12) | (rn << 5) | nzcv); }
-    void ccmp(unsigned rn, unsigned rm, unsigned nzcv, Cond c) { emit(0x7A400000u | (rm << 16) | (c << 12) | (rn << 5) | nzcv); }
+    void ccmp_imm(unsigned rn, unsigned imm5, unsigned nzcv, Cond c) {
+        emit(0x7A400800u | (imm5 << 16) | (c << 12) | (rn << 5) | nzcv);
+    }
+    void ccmn_imm(unsigned rn, unsigned imm5, unsigned nzcv, Cond c) {
+        emit(0x3A400800u | (imm5 << 16) | (c << 12) | (rn << 5) | nzcv);
+    }
+    void ccmp(unsigned rn, unsigned rm, unsigned nzcv, Cond c) {
+        emit(0x7A400000u | (rm << 16) | (c << 12) | (rn << 5) | nzcv);
+    }
     void tst_imm(unsigned rn, std::uint32_t imm) {
         if (!logic_imm(false, 3, ZR, rn, imm)) std::abort();
     }
@@ -213,20 +251,30 @@ public:
              (rt2 << 10) | (rn << 5) | rt);
     }
     void ldrsw_lsl2(unsigned xt, unsigned xn, unsigned xm) { emit(0xB8A07800u | (xm << 16) | (xn << 5) | xt); }
-    void ldr_lit(unsigned xt, std::int32_t byte_offset) { emit(0x58000000u | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | xt); }
+    void ldr_lit(unsigned xt, std::int32_t byte_offset) {
+        emit(0x58000000u | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | xt);
+    }
     void adr(unsigned xd, std::int32_t byte_offset) {
         std::uint32_t imm = static_cast<std::uint32_t>(byte_offset) & 0x1FFFFF;
         emit(0x10000000u | ((imm & 3) << 29) | ((imm >> 2) << 5) | xd);
     }
 
-    void b(std::int32_t byte_offset) { emit(0x14000000u | (static_cast<std::uint32_t>(byte_offset >> 2) & 0x03FFFFFF)); }
-    void bl(std::int32_t byte_offset) { emit(0x94000000u | (static_cast<std::uint32_t>(byte_offset >> 2) & 0x03FFFFFF)); }
-    void bcond(Cond c, std::int32_t byte_offset) { emit(0x54000000u | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | c); }
+    void b(std::int32_t byte_offset) {
+        emit(0x14000000u | (static_cast<std::uint32_t>(byte_offset >> 2) & 0x03FFFFFF));
+    }
+    void bl(std::int32_t byte_offset) {
+        emit(0x94000000u | (static_cast<std::uint32_t>(byte_offset >> 2) & 0x03FFFFFF));
+    }
+    void bcond(Cond c, std::int32_t byte_offset) {
+        emit(0x54000000u | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | c);
+    }
     void cbz(unsigned rt, std::int32_t byte_offset, bool nz = false, bool x = false) {
-        emit((x ? 0xB4000000u : 0x34000000u) | (nz ? 1u << 24 : 0) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | rt);
+        emit((x ? 0xB4000000u : 0x34000000u) | (nz ? 1u << 24 : 0) |
+             ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x7FFFF) << 5) | rt);
     }
     void tbz(unsigned rt, unsigned bit, std::int32_t byte_offset, bool nz = false) {
-        emit(0x36000000u | (nz ? 1u << 24 : 0) | ((bit & 31) << 19) | ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x3FFF) << 5) | rt);
+        emit(0x36000000u | (nz ? 1u << 24 : 0) | ((bit & 31) << 19) |
+             ((static_cast<std::uint32_t>(byte_offset >> 2) & 0x3FFF) << 5) | rt);
     }
     void br(unsigned rn) { emit(0xD61F0000u | (rn << 5)); }
     void blr(unsigned rn) { emit(0xD63F0000u | (rn << 5)); }
@@ -246,15 +294,19 @@ public:
     void fp1(unsigned opc, unsigned dd, unsigned dn, bool single = false) {
         emit((single ? 0x1E204000u : 0x1E604000u) | (opc << 15) | (dn << 5) | dd);
     }
-    void fmov(unsigned d, unsigned n) { if (d != n) fp1(0, d, n); }
+    void fmov(unsigned d, unsigned n) {
+        if (d != n) fp1(0, d, n);
+    }
     void fabs(unsigned d, unsigned n) { fp1(1, d, n); }
     void fneg(unsigned d, unsigned n, bool single = false) { fp1(2, d, n, single); }
     void fsqrt(unsigned d, unsigned n) { fp1(3, d, n); }
-    void fmov_s(unsigned d, unsigned n) { if (d != n) fp1(0, d, n, true); }
+    void fmov_s(unsigned d, unsigned n) {
+        if (d != n) fp1(0, d, n, true);
+    }
     void fabs_s(unsigned d, unsigned n) { fp1(1, d, n, true); }
     void fneg_s(unsigned d, unsigned n) { fp1(2, d, n, true); }
-    void fcvt_sd(unsigned s, unsigned d) { emit(0x1E624000u | (d << 5) | s); }   // Sd <- Dn
-    void fcvt_ds(unsigned d, unsigned s) { emit(0x1E22C000u | (s << 5) | d); }   // Dd <- Sn
+    void fcvt_sd(unsigned s, unsigned d) { emit(0x1E624000u | (d << 5) | s); } // Sd <- Dn
+    void fcvt_ds(unsigned d, unsigned s) { emit(0x1E22C000u | (s << 5) | d); } // Dd <- Sn
     // FMADD a+n*m, FMSUB a-n*m, FNMADD -a-n*m, FNMSUB -a+n*m
     void fp3(unsigned o1, unsigned o0, unsigned d, unsigned n, unsigned m, unsigned a) {
         emit(0x1F400000u | (o1 << 21) | (m << 16) | (o0 << 15) | (a << 10) | (n << 5) | d);
@@ -268,7 +320,9 @@ public:
     void fcsel(unsigned d, unsigned n, unsigned m, Cond c) { emit(0x1E600C00u | (m << 16) | (c << 12) | (n << 5) | d); }
     void fcmp_s(unsigned n, unsigned m) { emit(0x1E202000u | (m << 16) | (n << 5)); }
     void fcmp_zero_s(unsigned n) { emit(0x1E202008u | (n << 5)); }
-    void fcsel_s(unsigned d, unsigned n, unsigned m, Cond c) { emit(0x1E200C00u | (m << 16) | (c << 12) | (n << 5) | d); }
+    void fcsel_s(unsigned d, unsigned n, unsigned m, Cond c) {
+        emit(0x1E200C00u | (m << 16) | (c << 12) | (n << 5) | d);
+    }
     void fmov_to_d(unsigned d, unsigned xn) { emit(0x9E670000u | (xn << 5) | d); }
     void fmov_from_d(unsigned xd, unsigned n) { emit(0x9E660000u | (n << 5) | xd); }
     void fmov_to_s(unsigned s, unsigned wn) { emit(0x1E270000u | (wn << 5) | s); }
@@ -279,11 +333,13 @@ public:
     void rev64_8b(unsigned d, unsigned n) { emit(0x0E200800u | (n << 5) | d); }
     void fcvtl_2d(unsigned d, unsigned n) { emit(0x0E617800u | (n << 5) | d); }
     void fcvtn_2s(unsigned d, unsigned n) { emit(0x0E616800u | (n << 5) | d); }
-    void dup_d1(unsigned d, unsigned n) { emit(0x5E180400u | (n << 5) | d); }   // Dd <- Vn.D[1]
+    void dup_d1(unsigned d, unsigned n) { emit(0x5E180400u | (n << 5) | d); } // Dd <- Vn.D[1]
     void zip1_2d(unsigned d, unsigned n, unsigned m) { emit(0x4EC03800u | (m << 16) | (n << 5) | d); }
-    void ins_d1(unsigned d, unsigned n) { emit(0x6E180400u | (n << 5) | d); }   // Vd.D[1] <- Vn.D[0]
+    void ins_d1(unsigned d, unsigned n) { emit(0x6E180400u | (n << 5) | d); } // Vd.D[1] <- Vn.D[0]
     void rev16_8b(unsigned d, unsigned n) { emit(0x0E201800u | (n << 5) | d); }
-    void fcvtz_2s(unsigned d, unsigned n, bool is_signed) { emit(0x0EA1B800u | (is_signed ? 0 : 1u << 29) | (n << 5) | d); }
+    void fcvtz_2s(unsigned d, unsigned n, bool is_signed) {
+        emit(0x0EA1B800u | (is_signed ? 0 : 1u << 29) | (n << 5) | d);
+    }
     // size: 0 to 8 bits, 1 to 16 bits
     void qxtn(unsigned d, unsigned n, unsigned size, bool is_signed) {
         emit(0x0E214800u | (is_signed ? 0 : 1u << 29) | (size << 22) | (n << 5) | d);

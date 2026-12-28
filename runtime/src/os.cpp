@@ -52,16 +52,16 @@ struct Resume {
     Fiber* fiber = nullptr;
     std::uint32_t token = 0;
     gc_jmp jb{};
-    gc_ctx* regs = nullptr;              // the call site's
-    bool armed = false;                  // set at the call site, taken by gcsetjmp
-    std::uint32_t jmp_lr = 0, jmp_sp = 0;   // what gcsetjmp stored in the buffer
+    gc_ctx* regs = nullptr;               // the call site's
+    bool armed = false;                   // set at the call site, taken by gcsetjmp
+    std::uint32_t jmp_lr = 0, jmp_sp = 0; // what gcsetjmp stored in the buffer
 };
 
 Fiber boot;
 Fiber* current = &boot;
-Fiber* left = nullptr;   // the fiber that last switched away
-std::unordered_map<std::uint32_t, Resume> resumes;    // by OSContext or jump buffer address
-std::unordered_map<std::uint32_t, Fiber*> homes;      // by the OSContext they started from
+Fiber* left = nullptr;                             // the fiber that last switched away
+std::unordered_map<std::uint32_t, Resume> resumes; // by OSContext or jump buffer address
+std::unordered_map<std::uint32_t, Fiber*> homes;   // by the OSContext they started from
 std::uint32_t next_token = 0;
 std::uint32_t next_fiber_id = 1;
 std::uint64_t fibers = 1;
@@ -157,8 +157,8 @@ Fiber* new_fiber() {
     mprotect(f->stack, 4096, PROT_NONE);
     auto* frame = reinterpret_cast<std::uint64_t*>(f->stack + kFiberStack - 160);
     std::memset(frame, 0, 160);
-    frame[0] = reinterpret_cast<std::uint64_t>(f);                       // x19
-    frame[11] = reinterpret_cast<std::uint64_t>(&gcrt_fiber_start);      // x30
+    frame[0] = reinterpret_cast<std::uint64_t>(f);                  // x19
+    frame[11] = reinterpret_cast<std::uint64_t>(&gcrt_fiber_start); // x30
     f->sp = frame;
     f->id = next_fiber_id++;
     ++fibers;
@@ -226,7 +226,9 @@ void load_context(std::uint32_t ctx) {
 
 __attribute__((noinline)) void deliver(gc_ctx* c, std::uint32_t exception) {
     std::uint32_t ctx = read32(kCurrentContext) | 0x80000000u;
-    if (ctx == 0x80000000u) fatal("exception %u with no current OSContext (PI cause %08x mask %08x, lr %08x)", exception, pi_cause(), pi_mask(), c->lr);
+    if (ctx == 0x80000000u)
+        fatal("exception %u with no current OSContext (PI cause %08x mask %08x, lr %08x)", exception, pi_cause(),
+              pi_mask(), c->lr);
     std::uint32_t handler = read32(kExceptionTable + exception * 4);
     if (!handler) fatal("exception %u with no handler", exception);
     save_registers(c, ctx);
@@ -350,7 +352,8 @@ std::string waiting_threads() {
     std::string key;
     char text[48];
     ot::each_waiting([&](std::uint32_t t) {
-        std::snprintf(text, sizeof text, "[p%d q%08x", static_cast<int>(read32(t + ot::kPriority)), read32(t + ot::kQueue));
+        std::snprintf(text, sizeof text, "[p%d q%08x", static_cast<int>(read32(t + ot::kPriority)),
+                      read32(t + ot::kQueue));
         key += text;
         for (int depth = 1; depth <= 4; ++depth) {
             const std::uint32_t lr = ot::return_address(t, depth);

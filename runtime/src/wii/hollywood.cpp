@@ -12,8 +12,15 @@ namespace gcrt::hollywood {
 namespace {
 
 enum : std::uint32_t {
-    HW_IPC_PPCMSG = 0x000, HW_IPC_PPCCTRL = 0x004, HW_IPC_ARMMSG = 0x008, HW_IPC_ARMCTRL = 0x00C, HW_TIMER = 0x010,
-    HW_PPCIRQFLAG = 0x030, HW_PPCIRQMASK = 0x034, HW_GPIOB_IN = 0x0C8, LT_CHIPREVID = 0x5A0,
+    HW_IPC_PPCMSG = 0x000,
+    HW_IPC_PPCCTRL = 0x004,
+    HW_IPC_ARMMSG = 0x008,
+    HW_IPC_ARMCTRL = 0x00C,
+    HW_TIMER = 0x010,
+    HW_PPCIRQFLAG = 0x030,
+    HW_PPCIRQMASK = 0x034,
+    HW_GPIOB_IN = 0x0C8,
+    LT_CHIPREVID = 0x5A0,
 };
 constexpr std::uint32_t X1 = 1, Y2 = 2, Y1 = 4, X2 = 8, IY1 = 0x10, IY2 = 0x20;
 constexpr std::uint32_t kIrqIpc = 1u << 30;
@@ -59,10 +66,10 @@ struct Hollywood final : Device {
         case HW_IPC_PPCCTRL: return ctrl;
         case HW_IPC_ARMMSG: return arm_msg;
         case HW_IPC_ARMCTRL: return 0;
-        case HW_TIMER: note_time_poll(); return static_cast<std::uint32_t>(now_ns() * 243 / 128000);   // 1.898 MHz
+        case HW_TIMER: note_time_poll(); return static_cast<std::uint32_t>(now_ns() * 243 / 128000); // 1.898 MHz
         case HW_PPCIRQFLAG: return irq_flags;
         case HW_PPCIRQMASK: return irq_mask;
-        case HW_GPIOB_IN: return regs[o / 4];   // zero: buttons released, I2C acknowledged
+        case HW_GPIOB_IN: return regs[o / 4]; // zero: buttons released, I2C acknowledged
         case LT_CHIPREVID: return 0xCAFE0011u;
         default:
             if (o >= sizeof regs) return 0;
@@ -89,7 +96,7 @@ struct Hollywood final : Device {
             ctrl &= ~(v & (Y1 | Y2));
             if (v & X1) {
                 const std::uint32_t request = ppc_msg;
-                ctrl |= Y2;   // acknowledged before IOS looks at it
+                ctrl |= Y2; // acknowledged before IOS looks at it
                 update();
                 starlet::ios::submit(request);
             }
@@ -97,12 +104,15 @@ struct Hollywood final : Device {
             update();
             if (!(ctrl & (Y1 | Y2))) schedule_send(kReplyGapNs);
             break;
-        case HW_PPCIRQFLAG:   // the IPC flag is a level: it comes back while Y1 or Y2 is pending
+        case HW_PPCIRQFLAG: // the IPC flag is a level: it comes back while Y1 or Y2 is pending
             irq_flags &= ~v;
             update();
             schedule_send(kReplyGapNs);
             break;
-        case HW_PPCIRQMASK: irq_mask = merge(irq_mask); interrupts_changed(); break;
+        case HW_PPCIRQMASK:
+            irq_mask = merge(irq_mask);
+            interrupts_changed();
+            break;
         default:
             if (o < sizeof regs) regs[o / 4] = merge(regs[o / 4]);
             if (verbosity > 1 && unknown_reported++ < 64) log("Hollywood: write %03x = %08x/%08x\n", o, v, mask);

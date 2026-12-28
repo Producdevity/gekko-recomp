@@ -10,7 +10,10 @@ using Bytes = std::vector<std::uint8_t>;
 using Words = std::vector<std::uint32_t>;
 
 inline void put32(Bytes& v, std::size_t at, std::uint32_t x) {
-    v[at] = x >> 24; v[at + 1] = x >> 16; v[at + 2] = x >> 8; v[at + 3] = x;
+    v[at] = x >> 24;
+    v[at + 1] = x >> 16;
+    v[at + 2] = x >> 8;
+    v[at + 3] = x;
 }
 
 inline Bytes image(std::uint32_t text, const Words& code, std::uint32_t data, const Bytes& data_bytes) {

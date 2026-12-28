@@ -12,7 +12,12 @@ int main() {
         return 1;
     }
     unsigned failures = 0;
-    const auto check = [&failures](bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what); ++failures; } };
+    const auto check = [&failures](bool ok, const char* what) {
+        if (!ok) {
+            std::printf("FAIL %s\n", what);
+            ++failures;
+        }
+    };
     gcrt::PadState p;
     script.apply(1.5, p);
     check(p.buttons == gcrt::PAD_A && p.stick_x == 28 && p.stick_y == 128 && p.cstick_x == 128 && p.cstick_y == 228,
@@ -28,7 +33,8 @@ int main() {
     pad.buttons = gcrt::PAD_A | gcrt::PAD_X | gcrt::PAD_START;
     pad.stick_x = 255;
     const gcrt::RemoteState up = gcrt::remote_from_pad(pad, gcrt::RemoteHold::upright);
-    check(up.connected && up.buttons == (gcrt::remote::kA | gcrt::remote::kOne | gcrt::remote::kPlus | gcrt::remote::kRight) &&
+    check(up.connected &&
+              up.buttons == (gcrt::remote::kA | gcrt::remote::kOne | gcrt::remote::kPlus | gcrt::remote::kRight) &&
               !up.shaking,
           "upright remote: A, X as 1, Start as +, stick right");
     const gcrt::RemoteState side = gcrt::remote_from_pad(pad, gcrt::RemoteHold::sideways);

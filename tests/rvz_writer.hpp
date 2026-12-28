@@ -139,14 +139,14 @@ inline bool from_iso(const std::vector<std::uint8_t>& iso, std::uint32_t chunk, 
                      const std::string& out, std::string& error) {
     std::vector<Group> groups;
     for (std::uint64_t start = 0; start < iso.size(); start += chunk)
-        groups.push_back(plain_group(iso.data() + start, std::size_t(std::min<std::uint64_t>(chunk, iso.size() - start)),
-                                     compression, level));
-    return write(out, iso.size(), iso.data(), chunk, single_raw_entry(iso.size(), groups.size()), groups, compression, level,
-                 error);
+        groups.push_back(plain_group(
+            iso.data() + start, std::size_t(std::min<std::uint64_t>(chunk, iso.size() - start)), compression, level));
+    return write(out, iso.size(), iso.data(), chunk, single_raw_entry(iso.size(), groups.size()), groups, compression,
+                 level, error);
 }
 
-inline bool from_iso_file(const std::string& path, std::uint32_t chunk, int compression, int level, const std::string& out,
-                          std::string& error) {
+inline bool from_iso_file(const std::string& path, std::uint32_t chunk, int compression, int level,
+                          const std::string& out, std::string& error) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) {
         error = "cannot read " + path;
@@ -191,8 +191,10 @@ inline bool recompress(const std::string& in, int level, const std::string& out,
         return false;
     }
     std::vector<std::uint8_t> raws(std::size_t(be32(d + 0xB4)) * 24), entries(std::size_t(be32(d + 0xC4)) * 12);
-    bool ok = !fseeko(f, off_t(be64(d + 0xB8)), SEEK_SET) && std::fread(raws.data(), 1, raws.size(), f) == raws.size() &&
-              !fseeko(f, off_t(be64(d + 0xC8)), SEEK_SET) && std::fread(entries.data(), 1, entries.size(), f) == entries.size();
+    bool ok = !fseeko(f, off_t(be64(d + 0xB8)), SEEK_SET) &&
+              std::fread(raws.data(), 1, raws.size(), f) == raws.size() &&
+              !fseeko(f, off_t(be64(d + 0xC8)), SEEK_SET) &&
+              std::fread(entries.data(), 1, entries.size(), f) == entries.size();
     std::vector<Group> groups(entries.size() / 12);
     for (std::size_t i = 0; ok && i < groups.size(); ++i) {
         const std::uint8_t* e = &entries[i * 12];

@@ -98,8 +98,9 @@ void merge_sites(Module& module, const std::vector<RelocSite>& extra) {
     auto& s = module.sites;
     s.insert(s.end(), extra.begin(), extra.end());
     std::stable_sort(s.begin(), s.end(), [](const RelocSite& a, const RelocSite& b) { return a.address < b.address; });
-    s.erase(std::unique(s.begin(), s.end(), [](const RelocSite& a, const RelocSite& b) { return a.address == b.address; }),
-            s.end());
+    s.erase(
+        std::unique(s.begin(), s.end(), [](const RelocSite& a, const RelocSite& b) { return a.address == b.address; }),
+        s.end());
 }
 
 std::vector<std::uint32_t> module_list(const GuestBytes& guest) {
@@ -305,7 +306,8 @@ void sync() {
 } // namespace
 
 void enable_module_translation(const std::string& dir) {
-    if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) gcrt::fatal("cannot create %s: %s", dir.c_str(), std::strerror(errno));
+    if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST)
+        gcrt::fatal("cannot create %s: %s", dir.c_str(), std::strerror(errno));
     cache_dir = dir;
     gcrt::set_module_sync(sync);
 }

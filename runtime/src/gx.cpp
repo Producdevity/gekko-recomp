@@ -22,7 +22,11 @@ namespace gcrt {
 namespace {
 
 enum : std::uint32_t {
-    CP_CONTROL = 0x02, CP_FIFO_BASE = 0x20, CP_FIFO_END = 0x24, CP_FIFO_DISTANCE = 0x30, CP_FIFO_WRITE = 0x34,
+    CP_CONTROL = 0x02,
+    CP_FIFO_BASE = 0x20,
+    CP_FIFO_END = 0x24,
+    CP_FIFO_DISTANCE = 0x30,
+    CP_FIFO_WRITE = 0x34,
     CP_FIFO_READ = 0x38,
 };
 constexpr std::uint16_t kReadEnable = 0x1, kGpLink = 0x10, kGpIdle = 0x0C;
@@ -33,23 +37,27 @@ GxSyncStats sync_stats;
 // Tokens whose interrupt handler has read the EFB; gx_token takes a snapshot for them. Set on the guest thread, read
 // on the GX thread.
 std::atomic<std::uint64_t> peek_tokens[1024];
-bool reads_efb(std::uint16_t token) { return peek_tokens[token >> 6].load(std::memory_order_relaxed) >> (token & 63) & 1; }
+bool reads_efb(std::uint16_t token) {
+    return peek_tokens[token >> 6].load(std::memory_order_relaxed) >> (token & 63) & 1;
+}
 // Per token, the EFB rectangle its handler read in its latest interrupt: bit 56 valid, then y1, x1, y0, x0 (10 bits
 // each, inclusive) above the token. Snapshots read back that rectangle widened by kRegionMargin; reads outside it
 // wait for the GX thread. GCRT_SNAPSHOT_FULL=1 reads back the whole EFB.
 constexpr int kRegionMargin = 32;
 std::atomic<std::uint64_t> peek_bounds[4096];
 void learn_bounds(std::uint16_t token, int x0, int y0, int x1, int y1) {
-    peek_bounds[token & 4095].store(1ull << 56 | std::uint64_t(y1) << 46 | std::uint64_t(x1) << 36 | std::uint64_t(y0) << 26 |
-                                        std::uint64_t(x0) << 16 | token,
+    peek_bounds[token & 4095].store(1ull << 56 | std::uint64_t(y1) << 46 | std::uint64_t(x1) << 36 |
+                                        std::uint64_t(y0) << 26 | std::uint64_t(x0) << 16 | token,
                                     std::memory_order_relaxed);
 }
 int token_snapshot(std::uint16_t token) {
     static const bool full = std::getenv("GCRT_SNAPSHOT_FULL") != nullptr;
     const std::uint64_t b = peek_bounds[token & 4095].load(std::memory_order_relaxed);
     if (full || !(b >> 56) || (b & 0xFFFF) != token) return backend->snapshot();
-    const int x0 = int(b >> 16 & 0x3FF), y0 = int(b >> 26 & 0x3FF), x1 = int(b >> 36 & 0x3FF), y1 = int(b >> 46 & 0x3FF);
-    return backend->snapshot(x0 - kRegionMargin, y0 - kRegionMargin, x1 - x0 + 1 + 2 * kRegionMargin, y1 - y0 + 1 + 2 * kRegionMargin);
+    const int x0 = int(b >> 16 & 0x3FF), y0 = int(b >> 26 & 0x3FF), x1 = int(b >> 36 & 0x3FF),
+              y1 = int(b >> 46 & 0x3FF);
+    return backend->snapshot(x0 - kRegionMargin, y0 - kRegionMargin, x1 - x0 + 1 + 2 * kRegionMargin,
+                             y1 - y0 + 1 + 2 * kRegionMargin);
 }
 std::vector<std::uint8_t> pending;
 // Small, so that the backend has nearly caught up when the guest waits for draw done (NSMBW World 1-1 on an H700:
@@ -62,9 +70,9 @@ std::uint32_t pending_end = 0;
 
 // GXDrawDone's wait ends at any finish interrupt. A console's GP raises the one before long before the game asks for the
 // next; the GX thread may not, so a finish waits while a later draw done is queued.
-std::uint64_t draw_dones = 0;     // handed over (guest thread)
-unsigned held_finishes = 0;       // guest thread
-unsigned finishes_read = 0;       // GX thread, in the current item
+std::uint64_t draw_dones = 0; // handed over (guest thread)
+unsigned held_finishes = 0;   // guest thread
+unsigned finishes_read = 0;   // GX thread, in the current item
 void finish_read(unsigned count, std::uint64_t draw_done);
 void on_guest(std::function<void()> change);
 
@@ -115,7 +123,9 @@ struct Worker {
                     gp_read.store(item.fifo_end, std::memory_order_release);
                 if (finishes_read || item.draw_dones != draw_dones_read) {
                     draw_dones_read = item.draw_dones;
-                    on_guest([count = std::exchange(finishes_read, 0), draw_dones_read] { finish_read(count, draw_dones_read); });
+                    on_guest([count = std::exchange(finishes_read, 0), draw_dones_read] {
+                        finish_read(count, draw_dones_read);
+                    });
                 }
                 {
                     std::lock_guard<std::mutex> lock(mutex);
@@ -209,9 +219,14 @@ struct PixelEngine final : Device {
     // What its handler has read so far (x0 > x1: nothing yet).
     int read_x0 = 1, read_y0 = 1, read_x1 = 0, read_y1 = 0;
     void note_read(int x, int y) {
-        if (read_x0 > read_x1) { read_x0 = read_x1 = x; read_y0 = read_y1 = y; }
-        read_x0 = std::min(read_x0, x); read_x1 = std::max(read_x1, x);
-        read_y0 = std::min(read_y0, y); read_y1 = std::max(read_y1, y);
+        if (read_x0 > read_x1) {
+            read_x0 = read_x1 = x;
+            read_y0 = read_y1 = y;
+        }
+        read_x0 = std::min(read_x0, x);
+        read_x1 = std::max(read_x1, x);
+        read_y0 = std::min(read_y0, y);
+        read_y1 = std::max(read_y1, y);
         learn_bounds(token, read_x0, read_y0, read_x1, read_y1);
     }
     void drop_snapshot() {
@@ -288,7 +303,8 @@ struct Pipe final : GatherPipe {
     std::uint8_t seam[8] = {};
 
     void set_cpu_fifo(std::uint32_t b, std::uint32_t e, std::uint32_t w) override {
-        if (verbosity > 3 && b != base) log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
+        if (verbosity > 3 && b != base)
+            log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
         if (tracing) trace('F', b, e, w, nullptr);
         base = b;
         end = e;
@@ -342,7 +358,6 @@ struct Pipe final : GatherPipe {
 };
 
 Pipe pipe;
-
 
 struct Efb final : EfbAccess {
     std::uint32_t read32(std::uint32_t a) override {
@@ -406,11 +421,14 @@ void gx_flush() {
     if (gc_gp.fill >= 32) gc_gather_burst();
     if (pending.empty()) return;
     // GCRT_GX_COST_NS: guest time charged per GX byte, to reproduce slow hosts.
-    static const std::uint64_t cost = std::getenv("GCRT_GX_COST_NS") ? std::strtoull(std::getenv("GCRT_GX_COST_NS"), nullptr, 10) : 0;
+    static const std::uint64_t cost =
+        std::getenv("GCRT_GX_COST_NS") ? std::strtoull(std::getenv("GCRT_GX_COST_NS"), nullptr, 10) : 0;
     if (cost) {
         std::uint64_t ns = cost * pending.size();
         if (virtual_time) advance_virtual_time(now_ns() + ns);
-        else for (std::uint64_t until = now_ns() + ns; now_ns() < until;) {}
+        else
+            for (std::uint64_t until = now_ns() + ns; now_ns() < until;) {
+            }
     }
     if (worker) {
         Worker::Item item;
@@ -562,7 +580,8 @@ void gx_token(std::uint16_t token, bool interrupt) {
             if (pe.snapshot >= 0) pe.drop_snapshot();
             pe.token = token;
             pe.snapshot = snapshot;
-            pe.read_x0 = 1; pe.read_x1 = 0;
+            pe.read_x0 = 1;
+            pe.read_x1 = 0;
             if (snapshot >= 0) ++sync_stats.snapshot_tokens;
             if (interrupt) {
                 pe.regs[5] |= PE_TOKEN;

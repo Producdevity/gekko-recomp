@@ -17,8 +17,15 @@ namespace sg = starlet::gx;
 GxStats stats;
 
 enum : std::uint32_t {
-    BP_PE_CONTROL = 0x43, BP_DRAW_DONE = 0x45, BP_TOKEN = 0x47, BP_TOKEN_INTERRUPT = 0x48, BP_COPY_SOURCE = 0x49,
-    BP_COPY_SIZE = 0x4A, BP_COPY_DESTINATION = 0x4B, BP_COPY_STRIDE = 0x4D, BP_COPY = 0x52,
+    BP_PE_CONTROL = 0x43,
+    BP_DRAW_DONE = 0x45,
+    BP_TOKEN = 0x47,
+    BP_TOKEN_INTERRUPT = 0x48,
+    BP_COPY_SOURCE = 0x49,
+    BP_COPY_SIZE = 0x4A,
+    BP_COPY_DESTINATION = 0x4B,
+    BP_COPY_STRIDE = 0x4D,
+    BP_COPY = 0x52,
 };
 constexpr std::uint32_t kCopyClear = 0x800, kCopyDisplay = 0x4000, kPixelFormatZ24 = 3;
 
@@ -101,23 +108,28 @@ struct Sink final : sg::CommandSink {
                 char key[160];
                 std::snprintf(key, sizeof key, "%08x image0 %06x mode0 %06x tlut %06x tev stages %u ind %06x", address,
                               state.bp(static_cast<std::uint8_t>(base + 8)), state.bp(static_cast<std::uint8_t>(base)),
-                              state.bp(static_cast<std::uint8_t>(base + 24)), (state.bp(0) >> 10 & 15) + 1, state.bp(0x27));
+                              state.bp(static_cast<std::uint8_t>(base + 24)), (state.bp(0) >> 10 & 15) + 1,
+                              state.bp(0x27));
                 if (!seen[key]++) {
                     log("gx: map %u samples copy %s\n", map, key);
                     std::string regs;
-                    for (unsigned r : {0x00u, 0x28u, 0x29u, 0x2au, 0xc0u, 0xc1u, 0xc2u, 0xc3u, 0xc4u, 0xc5u, 0xc6u, 0xc7u, 0xc8u, 0xc9u,
-                                       0xe0u, 0xe1u, 0xe2u, 0xe3u, 0xe4u, 0xe5u, 0xe6u, 0xe7u, 0xf3u, 0xf6u, 0xf7u, 0xf8u, 0xf9u,
-                                       0xfau, 0x41u, 0x40u, 0xe8u, 0xf1u, 0x10u, 0x11u, 0x12u, 0x13u}) {
+                    for (unsigned r :
+                         {0x00u, 0x28u, 0x29u, 0x2au, 0xc0u, 0xc1u, 0xc2u, 0xc3u, 0xc4u, 0xc5u, 0xc6u, 0xc7u,
+                          0xc8u, 0xc9u, 0xe0u, 0xe1u, 0xe2u, 0xe3u, 0xe4u, 0xe5u, 0xe6u, 0xe7u, 0xf3u, 0xf6u,
+                          0xf7u, 0xf8u, 0xf9u, 0xfau, 0x41u, 0x40u, 0xe8u, 0xf1u, 0x10u, 0x11u, 0x12u, 0x13u}) {
                         char b[20];
                         std::snprintf(b, sizeof b, " %02x=%06x", r, state.bp(static_cast<std::uint8_t>(r)));
                         regs += b;
                     }
                     log("  bp%s\n", regs.c_str());
                     for (unsigned m = 0; m < 4; ++m)
-                        log("  map %u: image0 %06x image3 %06x mode0 %06x tlut %06x; texgen %u: %08x post %08x mtx %u\n", m,
-                            state.bp(static_cast<std::uint8_t>(0x88 + m)), state.bp(static_cast<std::uint8_t>(0x94 + m)),
-                            state.bp(static_cast<std::uint8_t>(0x80 + m)), state.bp(static_cast<std::uint8_t>(0x98 + m)), m,
-                            state.xf(static_cast<std::uint16_t>(0x1040 + m)), state.xf(static_cast<std::uint16_t>(0x1050 + m)),
+                        log("  map %u: image0 %06x image3 %06x mode0 %06x tlut %06x; texgen %u: %08x post %08x mtx %u\n",
+                            m, state.bp(static_cast<std::uint8_t>(0x88 + m)),
+                            state.bp(static_cast<std::uint8_t>(0x94 + m)),
+                            state.bp(static_cast<std::uint8_t>(0x80 + m)),
+                            state.bp(static_cast<std::uint8_t>(0x98 + m)), m,
+                            state.xf(static_cast<std::uint16_t>(0x1040 + m)),
+                            state.xf(static_cast<std::uint16_t>(0x1050 + m)),
                             state.matrix_index(static_cast<std::uint8_t>(1 + m)));
                 }
             }
@@ -149,18 +161,16 @@ struct Sink final : sg::CommandSink {
             ++stats.tokens;
             gx_token(static_cast<std::uint16_t>(value), address == BP_TOKEN_INTERRUPT);
             break;
-        case BP_COPY:
-            copy(state, value);
-            break;
-        default:
-            break;
+        case BP_COPY: copy(state, value); break;
+        default: break;
         }
         return true;
     }
 
     void copy(const sg::State& state, std::uint32_t command) {
         bool clear = command & kCopyClear;
-        std::uint32_t source = (BP_COPY_SOURCE << 24) | state.bp(BP_COPY_SOURCE), size = (BP_COPY_SIZE << 24) | state.bp(BP_COPY_SIZE);
+        std::uint32_t source = (BP_COPY_SOURCE << 24) | state.bp(BP_COPY_SOURCE),
+                      size = (BP_COPY_SIZE << 24) | state.bp(BP_COPY_SIZE);
         std::uint32_t stride = (BP_COPY_STRIDE << 24) | (state.bp(BP_COPY_STRIDE) & 0x3FF);
         std::uint32_t destination = (state.bp(BP_COPY_DESTINATION) & 0x00FFFFFFu) << 5;
         if (command & kCopyDisplay) {
@@ -177,14 +187,15 @@ struct Sink final : sg::CommandSink {
             ++stats.texture_copies;
             // The SDK selects this pixel format only for depth copies.
             bool depth = (state.bp(BP_PE_CONTROL) & 7) == kPixelFormatZ24;
-            sg::TextureCopy plan = sg::plan_texture_copy(state, {source, size, stride, (BP_COPY << 24) | command, depth}, clear);
+            sg::TextureCopy plan =
+                sg::plan_texture_copy(state, {source, size, stride, (BP_COPY << 24) | command, depth}, clear);
             static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
             static std::map<std::uint64_t, unsigned> seen;
             if (log_copies) copy_targets[destination] = plan.format;
             if (log_copies && !seen[(std::uint64_t(destination) << 32) | command]++)
                 log("gx: texture copy to %08x format %u depth %d half %d rect %d,%d %dx%d stride %zu clear %d filter %d,%d,%d\n",
-                    destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height, plan.stride,
-                    clear, plan.filter[0], plan.filter[1], plan.filter[2]);
+                    destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height,
+                    plan.stride, clear, plan.filter[0], plan.filter[1], plan.filter[2]);
             if (renderer) renderer->texture_copy(plan, destination);
         }
     }
@@ -222,7 +233,8 @@ struct Backend final : GxBackend {
     }
     void feed(const std::uint8_t* bytes, std::size_t size) override {
         if (!decoder) make_decoder();
-        static std::FILE* const hashes = std::getenv("GCRT_GX_HASH") ? std::fopen(std::getenv("GCRT_GX_HASH"), "w") : nullptr;
+        static std::FILE* const hashes =
+            std::getenv("GCRT_GX_HASH") ? std::fopen(std::getenv("GCRT_GX_HASH"), "w") : nullptr;
         if (hashes) hash_stream(hashes, bytes, size);
         stats.bytes += size;
         static const bool fine = std::getenv("GCRT_GX_FINE") != nullptr;
@@ -242,8 +254,8 @@ struct Backend final : GxBackend {
                     if (const char* d = std::getenv("GCRT_GX_MEM")) {
                         std::uint32_t a = static_cast<std::uint32_t>(std::strtoul(d, nullptr, 16));
                         for (int i = 0; i < 0x80; i += 16)
-                            log("%08x: %08x %08x %08x %08x\n", a + i, read32(a + i), read32(a + i + 4), read32(a + i + 8),
-                                read32(a + i + 12));
+                            log("%08x: %08x %08x %08x %08x\n", a + i, read32(a + i), read32(a + i + 4),
+                                read32(a + i + 8), read32(a + i + 12));
                     }
                     gx_trace_dump();
                     log_guest_stack("GX stream");

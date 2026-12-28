@@ -32,7 +32,8 @@ void frame(double work_ms) {
     guest_waits(false);
     pass(deaf_ms);
     work_ms -= deaf_ms;
-    for (const std::uint64_t done = gcrt::now_ns() + static_cast<std::uint64_t>(work_ms * 1e6); gcrt::now_ns() < done; pass(0.05))
+    for (const std::uint64_t done = gcrt::now_ns() + static_cast<std::uint64_t>(work_ms * 1e6); gcrt::now_ns() < done;
+         pass(0.05))
         gcrt::run_due_events();
     guest_waits(true);
     for (const unsigned before = retraces; retraces == before; pass(0.05)) {
@@ -62,25 +63,28 @@ int main() {
     gcrt::write32(kFrames + 0x20, kFrames + 0x40);
     gcrt::write32(kFrames + 0x44, kWaitSite);
 
-    gcrt::vi_init([](std::uint32_t, std::uint64_t) {
-        ++retraces;
-        pass(hook_ms);
-    }, kWaitSite);
+    gcrt::vi_init(
+        [](std::uint32_t, std::uint64_t) {
+            ++retraces;
+            pass(hook_ms);
+        },
+        kWaitSite);
     const std::uint64_t start = gcrt::now_ns();
     gcrt::virtual_time = true;
     gcrt::advance_virtual_time(start);
     gcrt::write16(0xCC002030u, 0x1001);
     gcrt::write16(0xCC002034u, 0x1000 | 264);
 
-    const double light = pace({2}), late = pace({21}), mixed = pace({25, 5}), heavy = pace({29, 14}), slow = pace({40, 20}),
-                 hitch = pace({45, 5, 5, 5});
+    const double light = pace({2}), late = pace({21}), mixed = pace({25, 5}), heavy = pace({29, 14}),
+                 slow = pace({40, 20}), hitch = pace({45, 5, 5, 5});
     hook_ms = 4;
     const double hooked = pace({25, 1});
     hook_ms = 0;
     deaf_ms = 10;
     const double deaf = pace({25, 10});
     check(deaf > kField * 0.97 && deaf < kField * 1.07, "so is one noticed late", deaf);
-    check(hooked > kField * 0.97 && hooked < kField * 1.06, "a retrace that falls due during the last one's hook is kept", hooked);
+    check(hooked > kField * 0.97 && hooked < kField * 1.06,
+          "a retrace that falls due during the last one's hook is kept", hooked);
     check(light > kField * 0.97 && light < kField * 1.05, "light frames follow the display", light);
     check(late > 20.5 && late < 23, "late frames cost their overrun", late);
     check(mixed > kField * 0.97 && mixed < kField * 1.06, "a short frame makes up for a late one", mixed);

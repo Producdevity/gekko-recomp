@@ -43,12 +43,13 @@ bool load_layout(const std::string& path, const gcr::Program& program, Layout& l
         unsigned start = 0, from = 0, to = 0;
         char end;
         words >> word;
-        const auto known = std::sscanf(word.c_str(), "%x%c", &start, &end) == 1 ? program.by_start.find(start) : program.by_start.end();
+        const auto known = std::sscanf(word.c_str(), "%x%c", &start, &end) == 1 ? program.by_start.find(start)
+                                                                                : program.by_start.end();
         bool ok = known != program.by_start.end() && layout.unused.count(start) == 0;
         auto& ranges = layout.unused[start];
         while (ok && words >> word) {
-            ok = std::sscanf(word.c_str(), "%x-%x%c", &from, &to, &end) == 2 && from % 4 == 0 && to % 4 == 0 && start <= from &&
-                 from < to && to <= program.functions[known->second].end;
+            ok = std::sscanf(word.c_str(), "%x-%x%c", &from, &to, &end) == 2 && from % 4 == 0 && to % 4 == 0 &&
+                 start <= from && from < to && to <= program.functions[known->second].end;
             ranges.push_back({from, to});
         }
         if (!ok) {
@@ -70,7 +71,8 @@ bool translate_files(const Request& request, Stats& stats, const Progress& progr
     std::vector<gcr::FunctionSymbol> symbols;
     Options options = request.options;
     options.discovered = request.symbols.empty();
-    if (options.discovered) symbols = gcr::discovered_symbols(gcr::discover_functions(image, nullptr, request.module_entries));
+    if (options.discovered)
+        symbols = gcr::discovered_symbols(gcr::discover_functions(image, nullptr, request.module_entries));
     else if (!gcr::load_dtk_symbols(request.symbols, symbols, error)) return false;
     gcr::Config config;
     if (!request.config.empty() && !gcr::load_config(request.config, config, error)) return false;

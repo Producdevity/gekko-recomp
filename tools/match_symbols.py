@@ -8,6 +8,7 @@ taken only when the masked body is unique on both sides.
 Usage: python3 -I match_symbols.py TARGET.dol TARGET_SYMBOLS REF.dol REF_SYMBOLS > names.txt
 Output: "ADDR NAME" lines for target functions named fn_... in TARGET_SYMBOLS.
 """
+
 import re
 import struct
 import sys
@@ -20,16 +21,20 @@ def load_dol(path):
     d = open(path, "rb").read()
     secs = []
     for i in range(18):
-        o, a, s = (struct.unpack_from(">I", d, i * 4)[0], struct.unpack_from(">I", d, 0x48 + i * 4)[0],
-                   struct.unpack_from(">I", d, 0x90 + i * 4)[0])
+        o, a, s = (
+            struct.unpack_from(">I", d, i * 4)[0],
+            struct.unpack_from(">I", d, 0x48 + i * 4)[0],
+            struct.unpack_from(">I", d, 0x90 + i * 4)[0],
+        )
         if s:
             secs.append((a, s, o))
 
     def read(addr, n):
         for a, s, o in secs:
             if a <= addr and addr + n <= a + s:
-                return d[o + addr - a:o + addr - a + n]
+                return d[o + addr - a : o + addr - a + n]
         return None
+
     return read
 
 

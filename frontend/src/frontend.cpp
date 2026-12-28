@@ -95,7 +95,10 @@ void handle_quit() {
         const std::uint64_t start = now_ns();
         memory_cards_flush();
         log("quit: %s; memory cards saved in %.1f ms\n",
-            signal == SIGTERM ? "SIGTERM" : signal == SIGINT ? "SIGINT" : host::quit_requested() ? "quit requested" : "exit",
+            signal == SIGTERM        ? "SIGTERM"
+            : signal == SIGINT       ? "SIGINT"
+            : host::quit_requested() ? "quit requested"
+                                     : "exit",
             (now_ns() - start) / 1e6);
     });
 #ifdef GCRT_PROFILE_GENERATE
@@ -224,7 +227,8 @@ void frame(SDL_Window* window) {
     }
     if (save_pending.exchange(false)) {
         std::lock_guard<std::timed_mutex> lock(mutex);
-        if (ready && spo_config_dirty() && spo_config_save() != SPO_OK) log("Overlay: cannot save settings (error %d)\n", int(spo_last_error()));
+        if (ready && spo_config_dirty() && spo_config_save() != SPO_OK)
+            log("Overlay: cannot save settings (error %d)\n", int(spo_last_error()));
     }
 }
 
@@ -263,8 +267,10 @@ public:
                 state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
                 unsigned(d.layout.normal.mode), state.matrix_index(0));
             for (unsigned l = 0; l < 8; ++l)
-                log("  light %u: color %08x pos %08x %08x %08x\n", l, state.xf(static_cast<std::uint16_t>(0x603 + l * 16)),
-                    state.xf(static_cast<std::uint16_t>(0x60a + l * 16)), state.xf(static_cast<std::uint16_t>(0x60b + l * 16)),
+                log("  light %u: color %08x pos %08x %08x %08x\n", l,
+                    state.xf(static_cast<std::uint16_t>(0x603 + l * 16)),
+                    state.xf(static_cast<std::uint16_t>(0x60a + l * 16)),
+                    state.xf(static_cast<std::uint16_t>(0x60b + l * 16)),
                     state.xf(static_cast<std::uint16_t>(0x60c + l * 16)));
             for (unsigned map = 0; map < 8; ++map) {
                 unsigned base = (map < 4 ? 0x80 : 0xa0) + map % 4;
@@ -313,7 +319,9 @@ public:
         }
     }
     void wait_snapshot(int index) override { r_.wait_snapshot(index); }
-    bool resident_in(std::uint32_t physical, std::uint32_t size) const override { return r_.resident_in(phys(physical), size); }
+    bool resident_in(std::uint32_t physical, std::uint32_t size) const override {
+        return r_.resident_in(phys(physical), size);
+    }
     void before_dma(std::uint32_t physical, std::uint32_t size, bool write) override {
         if (write) r_.before_dma_write(phys(physical), size);
         else r_.before_dma_read(phys(physical), size);
@@ -351,8 +359,12 @@ public:
         return inner_->peek_snapshot_wait(index, depth, x, y);
     }
     void wait_snapshot(int index) override { inner_->wait_snapshot(index); }
-    bool resident_in(std::uint32_t physical, std::uint32_t size) const override { return inner_->resident_in(physical, size); }
-    void before_dma(std::uint32_t physical, std::uint32_t size, bool write) override { inner_->before_dma(physical, size, write); }
+    bool resident_in(std::uint32_t physical, std::uint32_t size) const override {
+        return inner_->resident_in(physical, size);
+    }
+    void before_dma(std::uint32_t physical, std::uint32_t size, bool write) override {
+        inner_->before_dma(physical, size, write);
+    }
 
 private:
     GxBackend* inner_;
@@ -449,8 +461,9 @@ struct Audio {
             if (now - silence.last > kSilenceOver) {
                 if (++window.silences <= kSilenceLines) {
                     log("audio: %.1f ms of silence at %.1f s: block %.1f ms late (%.1f ms after the last, %.1f ms of them running), longest wait %.1f ms (%s)\n",
-                        ms(silence.frames), (silence.first - opened) / 1e9, silence.late_ns / 1e6, silence.away_ns / 1e6, silence.cpu_ns / 1e6,
-                        silence.stall.ns / 1e6, silence.stall.what ? silence.stall.what : "none");
+                        ms(silence.frames), (silence.first - opened) / 1e9, silence.late_ns / 1e6,
+                        silence.away_ns / 1e6, silence.cpu_ns / 1e6, silence.stall.ns / 1e6,
+                        silence.stall.what ? silence.stall.what : "none");
                 }
                 silence = {};
             }
@@ -463,7 +476,8 @@ struct Audio {
         if (now - window.start < kWindow) return;
         log("audio: queue %.1f ms, lowest %.1f ms, clock %+d ppm, %u silences, device late %llu times (%.1f ms), %llu blocks refused in all\n",
             ms(double(window.level_sum) / window.pushes), ms(window.level_low), clock.correction_ppm, window.silences,
-            static_cast<unsigned long long>(stats.late_requests - window.late_requests_before), (stats.late_request_us - window.late_us_before) / 1e3,
+            static_cast<unsigned long long>(stats.late_requests - window.late_requests_before),
+            (stats.late_request_us - window.late_us_before) / 1e3,
             static_cast<unsigned long long>(stats.dropped_writes));
         window = {};
         window.start = now;
@@ -524,7 +538,8 @@ struct Pads {
     }
     // After SDL_Init, on the thread that pumps SDL's events.
     void open_controllers() {
-        if (!controllers) controllers = std::make_unique<starlet::host::Controllers>(1, [](const char* line) { log("%s\n", line); });
+        if (!controllers)
+            controllers = std::make_unique<starlet::host::Controllers>(1, [](const char* line) { log("%s\n", line); });
         controllers->update();
     }
     PadState sample() {
@@ -564,7 +579,7 @@ void write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba, i
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", width, height);
     std::vector<std::uint8_t> row(static_cast<std::size_t>(width) * 3);
-    for (int y = height - 1; y >= 0; --y) {   // readback rows run bottom to top
+    for (int y = height - 1; y >= 0; --y) { // readback rows run bottom to top
         const std::uint8_t* src = rgba.data() + static_cast<std::size_t>(y) * width * 4;
         for (int x = 0; x < width; ++x) {
             row[x * 3] = src[x * 4];
@@ -617,17 +632,19 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
             draw_progress(window, double(s.finished) / double(s.to_build));
             SDL_Delay(30);
         }
-        log("Prepared %zu shaders in %.1f s (%zu failed)\n", s.built + s.internal_built, (now_ns() - start) / 1e9, s.failed);
+        log("Prepared %zu shaders in %.1f s (%zu failed)\n", s.built + s.internal_built, (now_ns() - start) / 1e9,
+            s.failed);
     }
     renderer.build_programs_in_background();
 }
 
 // Empty when one is missing or unreadable: the game's thread then translates each module when it links it.
-std::vector<gcbe::PlacedModule> read_placed_modules(starlet::disc::GameVolume& volume, const std::vector<gcr::ModuleFile>& files,
-                                                    const GameInfo& game) {
+std::vector<gcbe::PlacedModule> read_placed_modules(starlet::disc::GameVolume& volume,
+                                                    const std::vector<gcr::ModuleFile>& files, const GameInfo& game) {
     std::vector<gcbe::PlacedModule> modules;
     for (const ModulePlace& place : game.modules) {
-        const auto file = std::find_if(files.begin(), files.end(), [&](const gcr::ModuleFile& f) { return f.path == place.file; });
+        const auto file =
+            std::find_if(files.begin(), files.end(), [&](const gcr::ModuleFile& f) { return f.path == place.file; });
         std::string error = "not on the disc";
         gcbe::PlacedModule module{{}, place.address, place.bss};
         if (file == files.end() || !gcr::read_module(volume, *file, module.rel, error)) {
@@ -696,10 +713,13 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
         std::thread worker([&] {
             ok = gcbe::translate_files(
                 request, stats,
-                [&](std::size_t done, std::size_t total) { progress = dol_share * double(done) / double(std::max<std::size_t>(1, total)); },
+                [&](std::size_t done, std::size_t total) {
+                    progress = dol_share * double(done) / double(std::max<std::size_t>(1, total));
+                },
                 failure);
             std::string problem;
-            if (ok && !gcbe::prepare_modules(modules, [&](double f) { progress = dol_share + (1 - dol_share) * f; }, problem))
+            if (ok &&
+                !gcbe::prepare_modules(modules, [&](double f) { progress = dol_share + (1 - dol_share) * f; }, problem))
                 log("%s: modules not prepared: %s\n", game.title, problem.c_str());
             finished = true;
         });
@@ -740,8 +760,10 @@ void raise_guest_priority() { setpriority(PRIO_PROCESS, static_cast<id_t>(syscal
 
 int run_frontend(const GameInfo& game, int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: %s DISC SAVES SHADER_CACHE [--seconds S] [--capture DIR] [--capture-every N] "
-                             "[--windowed] [--input SCRIPT] [--nav PLAN [--nav-record FILE]] [--profile]\n", argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s DISC SAVES SHADER_CACHE [--seconds S] [--capture DIR] [--capture-every N] "
+                     "[--windowed] [--input SCRIPT] [--nav PLAN [--nav-record FILE]] [--profile]\n",
+                     argv[0]);
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -750,9 +772,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     double seconds = 0;
     unsigned capture_every = 60;
     bool windowed = false, profile = false;
-    double profile_from = 0;   // seconds before sampling starts
-    bool profile_gx = false;   // sample the GX thread instead of the guest
-    bool profile_gl = false;   // sample Starlet's GL submission thread
+    double profile_from = 0; // seconds before sampling starts
+    bool profile_gx = false; // sample the GX thread instead of the guest
+    bool profile_gl = false; // sample Starlet's GL submission thread
     bool no_draw = false;
     unsigned draw_rate = game.draw_rate;
     Pads pads;
@@ -765,10 +787,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
         else if (a == "--windowed") windowed = true;
         else if (a == "--profile") profile = true;
-        else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
-        else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-        else if (a == "--profile-gl") { profile = true; profile_gl = true; }
-        else if (a == "--input") {
+        else if (a == "--profile-from") {
+            profile = true;
+            profile_from = std::atof(value().c_str());
+        } else if (a == "--profile-gx") {
+            profile = true;
+            profile_gx = true;
+        } else if (a == "--profile-gl") {
+            profile = true;
+            profile_gl = true;
+        } else if (a == "--input") {
             std::string error;
             if (!pads.script.parse(value(), error)) fatal("%s", error.c_str());
         } else if (a == "--env") {
@@ -836,14 +864,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     limits.direct.snapshot_scale = 1;
     limits.direct.program_cache = cache;
     limits.direct.program_lists = {cache + "/programs.list"};
-    if (const std::string shipped = shipped_file("programs.list"); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
+    if (const std::string shipped = shipped_file("programs.list"); !shipped.empty())
+        limits.direct.program_lists.push_back(shipped);
     static sg::GlesRenderer renderer(limits);
     // Read back on the GL thread, before the image is swapped out.
     static std::mutex capture_mutex;
     static std::string capture_path;
     renderer.set_swap([&display, &game] {
 #ifdef PORT_HAS_OVERLAY
-        overlay::init(game.title, game.overlay_ready);   // for GCRT_GL_INLINE, where no submission thread bound the context
+        overlay::init(game.title,
+                      game.overlay_ready); // for GCRT_GL_INLINE, where no submission thread bound the context
         overlay::frame(display.window);
 #endif
         std::string path;
@@ -878,7 +908,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     static TimedBackend backend(starlet_backend(&adapter, gx));
     // GCRT_GX_INLINE=1 decodes on the guest thread, GCRT_GL_INLINE=1 makes the GL calls there or on the GX thread.
     const bool gx_thread = !std::getenv("GCRT_GX_INLINE");
-    const bool present_thread = game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
+    const bool present_thread =
+        game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
     const SDL_GLContext presenter = present_thread ? display.presenter() : nullptr;
     SDL_Window* const gl_window = presenter ? nullptr : display.window;
     auto submission = [&display, &game, gl_window, presenter] {
@@ -886,7 +917,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         if (presenter)
             renderer.start_presentation([&display, presenter] { SDL_GL_MakeCurrent(display.window, presenter); },
                                         [&display] { SDL_GL_MakeCurrent(display.window, nullptr); });
-        renderer.start_submission([] {}, [&display, &game, gl_window, presenter] {
+        renderer.start_submission([] {},
+                                  [&display, &game, gl_window, presenter] {
                                       SDL_GL_MakeCurrent(gl_window, display.gl);
 #ifdef PORT_HAS_OVERLAY
                                       if (!presenter) overlay::init(game.title, game.overlay_ready);
@@ -919,11 +951,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     options.retrace_wait = game.retrace_wait;
     options.gx = &backend;
     options.gx_thread = gx_thread;
-    options.audio = [](const std::int16_t* s, std::size_t frames, unsigned rate) { return audio.push(s, frames, rate); };
+    options.audio = [](const std::int16_t* s, std::size_t frames, unsigned rate) {
+        return audio.push(s, frames, rate);
+    };
     options.pads = [&pads](int port) { return pads.read(port); };
 
     struct Stats {
-        std::uint64_t wall = now_ns(), cpu = thread_cpu_ns(), gx = 0, copies = 0, drawn = 0, fields = 0, process = process_cpu_ns();
+        std::uint64_t wall = now_ns(), cpu = thread_cpu_ns(), gx = 0, copies = 0, drawn = 0, fields = 0,
+                      process = process_cpu_ns();
         IdleTime idle = idle_time();
         std::uint64_t gl = gl_cpu_ns();
         sg::GlesStats gles;
@@ -933,8 +968,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     };
     static Stats stats;
     static bool sampling = false;
-    options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx, profile_gl](std::uint32_t xfb,
-                                                                                                           std::uint64_t field) {
+    options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx,
+                       profile_gl](std::uint32_t xfb, std::uint64_t field) {
         if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
             // The sampler follows the thread that starts it.
             if (profile_gl && gl_known) sampler_start_thread(gl_pthread, 1000);
@@ -966,8 +1001,11 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             int w = 0, h = 0;
             std::size_t stride = 0;
             if (xfb_info(xfb, w, h, stride)) {
-                sg::FramebufferView view{{phys(xfb), (static_cast<std::size_t>(h) - 1) * stride + static_cast<std::size_t>(w) * 2},
-                                         static_cast<unsigned>(w), static_cast<unsigned>(h), stride};
+                sg::FramebufferView view{
+                    {phys(xfb), (static_cast<std::size_t>(h) - 1) * stride + static_cast<std::size_t>(w) * 2},
+                    static_cast<unsigned>(w),
+                    static_cast<unsigned>(h),
+                    stride};
                 renderer.present_framebuffer(view, dw, dh);
             } else {
                 renderer.present_framebuffer({}, dw, dh, true);
@@ -989,8 +1027,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         }
         std::uint64_t now = now_ns();
         if (now - stats.wall >= 5000000000ull) {
-            if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
-                           60.0 / std::max(1u, slowest), late, paced);
+            if (paced)
+                log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
+                    60.0 / std::max(1u, slowest), late, paced);
             slowest = late = paced = 0;
             const auto& s = gx_stats();
             std::uint64_t cpu = thread_cpu_ns();
@@ -1002,15 +1041,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             const std::uint64_t process = process_cpu_ns();
             const double process_ms = (process - stats.process) / 1e6;
             const IdleTime idle = idle_time();
-            const double idle_ms = (idle.total_ns - stats.idle.total_ns) / 1e6, idle_gx_ms = (idle.gx_busy_ns - stats.idle.gx_busy_ns) / 1e6;
+            const double idle_ms = (idle.total_ns - stats.idle.total_ns) / 1e6,
+                         idle_gx_ms = (idle.gx_busy_ns - stats.idle.gx_busy_ns) / 1e6;
             const std::uint64_t gl = gl_cpu_ns();
             const sg::GlesStats r = renderer.stats();
             const double f = frames ? frames : 1.0;
             log("perf: %.1f fps (%.1f drawn), %.1f fields/s; per frame: guest thread %.2f ms, GX %.2f ms (%s), GL thread %.2f ms, guest idle "
                 "%.2f ms (%.2f while GX busy); process %.2f ms; draws %llu\n",
-                frames / secs, (s.drawn_frames - stats.drawn) / secs, (field - stats.fields) / secs, frames ? guest_ms / frames : 0.0, frames ? gx_ms / frames : 0.0,
+                frames / secs, (s.drawn_frames - stats.drawn) / secs, (field - stats.fields) / secs,
+                frames ? guest_ms / frames : 0.0, frames ? gx_ms / frames : 0.0,
                 gx_thread ? "own thread" : "guest thread", (gl - stats.gl) / 1e6 / f, frames ? idle_ms / frames : 0.0,
-                frames ? idle_gx_ms / frames : 0.0, frames ? process_ms / frames : 0.0, static_cast<unsigned long long>(s.draws));
+                frames ? idle_gx_ms / frames : 0.0, frames ? process_ms / frames : 0.0,
+                static_cast<unsigned long long>(s.draws));
             const auto& d = r.direct;
             const auto& o = stats.gles.direct;
             log("gl: per frame %.0f draws (%.0f batched, %.0f culled) in %.0f GL draw calls, %.1f segments, %.0f KB vertices, %.0f uniform blocks, "
@@ -1018,31 +1060,37 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
                 "(%.1f live, %.1f waited), %.1f shader compiles, %.1f format conversions; geometry %.0f hits, %.0f misses, %.0f KB compared; "
                 "%.1f RAM write faults\n",
                 (d.draws - o.draws) / f, (d.batched_draws - o.batched_draws) / f, (d.culled_draws - o.culled_draws) / f,
-                (d.submissions - o.submissions) / f, (d.segments - o.segments) / f, (d.vertex_bytes - o.vertex_bytes) / 1024.0 / f, (d.uniform_blocks - o.uniform_blocks) / f,
+                (d.submissions - o.submissions) / f, (d.segments - o.segments) / f,
+                (d.vertex_bytes - o.vertex_bytes) / 1024.0 / f, (d.uniform_blocks - o.uniform_blocks) / f,
                 (d.texture_uploads - o.texture_uploads) / f, (r.texture_copies - stats.gles.texture_copies) / f,
-                (r.invalidations - stats.gles.invalidations) / f,
-                (r.peeks - stats.gles.peeks) / f, (r.live_peeks - stats.gles.live_peeks) / f,
-                (r.peek_waits - stats.gles.peek_waits) / f, (r.shader_compiles - stats.gles.shader_compiles) / f,
-                (r.format_conversions - stats.gles.format_conversions) / f, (r.direct.geometry_hits - stats.gles.direct.geometry_hits) / f,
+                (r.invalidations - stats.gles.invalidations) / f, (r.peeks - stats.gles.peeks) / f,
+                (r.live_peeks - stats.gles.live_peeks) / f, (r.peek_waits - stats.gles.peek_waits) / f,
+                (r.shader_compiles - stats.gles.shader_compiles) / f,
+                (r.format_conversions - stats.gles.format_conversions) / f,
+                (r.direct.geometry_hits - stats.gles.direct.geometry_hits) / f,
                 (r.direct.geometry_misses - stats.gles.direct.geometry_misses) / f,
                 (r.direct.geometry_validated_bytes - stats.gles.direct.geometry_validated_bytes) / 1024.0 / f,
                 (ram_tracking_faults() - stats.faults) / f);
             if (const auto misses = r.region_misses - stats.gles.region_misses)
                 log("snapshots: %.2f reads per frame outside the read-back region\n", misses / f);
             if (const auto unready = r.direct.unready_draws - stats.gles.direct.unready_draws)
-                log("unready: %llu draws skipped while their program built\n", static_cast<unsigned long long>(unready));
+                log("unready: %llu draws skipped while their program built\n",
+                    static_cast<unsigned long long>(unready));
             if (const auto links = r.direct.fallback_links - stats.gles.direct.fallback_links)
                 log("programs: %llu linked on the GL thread after their draws waited (longest link %llu ms)\n",
-                    static_cast<unsigned long long>(links), static_cast<unsigned long long>(r.direct.fallback_link_max_ms));
+                    static_cast<unsigned long long>(links),
+                    static_cast<unsigned long long>(r.direct.fallback_link_max_ms));
             static GxSyncStats last_sync;
             const GxSyncStats sync = gx_sync_stats();
             if (sync.snapshot_tokens != last_sync.snapshot_tokens)
                 log("sync: per frame %.1f snapshot tokens (%.1f forced, %.1f late), %.1f snapshot peeks (%.1f waited)\n",
-                    (sync.snapshot_tokens - last_sync.snapshot_tokens) / f, (sync.forced_tokens - last_sync.forced_tokens) / f,
-                    (sync.late_tokens - last_sync.late_tokens) / f,
-                    (sync.snapshot_peeks - last_sync.snapshot_peeks) / f, (sync.waited_peeks - last_sync.waited_peeks) / f);
+                    (sync.snapshot_tokens - last_sync.snapshot_tokens) / f,
+                    (sync.forced_tokens - last_sync.forced_tokens) / f, (sync.late_tokens - last_sync.late_tokens) / f,
+                    (sync.snapshot_peeks - last_sync.snapshot_peeks) / f,
+                    (sync.waited_peeks - last_sync.waited_peeks) / f);
             last_sync = sync;
-            stats = {now, cpu, gx_now, s.display_copies, s.drawn_frames, field, process, idle, gl, r, ram_tracking_faults(), stats.start, stats.captures};
+            stats = {now,  cpu, gx_now, s.display_copies,      s.drawn_frames, field,         process,
+                     idle, gl,  r,      ram_tracking_faults(), stats.start,    stats.captures};
         }
         if (seconds > 0 && now - stats.start >= static_cast<std::uint64_t>(seconds * 1e9)) {
             if (profile) {

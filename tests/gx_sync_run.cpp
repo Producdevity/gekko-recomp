@@ -40,7 +40,10 @@ struct FakeBackend final : gcrt::GxBackend {
     int region[4] = {};
     unsigned regions = 0;
     int snapshot(int x, int y, int width, int height) override {
-        region[0] = x; region[1] = y; region[2] = width; region[3] = height;
+        region[0] = x;
+        region[1] = y;
+        region[2] = width;
+        region[3] = height;
         ++regions;
         return snapshot();
     }
@@ -60,7 +63,7 @@ struct FakeBackend final : gcrt::GxBackend {
 FakeBackend fake;
 
 constexpr std::uint32_t kPeStatus = 0xCC00100Au, kPeToken = 0xCC00100Eu;
-constexpr std::uint32_t kEnable = 0x3, kToken = 0x4, kFinish = 0x8;   // PE status bits
+constexpr std::uint32_t kEnable = 0x3, kToken = 0x4, kFinish = 0x8; // PE status bits
 std::uint32_t status() { return gcrt::read16(kPeStatus); }
 std::uint32_t depth(int x, int y) {
     return gcrt::read32(0xC8400000u | (static_cast<std::uint32_t>(y) << 12) | (static_cast<std::uint32_t>(x) << 2));
@@ -142,14 +145,16 @@ int main() {
     on_gx([] { gcrt::gx_token(3, true); });
     check(!run_until([] { return status() & kToken; }, 20), "late token waits");
     check(run_until([] { return status() & kToken; }, 400), "late token delivered after the deadline");
-    check(depth(2, 2) == (6u << 20 | 2002u) && fake.waited == 3 && fake.live == 5, "late handler waits for its snapshot");
+    check(depth(2, 2) == (6u << 20 | 2002u) && fake.waited == 3 && fake.live == 5,
+          "late handler waits for its snapshot");
     gcrt::write16(kPeStatus, kToken | kEnable);
     gcrt::gx_drain();
     check(fake.released.size() == 3 && fake.released[2] == 6, "late snapshot released");
     fake.stuck = false;
 
     const gcrt::GxSyncStats& s = gcrt::gx_sync_stats();
-    check(s.snapshot_tokens == 3 && s.forced_tokens == 2 && s.late_tokens == 1 && s.snapshot_peeks == 3 && s.waited_peeks == 1,
+    check(s.snapshot_tokens == 3 && s.forced_tokens == 2 && s.late_tokens == 1 && s.snapshot_peeks == 3 &&
+              s.waited_peeks == 1,
           "sync statistics");
 
     constexpr std::uint32_t base = 0x00100000u, end = 0x00110000u - 32;
@@ -161,7 +166,7 @@ int main() {
         gcrt::write16(0xCC000002u + lo, value >> 16);
     };
     cp_pair(0x20, base);
-    cp_pair(0x24, end | 28);   // as GXInitFifoBase leaves it
+    cp_pair(0x24, end | 28); // as GXInitFifoBase leaves it
     cp_pair(0x34, base);
     cp_pair(0x38, base);
     gcrt::write16(0xCC000002u, 0x11);
@@ -175,7 +180,9 @@ int main() {
     gcrt::gx_drain();
     check(fake.fed == 64, "queued bursts reach the backend");
     check(read_ptr() == base + 64 && distance() == 0, "read pointer catches up with the write pointer");
-    const auto burst = [] { for (int i = 0; i < 8; ++i) gcrt::write32(0xCC008000u, 0x00000000u); };
+    const auto burst = [] {
+        for (int i = 0; i < 8; ++i) gcrt::write32(0xCC008000u, 0x00000000u);
+    };
     while (read_ptr() != end) {
         burst();
         gcrt::gx_drain();

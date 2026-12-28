@@ -23,7 +23,7 @@ namespace gcrt {
 Console console = Console::GameCube;
 namespace {
 constexpr std::uint64_t kSpace = 0x100000000ull;
-constexpr std::size_t kGuard = 0x10000;   // translated code adds an access's offset to a host address
+constexpr std::size_t kGuard = 0x10000; // translated code adds an access's offset to a host address
 constexpr std::size_t kRamMap = 32u * 1024 * 1024;
 constexpr std::size_t kLockedCache = 64u * 1024;
 std::uint8_t* aram_ = nullptr;
@@ -34,7 +34,7 @@ bool reserved = false, zero_based = false, ready = false;
 enum PageState : std::uint8_t { kWritable, kProtected, kWritten, kUntracked };
 std::size_t page_size = 0;
 std::size_t page_count = 0;
-std::size_t mem1_pages = 0;   // MEM1's pages come first, then a Wii's MEM2's
+std::size_t mem1_pages = 0; // MEM1's pages come first, then a Wii's MEM2's
 std::atomic<std::uint8_t>* page_state = nullptr;
 std::atomic<std::uint64_t>* page_generation = nullptr;
 std::uint8_t* page_streak = nullptr;
@@ -48,11 +48,17 @@ std::atomic_flag tracking_lock = ATOMIC_FLAG_INIT;
 bool tracking = false;
 struct sigaction previous_segv, previous_bus;
 
-void lock() { while (tracking_lock.test_and_set(std::memory_order_acquire)) {} }
+void lock() {
+    while (tracking_lock.test_and_set(std::memory_order_acquire)) {
+    }
+}
 void unlock() { tracking_lock.clear(std::memory_order_release); }
 std::atomic<std::uint64_t> fault_count{0};
 
-struct Region { std::uint32_t mirrors[2]; std::size_t first, pages; };
+struct Region {
+    std::uint32_t mirrors[2];
+    std::size_t first, pages;
+};
 Region regions[2];
 bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, std::size_t& last) {
     std::size_t base = 0;
@@ -73,25 +79,27 @@ bool page_range(std::uint32_t physical, std::uint32_t size, std::size_t& first, 
 void protect(std::size_t page, bool read_only, std::size_t pages = 1) {
     const Region& region = page < mem1_pages ? regions[0] : regions[1];
     for (std::uint32_t mirror : region.mirrors)
-        mprotect(host(mirror) + (page - region.first) * page_size, pages * page_size, read_only ? PROT_READ : PROT_READ | PROT_WRITE);
+        mprotect(host(mirror) + (page - region.first) * page_size, pages * page_size,
+                 read_only ? PROT_READ : PROT_READ | PROT_WRITE);
 }
 void on_fault(int signal, siginfo_t* info, void* context) {
     const auto at = reinterpret_cast<std::uintptr_t>(info->si_addr), base = reinterpret_cast<std::uintptr_t>(gc_mem);
     if (tracking && at >= base) {
-        for (const Region& region : regions) for (std::uint64_t mirror : region.mirrors) {
-            const std::uint64_t offset = at - base;
-            if (!region.pages || offset < mirror || offset >= mirror + region.pages * page_size) continue;
-            const std::size_t page = region.first + (offset - mirror) / page_size;
-            lock();
-            const std::uint8_t state = page_state[page].load();
-            if (state == kProtected) {
-                page_state[page] = kWritten;
-                protect(page, false);
-                fault_count.fetch_add(1, std::memory_order_relaxed);
+        for (const Region& region : regions)
+            for (std::uint64_t mirror : region.mirrors) {
+                const std::uint64_t offset = at - base;
+                if (!region.pages || offset < mirror || offset >= mirror + region.pages * page_size) continue;
+                const std::size_t page = region.first + (offset - mirror) / page_size;
+                lock();
+                const std::uint8_t state = page_state[page].load();
+                if (state == kProtected) {
+                    page_state[page] = kWritten;
+                    protect(page, false);
+                    fault_count.fetch_add(1, std::memory_order_relaxed);
+                }
+                unlock();
+                if (state != kWritable) return;
             }
-            unlock();
-            if (state != kWritable) return;
-        }
     }
     const struct sigaction& previous = signal == SIGBUS ? previous_bus : previous_segv;
     if (previous.sa_flags & SA_SIGINFO) {

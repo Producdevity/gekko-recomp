@@ -33,11 +33,26 @@ struct ProcessorInterface final : Device {
     }
     void write32(std::uint32_t o, std::uint32_t v) override {
         switch (o) {
-        case 0x00: latched &= ~v; interrupts_changed(); break;
-        case 0x04: mask = v; interrupts_changed(); break;
-        case 0x0C: fifo_base = v & 0x03FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-        case 0x10: fifo_end = v & 0x03FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-        case 0x14: fifo_write = v & 0x07FFFFE0u; if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+        case 0x00:
+            latched &= ~v;
+            interrupts_changed();
+            break;
+        case 0x04:
+            mask = v;
+            interrupts_changed();
+            break;
+        case 0x0C:
+            fifo_base = v & 0x03FFFFE0u;
+            if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write);
+            break;
+        case 0x10:
+            fifo_end = v & 0x03FFFFE0u;
+            if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write);
+            break;
+        case 0x14:
+            fifo_write = v & 0x07FFFFE0u;
+            if (fifo_pipe) fifo_pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write);
+            break;
         case 0x24: reset = v; break;
         default: break;
         }
@@ -86,11 +101,15 @@ void gather_sync() {
     if (gc_gp.fill >= 32) gc_gather_burst();
 }
 
-[[noreturn]] void unmapped(const char* kind, std::uint32_t ea) { fatal("%s of unmapped hardware address %08x", kind, ea); }
+[[noreturn]] void unmapped(const char* kind, std::uint32_t ea) {
+    fatal("%s of unmapped hardware address %08x", kind, ea);
+}
 
 } // namespace
 
-void register_device(std::uint32_t base, std::uint32_t size, Device* device) { mappings.push_back({base, size, device}); }
+void register_device(std::uint32_t base, std::uint32_t size, Device* device) {
+    mappings.push_back({base, size, device});
+}
 void register_hollywood(Device* device) { hollywood = device; }
 void set_gather_pipe(GatherPipe* p) { fifo_pipe = p; }
 void set_efb_access(EfbAccess* e) { efb = e; }
@@ -217,5 +236,4 @@ void gc_io_write64(uint32_t ea, uint64_t v) {
     gc_io_write32(ea, static_cast<uint32_t>(v >> 32));
     gc_io_write32(ea + ((ea & 0xFFFFF000u) == 0xCC008000u ? 0 : 4), static_cast<uint32_t>(v));
 }
-
 }

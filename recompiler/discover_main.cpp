@@ -39,7 +39,8 @@ int main(int argc, char** argv) {
         else if (a == "--compare") compare = value();
         else die("unknown argument " + a);
     }
-    if (dol.empty() == disc.empty()) die("usage: gcdiscover (--dol DOL | --disc IMAGE) [--out FILE] [--compare SYMBOLS]");
+    if (dol.empty() == disc.empty())
+        die("usage: gcdiscover (--dol DOL | --disc IMAGE) [--out FILE] [--compare SYMBOLS]");
 
     std::string error;
     Image image;
@@ -91,10 +92,9 @@ int main(int argc, char** argv) {
                 auto after = mine.upper_bound(a);
                 const Discovered* in = after == mine.begin() ? nullptr : std::prev(after)->second;
                 if (in && a < in->end)
-                    std::printf("miss  %08X %-40s size %5X  inside %08X-%08X (%s)\n", a, s->name.c_str(), s->size, in->start,
-                                in->end, found_name(in->found));
-                else
-                    std::printf("miss  %08X %-40s size %5X  not covered\n", a, s->name.c_str(), s->size);
+                    std::printf("miss  %08X %-40s size %5X  inside %08X-%08X (%s)\n", a, s->name.c_str(), s->size,
+                                in->start, in->end, found_name(in->found));
+                else std::printf("miss  %08X %-40s size %5X  not covered\n", a, s->name.c_str(), s->size);
                 continue;
             }
             ++hits;
@@ -107,10 +107,11 @@ int main(int argc, char** argv) {
             auto after = ref.upper_bound(a);
             const FunctionSymbol* in = after == ref.begin() ? nullptr : std::prev(after)->second;
             if (in && a < in->address + in->size)
-                std::printf("extra %08X %-8s end %08X  inside %s +0x%X\n", a, found_name(f->found), f->end, in->name.c_str(),
-                            a - in->address);
+                std::printf("extra %08X %-8s end %08X  inside %s +0x%X\n", a, found_name(f->found), f->end,
+                            in->name.c_str(), a - in->address);
             else
-                std::printf("extra %08X %-8s end %08X  outside any reference function\n", a, found_name(f->found), f->end);
+                std::printf("extra %08X %-8s end %08X  outside any reference function\n", a, found_name(f->found),
+                            f->end);
         }
         std::printf("reference %zu: hits %u (same end %u), misses %zu, extras %u\n", ref.size(), hits, same_end,
                     ref.size() - hits, extras);
