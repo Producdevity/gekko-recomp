@@ -64,7 +64,7 @@ def main():
     target = functions(tread, tsyms)
     ref = functions(rread, rsyms)
     ref_by = defaultdict(list)
-    for a, n, k in ref:
+    for _, n, k in ref:
         ref_by[k].append(n)
     tgt_by = defaultdict(list)
     for a, n, k in target:

@@ -4,6 +4,7 @@
 
 namespace gcr {
 
+// clang-format off
 #define GCR_OPS(X) \
     X(invalid) \
     X(twi) X(mulli) X(subfic) X(cmpli) X(cmpi) X(addic) X(addic_rc) X(addi) X(addis) \
@@ -29,6 +30,7 @@ namespace gcr {
     X(ps_sel) X(ps_res) X(ps_mul) X(ps_rsqrte) X(ps_msub) X(ps_madd) X(ps_nmsub) X(ps_nmadd) \
     X(ps_cmpu0) X(ps_cmpo0) X(ps_neg) X(ps_cmpu1) X(ps_mr) X(ps_cmpo1) X(ps_nabs) X(ps_abs) \
     X(ps_merge00) X(ps_merge01) X(ps_merge10) X(ps_merge11) X(dcbz_l)
+// clang-format on
 
 enum class Op : std::uint16_t {
 #define GCR_ENUM(name) name,

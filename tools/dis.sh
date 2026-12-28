@@ -16,7 +16,7 @@ for i in range(18):
 EOF
 )
 tmp=$(mktemp)
-dd if="$dol" of="$tmp" bs=1 skip="$off" count=$(($3)) 2>/dev/null
+dd if="$dol" of="$tmp" bs=1 skip="$off" count=$((size)) 2>/dev/null
 "${bin}llvm-objcopy" -I binary -O elf32-powerpc --rename-section=.data=.text,code "$tmp" "$tmp.elf"
 "${bin}llvm-objdump" -d --no-show-raw-insn --adjust-vma="$addr" "$tmp.elf" | tail -n +7
 rm -f "$tmp" "$tmp.elf"
