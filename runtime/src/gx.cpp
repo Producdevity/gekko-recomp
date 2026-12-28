@@ -552,6 +552,8 @@ void deliver(int snapshot, std::function<void()> event) {
 }
 
 void finish_read(unsigned count, std::uint64_t draw_done) {
+    // A later draw done may still be in the gather pipe.
+    if (worker && gc_gp.fill >= 32) gc_gather_burst();
     held_finishes += count;
     if (draw_done != draw_dones) return;
     for (; held_finishes; --held_finishes)
