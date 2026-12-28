@@ -14,6 +14,8 @@ struct SerialInterface final : Device {
     std::uint32_t poll = 0, comcsr = 0, status = 0, exilk = 0;
     std::uint8_t buffer[128] = {};
     PadSource source;
+    PadMotor motor;
+    bool motor_on[4] = {};
     EventId poller = 0;
 
     const char* name() const override { return "SI"; }
@@ -69,6 +71,7 @@ struct SerialInterface final : Device {
         case 0x38:
             // Error bits are cleared by writing ones.
             status &= ~(v & 0x0F0F0F0Fu);
+            if (v & 0x80000000u) send_commands();
             break;
         case 0x3C: exilk = v; break;
         default: break;
@@ -82,6 +85,17 @@ struct SerialInterface final : Device {
     }
 
     PadState pad(unsigned chan) { return source ? source(static_cast<int>(chan)) : PadState{}; }
+
+    // Command 0x40 sets the motor: 0 stops it, 1 starts it, 2 brakes it.
+    void send_commands() {
+        for (unsigned chan = 0; chan < 4; ++chan) {
+            const std::uint32_t mode = outbuf[chan] & 3;
+            if ((outbuf[chan] >> 16 & 0xFF) != 0x40 || mode == 3) continue;
+            const bool on = mode == 1;
+            if (motor && on != motor_on[chan]) motor(static_cast<int>(chan), on);
+            motor_on[chan] = on;
+        }
+    }
 
     void transfer() {
         unsigned chan = (comcsr >> 1) & 3;
@@ -175,8 +189,9 @@ SerialInterface si;
 
 } // namespace
 
-void si_init(PadSource source) {
+void si_init(PadSource source, PadMotor motor) {
     si.source = std::move(source);
+    si.motor = std::move(motor);
     register_device(0x6400, 0x100, &si);
     si.poll_pads();
 }

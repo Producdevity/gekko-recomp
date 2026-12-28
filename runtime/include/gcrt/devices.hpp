@@ -20,7 +20,8 @@ struct PadState {
     std::uint8_t trigger_l = 0, trigger_r = 0;
 };
 using PadSource = std::function<PadState(int port)>;
-void si_init(PadSource);
+using PadMotor = std::function<void(int port, bool on)>; // on changes, from the guest thread
+void si_init(PadSource, PadMotor = {});
 
 // A Wii Remote without an extension.
 namespace remote = starlet::ios::remote;

@@ -140,7 +140,7 @@ bool boot(const BootOptions& options, std::string& error) {
     }
 
     vi_init(options.retrace, options.retrace_wait);
-    si_init(options.pads);
+    si_init(options.pads, options.motor);
     exi_init(options.saves, static_cast<char>(disc[3]));
     dsp_init(options.audio);
     gx_init(options.gx, options.gx_thread);

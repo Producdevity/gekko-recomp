@@ -4,6 +4,8 @@
 #include "gcrt/runtime.hpp"
 
 #include <cstdio>
+#include <utility>
+#include <vector>
 
 int main() {
     if (!gcrt::memory_init()) return 1;
@@ -15,7 +17,8 @@ int main() {
     pad.cstick_y = 0x34;
     pad.trigger_l = 0xFF;
     pad.trigger_r = 0x56;
-    gcrt::si_init([&pad](int) { return pad; });
+    std::vector<std::pair<int, bool>> motor;
+    gcrt::si_init([&pad](int) { return pad; }, [&motor](int port, bool on) { motor.emplace_back(port, on); });
     const std::uint32_t expected[8] = {0x1234F500, 0x13FF5600, 0x13F50000, 0x1234FF56,
                                        0x12340000, 0x1234F500, 0x1234F500, 0x1234F500};
     unsigned failures = 0;
@@ -28,6 +31,23 @@ int main() {
             ++failures;
         }
     }
+
+    const auto command = [](unsigned port, std::uint32_t value) { gcrt::write32(0xCC006400u + port * 12, value); };
+    const auto send = [] { gcrt::write32(0xCC006438u, 0x80000000u); };
+    command(0, 0x00400301u);
+    gcrt::write32(0xCC006438u, 0x0F0F0F0Fu);
+    if (!motor.empty()) std::printf("FAIL motor started before the command was sent\n"), ++failures;
+    send();
+    send();
+    command(0, 0x00400303u); // Not a motor state.
+    command(2, 0x00400301u);
+    send();
+    command(0, 0x00400302u);
+    command(2, 0x00400300u);
+    send();
+    if (motor != std::vector<std::pair<int, bool>>{{0, true}, {2, true}, {0, false}, {2, false}})
+        std::printf("FAIL motor: %zu changes\n", motor.size()), ++failures;
+
     if (failures) return 1;
     std::printf("si: ok\n");
     return 0;

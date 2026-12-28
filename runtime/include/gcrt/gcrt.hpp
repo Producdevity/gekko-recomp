@@ -20,6 +20,7 @@ struct BootOptions {
     // retrace slip behind a late frame.
     std::uint32_t retrace_wait = 0;
     PadSource pads;
+    PadMotor motor;
     RemoteSource remotes;
     AudioSink audio;
 };
