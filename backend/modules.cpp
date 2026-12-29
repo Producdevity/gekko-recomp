@@ -212,7 +212,7 @@ namespace {
 struct Linked {
     std::uint64_t key = 0;
     std::vector<ModuleSection> code;
-    // A link may drop the import table entries it has resolved, so sites are kept from every pass.
+    // From every pass: a link may drop the import table entries it has resolved.
     std::vector<RelocSite> sites;
 };
 

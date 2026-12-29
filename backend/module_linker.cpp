@@ -76,7 +76,7 @@ bool ModuleLinker::link(std::vector<std::uint8_t> rel, std::uint32_t address, st
     return true;
 }
 
-// Applies to's relocations against from, or against the main program.
+// from: null for the main program.
 bool ModuleLinker::relocate(const Placed* from, Placed& to) {
     const std::uint32_t id = from ? be32(from->rel.data()) : 0;
     const std::uint32_t imports = be32(&to.rel[0x28]) - to.address, import_size = be32(&to.rel[0x2C]);

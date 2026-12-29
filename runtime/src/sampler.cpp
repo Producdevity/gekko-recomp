@@ -45,8 +45,7 @@ std::thread ticker;
 
 std::uintptr_t thread_low = 0, thread_high = 0;
 
-// glibc's backtrace() crashes on frames interrupted in their prologue, so this walks the frame-pointer chain within the
-// current stack.
+// Walks the frame pointers: glibc's backtrace() crashes on frames interrupted in their prologue.
 void handler(int, siginfo_t*, void* context) {
     std::size_t n = taken.fetch_add(1);
     if (n >= kSlots) return;

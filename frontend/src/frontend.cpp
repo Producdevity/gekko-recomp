@@ -654,8 +654,7 @@ void finish_cache_writes(const std::string& cache) {
     close(folder);
 }
 
-// Builds the listed programs the cache lacks behind a progress bar. Beside the running game a Mali link stalls the GL
-// thread, and draws whose program isn't built are skipped. Unlisted programs then build in the background.
+// Beside the running game a Mali link stalls the GL thread, and draws whose program isn't built are skipped.
 // Returns whether it built any.
 bool prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
     auto s = renderer.program_builder();
@@ -697,7 +696,6 @@ std::vector<gcbe::PlacedModule> read_placed_modules(starlet::disc::GameVolume& v
     return modules;
 }
 
-// Uses cache/<ID>.gcbe if this translator made it from this disc's executable; otherwise translates now.
 bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
                         const std::string& cache, Program& program, bool& translated, std::string& error) {
     const std::uint64_t opened = now_ns();
@@ -1059,7 +1057,6 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
             }
             gx_cpu_ns += thread_cpu_ns() - t;
         });
-        // Fields between new display copies, as the screen shows them.
         static std::uint64_t paced_copies = 0, paced_field = 0;
         static unsigned slowest = 0, late = 0, paced = 0;
         if (const std::uint64_t copies = gx_stats().display_copies; copies != paced_copies) {

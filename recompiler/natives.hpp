@@ -147,8 +147,7 @@ inline const std::vector<Native>& natives() {
         {"AuxFxEnter", 247, 0x5c12d04961939f4full, 0, {}, false, false, true, false, true, 0, false, true},
         // New Super Mario Bros. Wii's draw pass
         {"DrawPass", 13, 0x51c6799855658b1full},
-        // Its world map scene's draw. For one tick it copies the screen for the map menu's background; that tick has to
-        // draw.
+        // Its world map scene's draw, which must run in the tick that copies the screen for the map menu's background.
         {"MapCapture", 41, 0x0ede004c24ccd0d3ull},
     };
     return table;

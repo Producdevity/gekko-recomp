@@ -109,8 +109,7 @@ struct DiscInterface final : Device {
         watch_dma("DI read", mar, length);
         gx_before_dma(mar, length, true);
         ram_will_write(mar, length);
-        // pread fails with EFAULT when another thread write-protects the page meanwhile, so the read goes through host
-        // memory.
+        // Through host memory: pread fails with EFAULT when another thread write-protects the page meanwhile.
         bounce.resize(length);
         if (!disc_read(offset, bounce.data(), length))
             fatal("disc read %llx+%x failed", (unsigned long long)offset, length);

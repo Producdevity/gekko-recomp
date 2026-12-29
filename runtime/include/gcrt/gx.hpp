@@ -25,8 +25,7 @@ public:
         (void)y;
         (void)value;
     }
-    // EFB snapshots as of a draw-sync token (gx_token); -1 when none is available. On the backend's thread unless
-    // noted.
+    // EFB snapshots as of a draw-sync token (gx_token), or -1. On the backend's thread unless noted.
     virtual int snapshot() { return -1; }
     virtual int snapshot(int x, int y, int width, int height) {
         (void)x;

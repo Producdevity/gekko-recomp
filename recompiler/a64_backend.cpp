@@ -5558,8 +5558,7 @@ void Compiler::mark(bool apart) {
     bind(marks_.back().label);
 }
 
-// Moves the marked parts to the end. A conditional branch around one is inverted, so that the part that
-// runs has no extra jump.
+// Moves the marked parts to the end, inverting the branch around each so the part that runs has no extra jump.
 void Compiler::split_code() {
     struct Part {
         std::size_t from, to;
@@ -5882,7 +5881,7 @@ bool parallel(std::size_t count, const std::function<bool(std::size_t)>& work,
     try {
         while (threads.size() + 1 < cores) threads.emplace_back(run, false);
     } catch (const std::system_error&) {
-    } // the threads there are do the work
+    } // fewer threads do the work
     run(true);
     for (auto& t : threads) t.join();
     return ok;
@@ -6069,8 +6068,7 @@ bool summarize_all(const gcr::Program& program, const Options& options, std::vec
                    return changed_in[site.callee] == batch;
                });
     };
-    // The queue's front is analysed ahead in parallel and committed in order. An analysis whose inputs changed
-    // meanwhile is repeated, so the result does not depend on the number of threads.
+    // Analysed in parallel, committed in order, repeated if inputs changed: the result doesn't depend on the threads.
     constexpr std::size_t kAhead = 1024;
     std::vector<Analysis> ahead(kAhead);
     while (!work.empty()) {

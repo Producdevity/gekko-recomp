@@ -12,8 +12,7 @@
 
 namespace gcbe {
 
-// Which code a game runs often (a layout file). Listed functions come first, in this order, and their
-// ranges that did not run are placed away from the rest, so that fewer cache lines hold unused code.
+// A layout file: listed functions first, in order, their unrun ranges elsewhere, so fewer cache lines hold unused code.
 struct Layout {
     std::vector<std::uint32_t> order;
     std::map<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> unused; // by function start
@@ -30,8 +29,7 @@ struct Options {
     // new link.
     std::vector<std::uint32_t> sites;
     Layout layout;
-    // Writes every function's blocks to this file and makes each block store its address at gc_block_log,
-    // for tools/layout.py.
+    // File for every function's blocks; each block then stores its address at gc_block_log, for tools/layout.py.
     std::string blocks;
 };
 

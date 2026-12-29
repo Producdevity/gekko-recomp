@@ -42,7 +42,7 @@ void bp(std::uint32_t word) {
 }
 void flush() {
     for (int i = 0; i < 8; ++i) gcrt::write32(kPipe, 0);
-} // GXFlush
+}
 void set_draw_done() {
     bp(0x45000002u);
     flush();

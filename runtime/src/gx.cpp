@@ -34,8 +34,7 @@ enum : std::uint16_t { PE_TOKEN_ENABLE = 0x1, PE_FINISH_ENABLE = 0x2, PE_TOKEN =
 
 GxBackend* backend = nullptr;
 GxSyncStats sync_stats;
-// Tokens whose interrupt handler has read the EFB; gx_token takes a snapshot for them. Set on the guest thread, read
-// on the GX thread.
+// Tokens whose interrupt handler has read the EFB. Set on the guest thread, read on the GX thread.
 std::atomic<std::uint64_t> peek_tokens[1024];
 bool reads_efb(std::uint16_t token) {
     return peek_tokens[token >> 6].load(std::memory_order_relaxed) >> (token & 63) & 1;

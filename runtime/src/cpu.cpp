@@ -66,8 +66,7 @@ bool dec_fired = false;
 gc_func* table = nullptr;
 std::size_t table_size = 0, table_bytes = 0;
 std::uint32_t table_base = 0;
-// In front of the table, whose entries for a few hundred hot targets are spread over megabytes and miss the
-// cache and the TLB.
+// The table's entries for a few hundred hot targets are spread over megabytes and miss the cache and the TLB.
 struct Recent {
     std::uint32_t address;
     gc_func func;
@@ -150,7 +149,6 @@ static void write_dec(std::uint32_t value) {
     dec_fired = false;
     if (dec_event) cancel(dec_event);
     dec_event = 0;
-    // The exception is requested when the count goes negative.
     if (static_cast<std::int32_t>(value) < 0) {
         dec_fired = true;
         raise_attention();

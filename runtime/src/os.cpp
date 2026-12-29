@@ -392,8 +392,7 @@ void gcrt_fiber_main(void* p) {
     auto* f = static_cast<Fiber*>(p);
     gc_ctx* c = &f->regs;
     if (f->jmp) {
-        // gclongjmp branches to the buffer's lr with lr pointing there too, so the function starts over whenever
-        // it returns.
+        // gclongjmp branches to lr with lr pointing there too, so the function starts over whenever it returns.
         for (;;) {
             c->lr = f->entry;
             gc_call(c, f->entry);
@@ -478,8 +477,7 @@ void hle_gclongjmp(gc_ctx* c) {
     fatal("gclongjmp returned");
 }
 
-// For code that only sets up the MMU or caches, as RealMode with Config24MB or Config48MB: guest addresses are
-// not translated.
+// For MMU and cache setup such as RealMode with Config24MB or Config48MB: guest addresses are not translated.
 void hle_Nop(gc_ctx*) {}
 
 __attribute__((noinline)) void gc_safepoint(gc_ctx* c) {
