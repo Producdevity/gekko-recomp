@@ -40,10 +40,12 @@
 #include <cstdlib>
 #include <map>
 #include <cstring>
+#include <dlfcn.h>
 #include <functional>
 #include <ctime>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <pthread.h>
 #include <string>
 #include <sys/resource.h>
@@ -370,9 +372,27 @@ private:
     GxBackend* inner_;
 };
 
+// The libEGL that SDL loaded, and the display of the context current at construction. Empty without EGL.
+struct Egl {
+    void* display = nullptr;
+    void* (*current_context)() = nullptr;
+    unsigned (*make_current)(void* display, void* draw, void* read, void* context) = nullptr;
+    Egl() {
+        void* library = nullptr;
+        for (const char* name : {"libEGL.so.1", "libEGL.so"})
+            if ((library = dlopen(name, RTLD_NOW | RTLD_NOLOAD)) != nullptr) break;
+        if (!library) return;
+        const auto current_display = reinterpret_cast<void* (*)()>(dlsym(library, "eglGetCurrentDisplay"));
+        current_context = reinterpret_cast<decltype(current_context)>(dlsym(library, "eglGetCurrentContext"));
+        make_current = reinterpret_cast<decltype(make_current)>(dlsym(library, "eglMakeCurrent"));
+        if (current_display && current_context && make_current) display = current_display();
+    }
+};
+
 struct Display {
     SDL_Window* window = nullptr;
     SDL_GLContext gl = nullptr;
+    std::optional<Egl> egl;
     Display(const char* title, bool windowed) {
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0)
             fatal("SDL_Init: %s", SDL_GetError());
@@ -392,11 +412,19 @@ struct Display {
         SDL_GLContext shared = SDL_GL_CreateContext(window);
         SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
         if (shared) SDL_GL_SetSwapInterval(1);
-        if (shared && SDL_GL_MakeCurrent(nullptr, gl) == 0) return shared;
+        egl.emplace();
+        if (shared && bind_without_window()) return shared;
         log("Display: no presentation thread (%s)\n", SDL_GetError());
         SDL_GL_MakeCurrent(window, gl);
         if (shared) SDL_GL_DeleteContext(shared);
         return nullptr;
+    }
+    // For the renderer's context, once presenter() made one for the window.
+    bool bind_without_window() const {
+        if (SDL_GL_MakeCurrent(nullptr, gl) != 0) return false;
+        // SDL's Wayland backend binds no context without a window and still reports success.
+        if (!egl->display || egl->current_context()) return true;
+        return egl->make_current(egl->display, nullptr, nullptr, gl) != 0;
     }
 };
 
@@ -911,15 +939,15 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     const bool present_thread =
         game.present_thread && !std::getenv("GCRT_GL_INLINE") && !std::getenv("GCRT_PRESENT_INLINE");
     const SDL_GLContext presenter = present_thread ? display.presenter() : nullptr;
-    SDL_Window* const gl_window = presenter ? nullptr : display.window;
-    auto submission = [&display, &game, gl_window, presenter] {
+    auto submission = [&display, &game, presenter] {
         if (std::getenv("GCRT_GL_INLINE")) return;
         if (presenter)
             renderer.start_presentation([&display, presenter] { SDL_GL_MakeCurrent(display.window, presenter); },
                                         [&display] { SDL_GL_MakeCurrent(display.window, nullptr); });
         renderer.start_submission([] {},
-                                  [&display, &game, gl_window, presenter] {
-                                      SDL_GL_MakeCurrent(gl_window, display.gl);
+                                  [&display, &game, presenter] {
+                                      if (presenter) display.bind_without_window();
+                                      else SDL_GL_MakeCurrent(display.window, display.gl);
 #ifdef PORT_HAS_OVERLAY
                                       if (!presenter) overlay::init(game.title, game.overlay_ready);
 #endif
