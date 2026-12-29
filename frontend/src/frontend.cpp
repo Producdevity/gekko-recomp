@@ -41,6 +41,7 @@
 #include <map>
 #include <cstring>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <functional>
 #include <ctime>
 #include <memory>
@@ -644,15 +645,26 @@ std::string shipped_file(const char* name) {
     return access(list.c_str(), R_OK) == 0 ? list : std::string();
 }
 
+// While the card still writes a new cache, the game's disc reads wait for it and the sound stops.
+void finish_cache_writes(const std::string& cache) {
+    const int folder = open(cache.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (folder < 0) return;
+    const std::uint64_t start = now_ns();
+    if (syncfs(folder) == 0) log("Cache written in %.0f ms\n", (now_ns() - start) / 1e6);
+    close(folder);
+}
+
 // Builds the listed programs the cache lacks behind a progress bar. Beside the running game a Mali link stalls the GL
 // thread, and draws whose program isn't built are skipped. Unlisted programs then build in the background.
-void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+// Returns whether it built any.
+bool prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
     auto s = renderer.program_builder();
     while (s.running && !s.planned) {
         SDL_Delay(10);
         s = renderer.program_builder();
     }
-    if (s.running && s.to_build) {
+    const bool build = s.running && s.to_build;
+    if (build) {
         const std::uint64_t start = now_ns();
         log("Preparing %zu shaders\n", s.to_build);
         for (; s.running && !s.lists_done; s = renderer.program_builder()) {
@@ -664,6 +676,7 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
             s.failed);
     }
     renderer.build_programs_in_background();
+    return build;
 }
 
 // Empty when one is missing or unreadable: the game's thread then translates each module when it links it.
@@ -686,7 +699,7 @@ std::vector<gcbe::PlacedModule> read_placed_modules(starlet::disc::GameVolume& v
 
 // Uses cache/<ID>.gcbe if this translator made it from this disc's executable; otherwise translates now.
 bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
-                        const std::string& cache, Program& program, std::string& error) {
+                        const std::string& cache, Program& program, bool& translated, std::string& error) {
     const std::uint64_t opened = now_ns();
     std::array<std::uint8_t, 0x440> header;
     std::vector<std::uint8_t> dol;
@@ -763,6 +776,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
         }
         rusage usage{};
         getrusage(RUSAGE_SELF, &usage);
+        translated = true;
         log("%s: translated %zu functions (%zu KiB of code) in %.1f s, peak RSS %ld MiB\n", game.title, stats.functions,
             stats.code_bytes / 1024, (now_ns() - start) / 1e9, usage.ru_maxrss / 1024);
     }
@@ -868,10 +882,11 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     log("Display: %dx%d\n", width, height);
     // Before the renderer takes the GL context to its submission thread.
     Program program = game.program;
+    bool translated = false;
 #ifdef GCRT_WITH_GCBE
     if (!program.functions) {
         std::string error;
-        if (!translated_program(display.window, game, disc, cache, program, error)) {
+        if (!translated_program(display.window, game, disc, cache, program, translated, error)) {
             log("%s: %s\n", game.title, error.c_str());
             return 1;
         }
@@ -924,7 +939,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         }
         SDL_GL_SwapWindow(display.window);
     });
-    prepare_programs(renderer, display.window);
+    const bool built = prepare_programs(renderer, display.window);
+    if (translated || built) finish_cache_writes(cache);
     static StarletRenderer adapter(renderer, game.efb_height);
     if (const char* d = std::getenv("GCRT_EFB_DUMP")) adapter.efb_dump = d;
     StarletOptions gx;
