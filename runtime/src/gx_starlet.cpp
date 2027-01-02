@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <map>
 #include <memory>
@@ -33,6 +34,7 @@ constexpr std::uint32_t kCopyClear = 0x800, kCopyDisplay = 0x4000, kPixelFormatZ
 struct Xfb {
     int width = 0, height = 0;
     std::size_t stride = 0;
+    bool continues = false; // The frame of the copy above it.
 };
 std::map<std::uint32_t, Xfb> xfbs;
 std::uint32_t last_drawn_xfb = 0;
@@ -90,11 +92,45 @@ bool draw_requested = false;
 constexpr std::uint8_t kDrawPassBp = 0x7F;
 constexpr std::uint32_t kDrawPass = 0x445000;
 
+// The display copies of one frame. A game can render and copy it in parts that lie below each other in the XFB.
+class FrameCopies {
+public:
+    // Whether the copy starts a frame.
+    bool add(std::uint32_t address, std::size_t stride, int rows) {
+        const int lines = vi_lines();
+        if (lines != lines_) usual_rows_ = lines_ = lines;
+        const std::uint32_t end = address + static_cast<std::uint32_t>(rows * stride);
+        const std::uint32_t start = std::min(address, start_), until = std::max(end, end_);
+        const bool part = open_ && stride == stride_ && address != start_ && address <= end_ && end >= start_ &&
+                          (std::max(address, start_) - start) % stride == 0 && until - start <= lines * stride;
+        if (!part && open_) usual_rows_ = copied_rows();
+        below_ = part ? std::max(address, start_) : 0;
+        start_ = part ? start : address;
+        end_ = part ? until : end;
+        stride_ = stride;
+        open_ = copied_rows() < usual_rows_;
+        return !part;
+    }
+    bool complete() const { return !open_; }
+    std::uint32_t start() const { return start_; }
+    // The lower of the parts that the last copy joined.
+    std::uint32_t below() const { return below_; }
+
+private:
+    int copied_rows() const { return static_cast<int>((end_ - start_) / stride_); }
+    std::uint32_t start_ = 0, end_ = 0, below_ = 0;
+    std::size_t stride_ = 1;
+    bool open_ = false;
+    // Fewer than the display's lines once a frame ended with fewer.
+    int lines_ = 0, usual_rows_ = 0;
+};
+
 struct Sink final : sg::CommandSink {
     GxRenderer* renderer = nullptr;
     bool skip_draws = false;
     sg::Decoder* decoder = nullptr;
     DrawRate rate;
+    FrameCopies frame;
 
     std::map<std::uint32_t, unsigned> copy_targets;
     bool draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
@@ -175,15 +211,18 @@ struct Sink final : sg::CommandSink {
         std::uint32_t stride = (BP_COPY_STRIDE << 24) | (state.bp(BP_COPY_STRIDE) & 0x3FF);
         std::uint32_t destination = (state.bp(BP_COPY_DESTINATION) & 0x00FFFFFFu) << 5;
         if (command & kCopyDisplay) {
-            ++stats.display_copies;
+            const int rows = static_cast<int>(size >> 10 & 0x3FF) + 1;
+            const bool starts = frame.add(destination, std::size_t(stride & 0x3FF) * 32, rows);
+            stats.display_copies += starts;
             if (rate.drawing) {
-                ++stats.drawn_frames;
+                stats.drawn_frames += starts;
                 sg::DisplayCopy plan = sg::plan_display_copy(state, {source, size, stride, command & 3}, clear);
                 xfbs[destination] = {plan.width, plan.height, plan.stride};
-                if (draw_gap_ns) last_drawn_xfb = destination;
+                if (!starts) xfbs[frame.below()].continues = true;
+                if (draw_gap_ns && frame.complete()) last_drawn_xfb = frame.start();
                 if (renderer) renderer->display_copy(plan, destination);
             }
-            if (draw_gap_ns) rate.next_frame();
+            if (draw_gap_ns && frame.complete()) rate.next_frame();
         } else if (rate.drawing) {
             ++stats.texture_copies;
             // The SDK selects this pixel format only for depth copies.
@@ -338,6 +377,10 @@ std::optional<XfbView> shown_frame(const ViPicture& picture) {
     if (row >= xfb.height || column >= xfb.width) return std::nullopt;
     XfbView view{start + static_cast<std::uint32_t>(row * xfb.stride) + static_cast<std::uint32_t>(column) * 2,
                  xfb.width - column, xfb.height - row, xfb.stride};
+    for (auto part = std::next(frame); part != xfbs.end() && part->second.continues; ++part) {
+        const int first = static_cast<int>((part->first - start) / xfb.stride) - row;
+        view.height = std::max(view.height, first + part->second.height);
+    }
     if (picture.width) view.width = std::min(view.width, picture.width);
     if (picture.height) view.height = std::min(view.height, picture.height);
     return view;

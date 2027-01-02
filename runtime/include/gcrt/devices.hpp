@@ -16,6 +16,8 @@ struct ViPicture {
 };
 // Guest thread.
 ViPicture vi_picture();
+// Any thread: vi_picture's height.
+int vi_lines();
 // Runs on the guest thread at each display interrupt: vi_picture's address and a running field count.
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
 void vi_init(RetraceHook, std::uint32_t retrace_wait = 0, bool pal = false);

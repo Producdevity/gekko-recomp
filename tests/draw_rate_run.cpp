@@ -1,6 +1,7 @@
 #include "gx_stream.hpp"
 
 #include "gcrt/gx.hpp"
+#include "gcrt/devices.hpp"
 #include "gcrt/gx_starlet.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
@@ -79,6 +80,20 @@ int main() {
     check(gcrt::begin_draw_pass(), "a request outlives frames without a pass");
     display_copy();
     check(drawn() == 1, "a frame requested earlier draws");
+
+    gcrt::vi_init({});
+    gcrt::write16(0xCC002048u, 40 << 8 | 40);
+    gcrt::write16(0xCC002000u, 480 << 4);
+    while (gcrt::gx_stats().drawn_frames % 2) display_copy(), drawn();
+    drawn();
+    const auto frames_drawn = [](int frames, std::uint32_t rows, int parts) {
+        for (int i = 0; i < frames * parts; ++i)
+            gxs::display_copy(0x00200000u + static_cast<std::uint32_t>(i % parts) * rows * 1280, 640, rows);
+        return drawn();
+    };
+    check(frames_drawn(20, 240, 2) == 10, "a frame in two parts is drawn or skipped as one");
+    frames_drawn(2, 448, 1);
+    check(frames_drawn(20, 448, 1) == 10, "frames shorter than the display's picture count one by one");
 
     options.draw_rate = 1;
     const std::unique_ptr<gcrt::GxBackend> slow(gcrt::starlet_backend(nullptr, options));

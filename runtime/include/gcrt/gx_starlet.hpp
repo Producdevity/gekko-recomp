@@ -51,6 +51,7 @@ public:
 };
 
 struct GxStats {
+    // A frame copied in parts counts as one display copy.
     std::uint64_t bytes = 0, draws = 0, display_copies = 0, texture_copies = 0, draw_dones = 0, tokens = 0;
     std::uint64_t drawn_frames = 0;
 };

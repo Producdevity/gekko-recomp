@@ -63,7 +63,22 @@ int main() {
     expect("lines below the picture", kXfb, 640, 448);
     show(kXfb, {40, 10, 600, 460, false});
     expect("columns beside the picture", kXfb + 10 * kLine + 80, 600, 460);
-    show(kXfb + 0x200000, {});
+    constexpr std::uint32_t kParts = kXfb + 0x100000;
+    const std::uint64_t frames = gcrt::gx_stats().display_copies;
+    show(kParts, {});
+    gxs::display_copy(kParts, 640, 242);
+    gxs::display_copy(kParts + 240 * kLine, 640, 240, 2);
+    expect("a frame in two parts", kParts, 640, 480);
+    show(kParts, {0, 40, 640, 400});
+    expect("the middle of a frame in two parts", kParts + 40 * kLine, 640, 400);
+    show(kParts, {});
+    gxs::display_copy(kParts + 480 * kLine, 640, 480);
+    expect("the frame above another one", kParts, 640, 480);
+    if (gcrt::gx_stats().display_copies != frames + 2) {
+        std::printf("FAIL counted %u frames of 2\n", static_cast<unsigned>(gcrt::gx_stats().display_copies - frames));
+        ++failures;
+    }
+    show(kXfb + 0x300000, {});
     if (gcrt::shown_frame(gcrt::vi_picture())) {
         std::printf("FAIL memory without a frame shows one\n");
         ++failures;

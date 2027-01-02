@@ -6,6 +6,7 @@
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -15,6 +16,8 @@ namespace {
 constexpr std::uint32_t kVerticalTiming = 0x00, kTopField = 0x1C, kBottomField = 0x24, kPictureConfiguration = 0x48,
                         kComponentCableStatus = 0x6E;
 constexpr std::uint16_t kPalInterlaced = 0x0101, kPalHalfLine = 432, kPalLines = 625, kRetraceOn = 0x1000;
+
+std::atomic<int> lines_shown{0};
 
 struct VideoInterface final : Device {
     std::uint16_t regs[0x80] = {};
@@ -65,6 +68,7 @@ struct VideoInterface final : Device {
     void write16(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x100) return;
         regs[o / 2] = static_cast<std::uint16_t>(v);
+        if (o == kVerticalTiming || o == kPictureConfiguration) lines_shown = picture().height;
         if (o >= 0x30 && o < 0x40) {
             interrupts_changed();
             arm();
@@ -198,8 +202,8 @@ struct VideoInterface final : Device {
         p.height = regs[kVerticalTiming / 2] >> 4 & 0x3FF;
         const std::uint32_t bottom = (read(kBottomField) & 0xFFFFFF) << shift;
         // Interlaced, each field reads every second line of the frame, and either field can have the first one.
-        if (line && (bottom == p.address + line || p.address == bottom + line)) {
-            p.address = std::min(p.address, bottom);
+        if (tiles && line >= static_cast<std::uint32_t>(tiles) * 32) {
+            if (p.address == bottom + line) p.address = bottom;
             p.height *= 2;
         }
         p.address += static_cast<std::uint32_t>(skipped & ~1) * 2;
@@ -228,6 +232,7 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait, bool pal) {
 }
 
 ViPicture vi_picture() { return vi.picture(); }
+int vi_lines() { return lines_shown.load(std::memory_order_relaxed); }
 
 void vi_guest_idle() {
     if (!vi.held || !vi.engine_waiting()) return;
