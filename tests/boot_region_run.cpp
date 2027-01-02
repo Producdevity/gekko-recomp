@@ -16,6 +16,7 @@ namespace {
 constexpr std::uint32_t kText = 0x80003100u, kTvMode = 0x800000CCu, kViConfig = 0xCC002002u;
 constexpr std::uint32_t kExiStatus = 0xCC006800u, kExiControl = 0xCC00680Cu, kExiData = 0xCC006810u;
 constexpr std::uint32_t kSelectIpl = 0x100, kReadWord = 0x31, kWriteWord = 0x35, kSramAt = 0x20000100u;
+constexpr std::uint32_t kJapan = 0, kUsa = 1, kPal = 2, kUnknown = 3, kKorea = 4;
 
 bool expect_pal = false;
 unsigned retraces = 0;
@@ -67,18 +68,20 @@ bool sram_valid(std::uint8_t& display_flags) {
     _exit(failures ? 1 : 0);
 }
 
-int boot(const std::string& path, char region) {
-    expect_pal = region != 'E' && region != 'J' && region != 'K';
+int boot(const std::string& path, char game_region, std::uint32_t bi2_region) {
+    const bool pal_letter = game_region != 'E' && game_region != 'J' && game_region != 'K';
+    expect_pal = bi2_region == kUnknown ? pal_letter : bi2_region == kPal;
     const dolw::Bytes dol = dolw::image(kText, {0x4E800020u}, 0x80004000u, dolw::Bytes(32));
     constexpr std::uint32_t kDol = 0x2440, kFst = 0x3000;
     dolw::Bytes disc(0x4000);
     std::memcpy(disc.data(), "GTST01", 6);
-    disc[3] = static_cast<std::uint8_t>(region);
+    disc[3] = static_cast<std::uint8_t>(game_region);
     dolw::put32(disc, 0x1C, 0xC2339F3D);
     dolw::put32(disc, 0x420, kDol);
     dolw::put32(disc, 0x424, kFst);
     dolw::put32(disc, 0x428, 0x20);
     dolw::put32(disc, 0x42C, 0x20);
+    dolw::put32(disc, 0x458, bi2_region);
     std::memcpy(disc.data() + kDol, dol.data(), dol.size());
     if (!dolw::save(path.c_str(), disc)) return 1;
 
@@ -100,11 +103,16 @@ int boot(const std::string& path, char region) {
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     unsigned failures = 0;
-    for (const char region : {'E', 'J', 'K', 'P', 'D', 'X'}) {
+    constexpr struct {
+        char game_region;
+        std::uint32_t bi2_region;
+    } discs[] = {{'E', kUsa},     {'J', kJapan},   {'K', kKorea},   {'P', kPal}, {'D', kPal},   {'X', kPal},
+                 {'E', kUnknown}, {'P', kUnknown}, {'D', kUnknown}, {'E', kPal}, {'P', kJapan}, {'P', kUsa}};
+    for (const auto& disc : discs) {
         const pid_t child = fork();
         if (child < 0) return 1;
         if (!child) {
-            const int result = boot(std::string(argv[1]) + "/region-" + region + ".iso", region);
+            const int result = boot(std::string(argv[1]) + "/region.iso", disc.game_region, disc.bi2_region);
             std::fflush(stdout);
             _exit(result);
         }

@@ -423,10 +423,9 @@ void set_flash_id(unsigned slot, const std::array<std::uint8_t, 12>& id) {
 
 } // namespace
 
-void exi_init(const std::string& saves, char game_region) {
+void exi_init(const std::string& saves, starlet::card::Region region) {
     namespace sc = starlet::card;
     sc::Console console;
-    const sc::Region region = sc::region_of(game_region);
     if (region == sc::Region::europe) exi.ipl.allow_60hz();
     console.encoding = region == sc::Region::japan ? sc::Encoding::shift_jis : sc::Encoding::ansi;
     for (unsigned slot = 0; slot < 2; ++slot) {

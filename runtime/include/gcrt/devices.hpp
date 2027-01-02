@@ -1,5 +1,6 @@
 #pragma once
 
+#include "starlet/card/card.hpp"
 #include "starlet/ios/ios.hpp"
 
 #include <cstdint>
@@ -44,7 +45,7 @@ starlet::disc::GameVolume* disc_volume();
 
 // Memory card A is a Dolphin GCI folder under saves (empty: no card). A memcard-a.raw found there
 // is imported once and renamed memcard-a.raw.imported.
-void exi_init(const std::string& saves, char game_region);
+void exi_init(const std::string& saves, starlet::card::Region region);
 // Stores unsaved card changes now instead of shortly after the last one.
 void memory_cards_flush();
 

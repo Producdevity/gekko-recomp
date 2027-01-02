@@ -19,6 +19,7 @@ constexpr std::uint32_t kDiscHeader = 0x80000000, kBootMagic = 0x80000020, kBoot
                         kArenaHigh = 0x80000034, kFstAddress = 0x80000038, kFstMaxSize = 0x8000003C,
                         kTvMode = 0x800000CC, kAramSizeWord = 0x800000D0, kSimulatedMemorySize = 0x800000F0,
                         kBi2Address = 0x800000F4, kBusClock = 0x800000F8, kCoreClock = 0x800000FC;
+constexpr std::uint32_t kBi2Region = 0x18;
 constexpr std::uint32_t kNormalBoot = 0x0D15EA5E, kRetailGameCube = 1, kRetailWii = 0x23, kNtsc = 0, kPal = 1;
 
 std::uint64_t fnv1a(const std::uint8_t* p, std::size_t n) {
@@ -28,6 +29,19 @@ std::uint64_t fnv1a(const std::uint8_t* p, std::size_t n) {
         h *= 0x100000001b3ull;
     }
     return h;
+}
+
+using starlet::card::Region;
+
+// A Wii disc keeps its region outside the partition, so the game ID decides there.
+Region disc_region(std::uint32_t bi2_region, char game_region) {
+    if (!wii()) switch (bi2_region) {
+        case 0:
+        case 4: return Region::japan;
+        case 1: return Region::usa;
+        case 2: return Region::europe;
+        }
+    return starlet::card::region_of(game_region);
 }
 
 using Reader = bool (*)(std::uint64_t, void*, std::size_t);
@@ -118,8 +132,8 @@ bool boot(const BootOptions& options, std::string& error) {
     write32(kArenaHigh, bi2);
     write32(kFstAddress, fst);
     write32(kFstMaxSize, fst_max);
-    const char region = static_cast<char>(disc[3]);
-    const bool pal = starlet::card::region_of(region) == starlet::card::Region::europe;
+    const Region region = disc_region(read32(bi2 + kBi2Region), static_cast<char>(disc[3]));
+    const bool pal = region == Region::europe;
     write32(kTvMode, pal ? kPal : kNtsc);
     write32(kAramSizeWord, kAramSize);
     write32(kSimulatedMemorySize, kRamSize);
