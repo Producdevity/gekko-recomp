@@ -265,7 +265,8 @@ void Discovery::walk(std::uint32_t pc, Regs r) {
         Insn i{word(pc)};
         Op op = decode(i);
         if (i.w == 0 || op == Op::invalid) {
-            cur_.valid = false;
+            // Data has no frame setup. Code can hold such a word on purpose, to stop.
+            if (!r.frame && !is_prologue(word(start_))) cur_.valid = false;
             return;
         }
         switch (op) {

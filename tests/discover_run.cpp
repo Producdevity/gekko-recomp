@@ -283,15 +283,26 @@ int main() {
     a.label("N_tail");
     a.op(stw(4, 3, 0));
     a.op(blr);
+    a.label("P"); // referenced only by data, and stops at an invalid word
+    a.op(stwu);
+    a.op(cmpwi(0, 3, 0));
+    a.bc(12, 2, "P_out");
+    a.op(0);
+    a.label("P_out");
+    a.op(pop);
+    a.op(blr);
+    a.label("Q"); // data
+    a.op(lwz(0, 3, 0));
+    a.op(0);
     a.label("end");
     a.resolve();
     const W c = a.at("C");
     a.code[6] = addis(3, 0, c >> 16);
     a.code[7] = addi(3, 3, c & 0xFFFF);
 
-    dolw::Bytes data(5 * 4);
+    dolw::Bytes data(7 * 4);
     std::size_t at = 0;
-    for (const char* label : {"A_0", "A_1", "A_2", "S", "F_dead"}) put32(data, at++ * 4, a.at(label));
+    for (const char* label : {"A_0", "A_1", "A_2", "S", "F_dead", "P", "Q"}) put32(data, at++ * 4, a.at(label));
     const dolw::Bytes dol = dolw::image(kText, a.code, kData, data);
 
     gcr::Image image;
@@ -311,7 +322,8 @@ int main() {
                       {"G", "H"},
                       {"H", "L"},
                       {"L", "M"},
-                      {"M", "end"}},
+                      {"M", "P"},
+                      {"P", "Q"}},
                      "discover"))
         return 1;
     const auto with_modules = gcr::discover_functions(image, nullptr, {{a.at("N"), true}});
@@ -327,7 +339,8 @@ int main() {
                       {"L", "M"},
                       {"M", "N"},
                       {"N", "N_tail"},
-                      {"N_tail", "end"}},
+                      {"N_tail", "P"},
+                      {"P", "Q"}},
                      "discover with a module call"))
         return 1;
     if (!check_lz() || !check_rel() || !check_natives()) return 1;
