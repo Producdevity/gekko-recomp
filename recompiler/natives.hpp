@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image.hpp"
+#include "ppc.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -169,13 +170,21 @@ inline std::uint64_t code_hash(const Image& image, std::uint32_t at, std::uint32
 inline bool native_at(const Image& image, std::uint32_t at, const Native& native) {
     return code_hash(image, at, native.length, native.own_address, native.branches) == native.hash;
 }
-inline const Native* native_for(const Image& image, std::uint32_t start, std::uint32_t end) {
-    const std::size_t n = (end - start) / 4;
-    for (const auto& nat : natives()) {
-        if (nat.support || nat.hook || nat.entry || nat.length != n || !native_at(image, start, nat)) continue;
+// Compilers leave a nop or zeros after a function's last instruction, such as RealMode's rfi.
+inline bool same_length(const Image& image, std::uint32_t start, std::uint32_t end, const Native& native) {
+    const std::uint32_t last = start + 4 * native.length;
+    while (end > last && is_padding(image.read32(end - 4))) end -= 4;
+    return end == last;
+}
+inline const Native* native_for(const Image& image, std::uint32_t start, std::uint32_t end,
+                                const std::vector<Native>& table = natives()) {
+    for (const auto& nat : table) {
+        if (nat.support || nat.hook || nat.entry || !same_length(image, start, end, nat) ||
+            !native_at(image, start, nat))
+            continue;
         bool callees = true;
         for (const auto& [name, offset] : nat.callees)
-            for (const auto& other : natives())
+            for (const auto& other : table)
                 if (!std::strcmp(other.name, name) &&
                     !native_at(image, start + static_cast<std::uint32_t>(offset), other))
                     callees = false;
@@ -184,15 +193,13 @@ inline const Native* native_for(const Image& image, std::uint32_t start, std::ui
     return nullptr;
 }
 inline const Native* entry_for(const Image& image, std::uint32_t start, std::uint32_t end) {
-    const std::size_t n = (end - start) / 4;
     for (const auto& nat : natives())
-        if (nat.entry && nat.length == n && native_at(image, start, nat)) return &nat;
+        if (nat.entry && same_length(image, start, end, nat) && native_at(image, start, nat)) return &nat;
     return nullptr;
 }
 inline const Native* hook_for(const Image& image, std::uint32_t start, std::uint32_t end, std::uint32_t& target) {
-    const std::size_t n = (end - start) / 4;
     for (const auto& nat : natives()) {
-        if (!nat.hook || nat.length != n || !native_at(image, start, nat)) continue;
+        if (!nat.hook || !same_length(image, start, end, nat) || !native_at(image, start, nat)) continue;
         const std::uint32_t at = start + 4 * nat.hook, word = image.read32(at);
         if ((word & 0xFC000003u) != 0x48000001u) continue;
         std::uint32_t li = word & 0x03FFFFFCu;

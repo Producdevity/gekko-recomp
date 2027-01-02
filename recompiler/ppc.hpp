@@ -32,6 +32,9 @@ namespace gcr {
     X(ps_merge00) X(ps_merge01) X(ps_merge10) X(ps_merge11) X(dcbz_l)
 // clang-format on
 
+constexpr std::uint32_t kNop = 0x60000000u;
+inline bool is_padding(std::uint32_t w) { return w == 0 || w == kNop; }
+
 enum class Op : std::uint16_t {
 #define GCR_ENUM(name) name,
     GCR_OPS(GCR_ENUM)

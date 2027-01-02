@@ -35,11 +35,10 @@ std::vector<FunctionSymbol> discovered_symbols(const std::vector<Discovered>& fu
 
 namespace {
 
-constexpr std::uint32_t kNop = 0x60000000u, kBlr = 0x4E800020u, kMflrR0 = 0x7C0802A6u;
+constexpr std::uint32_t kBlr = 0x4E800020u, kMflrR0 = 0x7C0802A6u;
 constexpr unsigned kCtr = 9;
 constexpr unsigned kMaxCases = 4096;
 
-bool is_padding(std::uint32_t w) { return w == 0 || w == kNop; }
 bool always(Insn i) { return (i.bo() & 0x14) == 0x14; }
 bool strong(Found f) { return f == Found::entry || f == Found::call || f == Found::tail; }
 

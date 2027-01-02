@@ -1,6 +1,7 @@
 #include "discover.hpp"
 #include "dol_writer.hpp"
 #include "module_entries.hpp"
+#include "natives.hpp"
 #include "ppc_tests.hpp"
 
 #include <cstdio>
@@ -169,6 +170,29 @@ bool check_rel() {
     return true;
 }
 
+// A replaced function matches with a nop after its last instruction, but not with more code.
+bool check_natives() {
+    constexpr W rfi = 0x4C000064u, nop = gcr::kNop;
+    const W clear = rlwinm(3, 3, 0, 2, 31);
+    const std::vector<W> code = {clear, rfi, clear, rfi, nop, clear, rfi, nop, 0, clear, rfi, blr, clear, blr};
+    const std::vector<std::uint8_t> dol = dolw::image(kText, code, kData, dolw::Bytes(4));
+    gcr::Image image;
+    std::string error;
+    if (!image.load_dol_bytes(dol, error)) return false;
+    const std::vector<gcr::Native> table = {{"Known", 2, gcr::code_hash(image, kText, 2)}};
+    const struct {
+        W first, last;
+        bool matches;
+    } cases[] = {{0, 2, true}, {2, 5, true}, {5, 9, true}, {9, 12, false}, {12, 14, false}, {0, 1, false}};
+    for (const auto& c : cases)
+        if ((gcr::native_for(image, kText + 4 * c.first, kText + 4 * c.last, table) != nullptr) != c.matches) {
+            std::printf("FAIL natives: words %u to %u %s\n", c.first, c.last,
+                        c.matches ? "not recognised" : "taken for another function");
+            return false;
+        }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -306,7 +330,7 @@ int main() {
                       {"N_tail", "end"}},
                      "discover with a module call"))
         return 1;
-    if (!check_lz() || !check_rel()) return 1;
+    if (!check_lz() || !check_rel() || !check_natives()) return 1;
     const auto entries = gcr::register_save_entries(image);
     const W h = a.at("H");
     bool ok = entries.size() == 3;
