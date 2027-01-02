@@ -71,7 +71,7 @@ inline W psq_st(W frs, W ra, W w, W i, std::int32_t o) {
 }
 
 // A CR field's value is LT GT EQ SO as 4 bits. The tests are translated in exact mode, where returns write back every
-// register.
+// register. Those named preserved_registers also run without it.
 struct Check {
     enum Kind { gpr, cr, ca, fpr, ps1, mem32 } kind;
     unsigned index;
@@ -344,6 +344,31 @@ inline std::vector<Test> tests() {
          {},
          {},
          {{Check::gpr, 5, 0x24690ECA}, {Check::gpr, 10, kVirtual + 0x100}}});
+    t.push_back({"preserved_registers",
+                 {d(37, 1, 1, -32), mflr(0), stw(0, 1, 36), stw(20, 1, 24), stw(21, 1, 28), li(20, 7), b(9 * 4, 1),
+                  addi(3, 21, 0), lwz(20, 1, 24), lwz(21, 1, 28), lwz(0, 1, 36), mtlr(0), addi(1, 1, 32), blr, 0},
+                 {{3, 0}},
+                 {},
+                 {},
+                 {{Check::gpr, 3, 8}}});
+    t.push_back({"preserved_registers_callee", {addi(21, 20, 1), blr}, {}, {}, {}, {}});
+    t.push_back(
+        {"preserved_registers_restored",
+         {d(37, 1, 1, -64), mflr(0), stw(0, 1, 68), addi(11, 1, 64), b(11 * 4, 1), li(20, 7), li(31, 9), b(-9 * 4, 1),
+          addi(3, 21, 0), addi(11, 1, 64), b(18 * 4, 1), lwz(0, 1, 68), mtlr(0), addi(1, 1, 64), blr},
+         {{3, 0}, {20, 0x1234}, {31, 0x5678}},
+         {},
+         {},
+         {{Check::gpr, 3, 8}, {Check::gpr, 20, 0x1234}, {Check::gpr, 31, 0x5678}}});
+    std::vector<W> save, restore;
+    for (W n = 20; n < 32; ++n) {
+        save.push_back(stw(n, 11, -4 * static_cast<std::int32_t>(32 - n)));
+        restore.push_back(lwz(n, 11, -4 * static_cast<std::int32_t>(32 - n)));
+    }
+    save.push_back(blr);
+    restore.push_back(blr);
+    t.push_back({"preserved_registers_save", save, {}, {}, {}, {}});
+    t.push_back({"preserved_registers_restore", restore, {}, {}, {}, {}});
     t.push_back({"hardware_order",
                  {xo(4, 3, 5, 491), stw(4, 10, 0x60), stw(3, 10, 0x68), stw(5, 10, 0x64), stw(3, 10, 0x6C),
                   d(40, 6, 10, 0x70), blr},

@@ -92,12 +92,23 @@ if(TARGET gekko-recomp)
     add_executable(gc-ppc-tests ppc_run.cpp)
     target_link_libraries(gc-ppc-tests PRIVATE gc_ppc_code)
     add_test(NAME ppc_instructions COMMAND gc-ppc-tests)
+    gekko_recompile(gc_ppc_calls_code DOL "${ppc_dir}/tests.dol" SYMBOLS "${ppc_dir}/symbols.txt" FILES 1)
+    add_executable(gc-ppc-calls-test ppc_run.cpp)
+    target_link_libraries(gc-ppc-calls-test PRIVATE gc_ppc_calls_code)
+    add_test(NAME preserved_registers COMMAND gc-ppc-calls-test --only preserved_registers)
 
     add_executable(gc-discover-test discover_run.cpp ../recompiler/discover.cpp ../recompiler/image.cpp
         ../recompiler/module_entries.cpp ../recompiler/ppc.cpp)
     target_include_directories(gc-discover-test PRIVATE ../recompiler)
     target_link_libraries(gc-discover-test PRIVATE starlet_disc)
     add_test(NAME discover COMMAND gc-discover-test)
+
+    add_executable(gc-register-flow-test register_flow_run.cpp ../recompiler/program.cpp ../recompiler/register_flow.cpp
+        ../recompiler/spin_loop.cpp ../recompiler/discover.cpp ../recompiler/image.cpp ../recompiler/module_entries.cpp
+        ../recompiler/ppc.cpp)
+    target_include_directories(gc-register-flow-test PRIVATE ../recompiler)
+    target_link_libraries(gc-register-flow-test PRIVATE starlet_disc)
+    add_test(NAME register_flow COMMAND gc-register-flow-test)
 
     add_executable(gc-spin-loop-test spin_loop_run.cpp ../recompiler/spin_loop.cpp ../recompiler/image.cpp
         ../recompiler/ppc.cpp)

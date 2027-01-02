@@ -3,6 +3,7 @@
 #include "discover.hpp"
 #include "natives.hpp"
 #include "ppc.hpp"
+#include "register_flow.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -113,6 +114,8 @@ bool build_program(const Image& image, const std::vector<FunctionSymbol>& symbol
             program.functions[t->second].end == target + 4)
             program.functions[t->second].hle = nat->name;
     }
+    for (const std::uint32_t start : register_passing_functions(image, program.functions))
+        program.functions[program.by_start.at(start)].exact = true;
     for (auto& [a, h] : config.hle)
         if (!program.by_start.count(a)) {
             error = "hle target is not a function: " + h;

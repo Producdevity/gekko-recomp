@@ -17,6 +17,7 @@ if(GC_BUILD_RECOMPILER)
         recompiler/image.cpp
         recompiler/ppc.cpp
         recompiler/program.cpp
+        recompiler/register_flow.cpp
         recompiler/spin_loop.cpp)
     add_executable(gcdiscover
         recompiler/discover_main.cpp

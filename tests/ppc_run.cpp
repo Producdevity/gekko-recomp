@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,7 +27,7 @@ struct Registers final : gcrt::Device {
 };
 } // namespace
 
-int run_suite(const char* blob, const char* wrong_blob) {
+int run_suite(const char* blob, const char* wrong_blob, const std::string& only) {
     if (!gcrt::memory_init()) {
         std::fprintf(stderr, "cannot map guest memory\n");
         return 1;
@@ -66,7 +67,7 @@ int run_suite(const char* blob, const char* wrong_blob) {
     auto data = ppct::data_image(switch_base + 16, switch_base + 24);
     for (std::size_t n = 0; n < tests.size(); ++n) {
         const auto& t = tests[n];
-        if (t.checks.empty()) continue;
+        if (t.checks.empty() || t.name.compare(0, only.size(), only)) continue;
         std::memcpy(gcrt::host(ppct::kData), data.data(), data.size());
         gc_ctx c{};
         c.mem = gc_mem;
@@ -100,7 +101,7 @@ int run_suite(const char* blob, const char* wrong_blob) {
         }
     }
     for (std::size_t n = 0; n < tests.size(); ++n) {
-        if (tests[n].name != "outside") continue;
+        if (tests[n].name != "outside" || !only.empty()) continue;
         for (std::uint32_t base : {0xFFFFFFF0u, 0x10u, 0u, 0x80000000u}) {
             std::fflush(nullptr);
             const pid_t child = fork();
@@ -130,6 +131,12 @@ int run_suite(const char* blob, const char* wrong_blob) {
 }
 
 int main(int argc, char** argv) {
-    // IMAGE and, optionally, one for the other memory layout, which the loader must refuse.
-    return run_suite(argc > 1 ? argv[1] : nullptr, argc > 2 ? argv[2] : nullptr);
+    // [--only NAMES] IMAGE and, optionally, one for the other memory layout, which the loader must refuse.
+    std::string only;
+    if (argc > 2 && std::string(argv[1]) == "--only") {
+        only = argv[2];
+        argv += 2;
+        argc -= 2;
+    }
+    return run_suite(argc > 1 ? argv[1] : nullptr, argc > 2 ? argv[2] : nullptr, only);
 }

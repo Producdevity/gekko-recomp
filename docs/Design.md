@@ -35,14 +35,15 @@ and hash match an entry in `recompiler/natives.hpp` is replaced by runtime code.
   | Calls | The same, except that CR1 is the only CR field and the carry flag is left out |
   | Returns | r1-r4, r13, f1, f2, the overflow flags |
 
-  `exact` in the configuration writes back everything for one function. `gcbe` also skips registers
-  whose value hasn't changed.
+  Functions that pass each other values in r14-r31 or f14-f31, as some hand-written assembly does, write
+  back everything. `recompiler/register_flow.cpp` finds them among direct calls within a DOL or module; `exact` in the
+  configuration marks others. `gcbe` also skips registers whose value hasn't changed.
   A callee can therefore save an older r14-r31 or f14-f31 in its stack frame than the console does.
   Only code that reads its stack uninitialised can see that.
 - Branches inside a function become `goto`s. `bctr` goes through a `switch` over the data words that
   point into the function, then through the global function table.
 - Interrupts are delivered at the end of each loop iteration, after testing one flag. A loop that only
-  rereads memory at fixed addresses counts as a wait, and the runtime sleeps until the next event.
+  rereads memory at fixed addresses, or does so between calls of OSYieldThread, counts as a wait, and the runtime sleeps until the next event.
 - FPRs are doubles with a separate second half for paired singles. Single operations round to single,
   fused ones once when their operands are singles, and fill both halves. Quantized loads and stores follow
   the GQRs.

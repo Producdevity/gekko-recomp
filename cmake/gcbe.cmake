@@ -10,6 +10,7 @@ add_library(gcbe_translator STATIC
     ${gcbe_root}/recompiler/a64_translate.cpp
     ${gcbe_root}/recompiler/discover.cpp
     ${gcbe_root}/recompiler/program.cpp
+    ${gcbe_root}/recompiler/register_flow.cpp
     ${gcbe_root}/recompiler/spin_loop.cpp
     ${gcbe_root}/recompiler/image.cpp
     ${gcbe_root}/recompiler/ppc.cpp)
@@ -65,6 +66,12 @@ if(GC_TESTS AND TARGET gc-ppc-gen)
     gcbe_add_layout_tests(ppc_instructions_gcbe
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests.gcbe;${gcbe_ppc}/tests-base.gcbe"
         "gc-ppc-tests-gcbe;${gcbe_ppc}/tests-base.gcbe;${gcbe_ppc}/tests.gcbe")
+    gcbe_test_images("${gcbe_ppc}/calls" gcbe_ppc_calls_image "${gcbe_ppc}/tests.dol" "${gcbe_ppc}/symbols.txt")
+    add_dependencies(gcbe_ppc_calls_image gcbe_ppc_image)
+    add_dependencies(gc-ppc-tests-gcbe gcbe_ppc_calls_image)
+    gcbe_add_layout_tests(preserved_registers_gcbe
+        "gc-ppc-tests-gcbe;--only;preserved_registers;${gcbe_ppc}/calls.gcbe"
+        "gc-ppc-tests-gcbe;--only;preserved_registers;${gcbe_ppc}/calls-base.gcbe")
 endif()
 
 if(GC_TESTS)
