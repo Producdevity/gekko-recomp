@@ -19,7 +19,7 @@ struct Native {
     std::uint32_t address = 0;
     // A match needs these functions at these offsets from its start.
     std::vector<std::pair<const char*, std::int32_t>> callees = {};
-    // Matched only as a callee, never replaced.
+    // Matched only as a callee or in a spin loop, never replaced.
     bool support = false;
     bool sunshine = false;
     // The hash ignores the low halves of addi and addis, which hold the function's own address.
@@ -104,6 +104,9 @@ inline const std::vector<Native>& natives() {
         // MSL (e_sqrt.c); its code holds the address of __float_nan.
         {"sqrt", 146, 0xe71c12f708bfb267ull, 0x802E8620u, {}, false, false, false, false, false, 0, true},
         {"OSGetTime", 6, 0x6a047f5472bb2669ull},
+        // The first is from the GameCube SDK, the second from the Wii SDK.
+        {"OSYieldThread", 13, 0x0a1604274b6ce623ull, 0, {}, true, false, false, false, true},
+        {"OSYieldThread", 15, 0x0edfaa32e067ba14ull, 0, {}, true, false, false, false, true},
         // OSLoadContext of newer SDKs
         {"OSSaveContext", 32, 0x3ceb7c42d7aa573full, 0, {}, false, false, false, true},
         {"OSLoadContext", 54, 0xf64e7ffb0cdbb98eull, 0, {}, false, false, true},

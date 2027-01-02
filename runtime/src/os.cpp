@@ -65,6 +65,7 @@ std::unordered_map<std::uint32_t, Fiber*> homes;   // by the OSContext they star
 std::uint32_t next_token = 0;
 std::uint32_t next_fiber_id = 1;
 std::uint64_t fibers = 1;
+bool switched = false; // since the last gc_spin
 
 std::uint32_t make_token() {
     // No code is this low, so a token can't be mistaken for an entry point.
@@ -186,6 +187,7 @@ void switch_to(Fiber* next) {
     Fiber* self = current;
     current = next;
     left = self;
+    switched = true;
     set_attention_context(&next->regs);
     gcrt_fiber_switch(&self->sp, next->sp);
     arrived();
@@ -493,7 +495,8 @@ __attribute__((noinline)) void gc_spin(gc_ctx* c) {
     gx_flush();
     run_events();
     vi_guest_idle();
-    if (deliver_pending(c)) return;
+    // A yielding loop waits only once no other thread runs in between.
+    if (deliver_pending(c) || std::exchange(switched, false)) return;
     const std::uint64_t since = virtual_time ? 0 : now_ns();
     const bool gx = !virtual_time && gx_busy();
     static const bool why = std::getenv("GCRT_IDLE_WHY") != nullptr;

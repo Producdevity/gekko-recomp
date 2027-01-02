@@ -16,7 +16,8 @@ if(GC_BUILD_RECOMPILER)
         recompiler/emit.cpp
         recompiler/image.cpp
         recompiler/ppc.cpp
-        recompiler/program.cpp)
+        recompiler/program.cpp
+        recompiler/spin_loop.cpp)
     add_executable(gcdiscover
         recompiler/discover_main.cpp
         recompiler/discover.cpp

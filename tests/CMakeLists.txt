@@ -94,6 +94,12 @@ if(TARGET gekko-recomp)
     target_include_directories(gc-discover-test PRIVATE ../recompiler)
     target_link_libraries(gc-discover-test PRIVATE starlet_disc)
     add_test(NAME discover COMMAND gc-discover-test)
+
+    add_executable(gc-spin-loop-test spin_loop_run.cpp ../recompiler/spin_loop.cpp ../recompiler/image.cpp
+        ../recompiler/ppc.cpp)
+    target_include_directories(gc-spin-loop-test PRIVATE ../recompiler)
+    target_link_libraries(gc-spin-loop-test PRIVATE gcrt starlet_disc)
+    add_test(NAME spin_loop COMMAND gc-spin-loop-test)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter)

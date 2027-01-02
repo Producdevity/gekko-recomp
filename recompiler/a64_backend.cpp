@@ -12,6 +12,7 @@
 #include "gcrt/recomp.h"
 #include "ppc.hpp"
 #include "program.hpp"
+#include "spin_loop.hpp"
 
 #include <algorithm>
 #include <array>

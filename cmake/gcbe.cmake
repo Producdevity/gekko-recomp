@@ -10,6 +10,7 @@ add_library(gcbe_translator STATIC
     ${gcbe_root}/recompiler/a64_translate.cpp
     ${gcbe_root}/recompiler/discover.cpp
     ${gcbe_root}/recompiler/program.cpp
+    ${gcbe_root}/recompiler/spin_loop.cpp
     ${gcbe_root}/recompiler/image.cpp
     ${gcbe_root}/recompiler/ppc.cpp)
 target_include_directories(gcbe_translator PUBLIC ${gcbe_root}/recompiler ${gcbe_root}/backend/include

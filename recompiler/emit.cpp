@@ -1,6 +1,7 @@
 #include "emit.hpp"
 
 #include "abi.hpp"
+#include "spin_loop.hpp"
 
 #include <algorithm>
 #include <cstdarg>
