@@ -315,6 +315,12 @@ public:
     void fmsub(unsigned d, unsigned n, unsigned m, unsigned a) { fp3(0, 1, d, n, m, a); }
     void fnmadd(unsigned d, unsigned n, unsigned m, unsigned a) { fp3(1, 0, d, n, m, a); }
     void fnmsub(unsigned d, unsigned n, unsigned m, unsigned a) { fp3(1, 1, d, n, m, a); }
+    void fmadd_s(unsigned d, unsigned n, unsigned m, unsigned a) {
+        emit(0x1F000000u | (m << 16) | (a << 10) | (n << 5) | d);
+    }
+    void fnmsub_s(unsigned d, unsigned n, unsigned m, unsigned a) {
+        emit(0x1F208000u | (m << 16) | (a << 10) | (n << 5) | d);
+    }
     void fcmp(unsigned n, unsigned m) { emit(0x1E602000u | (m << 16) | (n << 5)); }
     void fcmp_zero(unsigned n) { emit(0x1E602008u | (n << 5)); }
     void fcsel(unsigned d, unsigned n, unsigned m, Cond c) { emit(0x1E600C00u | (m << 16) | (c << 12) | (n << 5) | d); }

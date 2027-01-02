@@ -24,21 +24,20 @@ using gcrt::host;
 namespace {
 
 // ps0 in lane 0, ps1 in lane 1.
-using Pair = float64x2_t;
+using Pair = float32x2_t;
 
 std::uint8_t* matrix(std::uint32_t ea, std::uint32_t size) {
     if (gc_is_io(ea) || gc_is_io(ea + size - 1)) gcrt::fatal("matrix at hardware address %08x", ea);
     return host(ea);
 }
 // psq_l with a float GQR.
-Pair load(const std::uint8_t* p) { return vcvt_f64_f32(vreinterpret_f32_u8(vrev32_u8(vld1_u8(p)))); }
+Pair load(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
 // psq_st with a float GQR.
-void store(std::uint8_t* p, Pair v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(vcvt_f32_f64(v)))); }
-Pair rs(Pair v) { return vcvt_f64_f32(vcvt_f32_f64(v)); }
+void store(std::uint8_t* p, Pair v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(v))); }
 // ps_muls0/ps_muls1: a * c[lane].
-template <int L> Pair muls(Pair a, Pair c) { return rs(vmulq_laneq_f64(a, c, L)); }
+template <int L> Pair muls(Pair a, Pair c) { return vmul_lane_f32(a, c, L); }
 // ps_madds0/ps_madds1: a * c[lane] + b.
-template <int L> Pair madds(Pair a, Pair c, Pair b) { return rs(vfmaq_laneq_f64(b, a, c, L)); }
+template <int L> Pair madds(Pair a, Pair c, Pair b) { return vfma_lane_f32(b, a, c, L); }
 
 // Scalar forms hold a single in a double, as the FPRs do. Callers check each vector once, with vec.
 double rs1(double x) { return static_cast<double>(static_cast<float>(x)); }
@@ -65,8 +64,6 @@ void set_f(gc_ctx* c, unsigned n, P v) {
 }
 std::uint8_t* vec(std::uint32_t ea) { return matrix(ea, 12); }
 double lfs(std::uint32_t ea) { return static_cast<double>(gc_u2f(gcrt::read32(ea))); }
-float32x2_t load2(const std::uint8_t* p) { return vreinterpret_f32_u8(vrev32_u8(vld1_u8(p))); }
-void store2(std::uint8_t* p, float32x2_t v) { vst1_u8(p, vrev32_u8(vreinterpret_u8_f32(v))); }
 
 float ldf(std::uint32_t ea) { return gc_u2f(gc_ld32(gc_mem, ea)); }
 void stf(std::uint32_t ea, float v) { gc_st32(gc_mem, ea, gc_f2u(v)); }
@@ -86,7 +83,7 @@ std::uint32_t fctiwz(float v) {
 
 // MSL's sinf and cosf (trigf.c) as Super Mario Sunshine compiles them. Callers observe only f1 and the stack frame.
 constexpr std::uint32_t kFourOverPiM1 = 0x803E67C8u, kSinCosOnQuadrant = 0x803AB2C4u, kSinCosPoly = 0x803AB2E4u;
-double madds(double a, double c, double b) { return gc_rs(std::fma(a, c, b)); }
+double madds(double a, double c, double b) { return gc_fmas(a, c, b); }
 double poly(unsigned i) { return lfs(kSinCosPoly + 4 * i); }
 double quadrant(unsigned n, unsigned i) { return lfs(kSinCosOnQuadrant + 8 * n + 4 * i); }
 struct Reduced {
@@ -132,9 +129,9 @@ void hle_sinf(gc_ctx* c) {
 void hle_cosf(gc_ctx* c) {
     const Reduced r = trig_reduce(c);
     const double f = r.fraction, s = r.square;
-    if (r.small) return set_f1(c, gc_rs(-std::fma(f, quadrant(r.n, 0), -quadrant(r.n, 1))));
+    if (r.small) return set_f1(c, gc_fnmas(f, quadrant(r.n, 0), -quadrant(r.n, 1)));
     if (r.n & 1) {
-        const double t = gc_rs(-std::fma(s, madds(s, madds(s, madds(poly(1), s, poly(3)), poly(5)), poly(7)), poly(9)));
+        const double t = gc_fnmas(s, madds(s, madds(s, madds(poly(1), s, poly(3)), poly(5)), poly(7)), poly(9));
         return set_f1(c, gc_rs(gc_rs(f * t) * quadrant(r.n, 0)));
     }
     const double t = madds(s, madds(s, madds(s, madds(poly(0), s, poly(2)), poly(4)), poly(6)), poly(8));
@@ -171,7 +168,7 @@ void hle_PSMTXConcat(gc_ctx* c) {
                a5 = load(a + 40);
     const Pair b0 = load(b), b1 = load(b + 8), b2 = load(b + 16), b3 = load(b + 24), b4 = load(b + 32),
                b5 = load(b + 40);
-    const Pair unit = {0.0, 1.0}; // the SDK's Unit01
+    const Pair unit = {0.0f, 1.0f}; // the SDK's Unit01
     Pair r0 = muls<0>(b0, a0), r1 = muls<0>(b1, a0), r2 = muls<0>(b0, a2), r3 = muls<0>(b1, a2);
     r0 = madds<1>(b2, a0, r0);
     r2 = madds<1>(b2, a2, r2);
@@ -201,10 +198,10 @@ void hle_PSMTXConcat(gc_ctx* c) {
     gc_st64(gc_mem, frame + 8, gc_d2u(c->f[14]));
     gc_st64(gc_mem, frame + 16, gc_d2u(c->f[15]));
     gc_st64(gc_mem, frame + 40, gc_d2u(c->f[31]));
-    c->f[1] = vgetq_lane_f64(a1, 0);
-    c->ps1[1] = vgetq_lane_f64(a1, 1);
-    c->f[2] = vgetq_lane_f64(r4, 0);
-    c->ps1[2] = vgetq_lane_f64(r4, 1);
+    c->f[1] = vget_lane_f32(a1, 0);
+    c->ps1[1] = vget_lane_f32(a1, 1);
+    c->f[2] = vget_lane_f32(r4, 0);
+    c->ps1[2] = vget_lane_f32(r4, 1);
 }
 
 // The guest's W=1 loads leave ps1 = 1.0, which the W=1 store drops. A single-precision sum of two singles equals their
@@ -213,8 +210,8 @@ static void vec_add_sub(gc_ctx* c, bool subtract) {
     const std::uint8_t* a = vec(c->r[3]);
     const std::uint8_t* b = vec(c->r[4]);
     std::uint8_t* ab = vec(c->r[5]);
-    const float32x2_t axy = load2(a), bxy = load2(b);
-    store2(ab, subtract ? vsub_f32(axy, bxy) : vadd_f32(axy, bxy));
+    const float32x2_t axy = load(a), bxy = load(b);
+    store(ab, subtract ? vsub_f32(axy, bxy) : vadd_f32(axy, bxy));
     const float az = lf(a + 8), bz = lf(b + 8);
     sf(ab + 8, subtract ? az - bz : az + bz);
     c->f[2] = vget_lane_f32(axy, 0);
@@ -228,8 +225,8 @@ void hle_PSVECScale(gc_ctx* c) {
     const std::uint8_t* src = vec(c->r[3]);
     std::uint8_t* dst = vec(c->r[4]);
     const double s = c->f[1];
-    const float32x2_t xy = load2(src);
-    store2(dst, vcvt_f32_f64(vmulq_n_f64(vcvt_f64_f32(xy), s)));
+    const float32x2_t xy = load(src);
+    store(dst, vcvt_f32_f64(vmulq_n_f64(vcvt_f64_f32(xy), s)));
     sf(dst + 8, rs1(lf(src + 8) * s));
     c->f[2] = vget_lane_f32(xy, 0);
     c->ps1[2] = vget_lane_f32(xy, 1);
@@ -240,7 +237,7 @@ void hle_PSVECSquareMag(gc_ctx* c) {
     const P xy = psq_l(v);
     const P sq = {rs1(xy.ps0 * xy.ps0), rs1(xy.ps1 * xy.ps1)};
     const double z = lf(v + 8);
-    const P acc = {rs1(std::fma(z, z, sq.ps0)), rs1(std::fma(z, z, sq.ps1))};
+    const P acc = {gc_fmas(z, z, sq.ps0), gc_fmas(z, z, sq.ps1)};
     set_f(c, 1, {rs1(acc.ps0 + sq.ps1), rs1(sq.ps1)});
     set_f(c, 2, xy);
 }
@@ -253,7 +250,7 @@ void hle_PSVECNormalize(gc_ctx* c) {
     const P xy = psq_l(src);
     const P sq = {rs1(xy.ps0 * xy.ps0), rs1(xy.ps1 * xy.ps1)};
     const P z = {lf(src + 8), 1.0};
-    const P acc = {rs1(std::fma(z.ps0, z.ps0, sq.ps0)), rs1(std::fma(z.ps1, z.ps1, sq.ps1))};
+    const P acc = {gc_fmas(z.ps0, z.ps0, sq.ps0), gc_fmas(z.ps1, z.ps1, sq.ps1)};
     const P mag = {rs1(acc.ps0 + sq.ps1), rs1(z.ps1)};
     const double est = rs1(1.0 / std::sqrt(mag.ps0));
     const double est2 = rs1(est * est);
@@ -279,8 +276,8 @@ void hle_PSVECCrossProduct(gc_ctx* c) {
     const double bz = lf(b + 8);
     const P t4 = {rs1(bxy.ps0 * az), rs1(bxy.ps1 * az)};
     const P t7 = {rs1(bxy.ps0 * axy.ps0), rs1(bxy.ps1 * axy.ps0)};
-    const P t5 = {rs1(std::fma(axy.ps0, bz, -t4.ps0)), rs1(std::fma(axy.ps1, bz, -t4.ps1))};
-    const P t8 = {rs1(std::fma(axy.ps0, byx.ps0, -t7.ps0)), rs1(std::fma(axy.ps1, byx.ps1, -t7.ps1))};
+    const P t5 = {gc_fmas(axy.ps0, bz, -t4.ps0), gc_fmas(axy.ps1, bz, -t4.ps1)};
+    const P t8 = {gc_fmas(axy.ps0, byx.ps0, -t7.ps0), gc_fmas(axy.ps1, byx.ps1, -t7.ps1)};
     sf(axb, t5.ps1);
     psq_st(axb + 4, {-t5.ps0, -t8.ps1});
     set_f(c, 1, bxy);
@@ -350,10 +347,10 @@ void hle_WriteMTXPS4x3(gc_ctx* c) {
     for (unsigned k = 0; k < 12; ++k) w[k] = single_word(m + 4 * k);
     for (unsigned k = 0; k < 6; ++k) store_fifo(dst, (std::uint64_t{w[2 * k]} << 32) | w[2 * k + 1], 8);
     const Pair r1 = load(m + 8), r2 = load(m + 16);
-    c->f[1] = vgetq_lane_f64(r1, 0);
-    c->ps1[1] = vgetq_lane_f64(r1, 1);
-    c->f[2] = vgetq_lane_f64(r2, 0);
-    c->ps1[2] = vgetq_lane_f64(r2, 1);
+    c->f[1] = vget_lane_f32(r1, 0);
+    c->ps1[1] = vget_lane_f32(r1, 1);
+    c->f[2] = vget_lane_f32(r2, 0);
+    c->ps1[2] = vget_lane_f32(r2, 1);
 }
 void hle_WriteMTXPS3x3from3x4(gc_ctx* c) {
     const std::uint8_t* m = matrix(c->r[3], 48);
@@ -366,8 +363,8 @@ void hle_WriteMTXPS3x3from3x4(gc_ctx* c) {
     }
     const Pair xy = load(m + 16);
     c->f[1] = c->ps1[1] = lf(m + 8);
-    c->f[2] = vgetq_lane_f64(xy, 0);
-    c->ps1[2] = vgetq_lane_f64(xy, 1);
+    c->f[2] = vget_lane_f32(xy, 0);
+    c->ps1[2] = vget_lane_f32(xy, 1);
 }
 
 // Luigi's Mansion. Elements are read and written one by one in the guest's order.

@@ -584,6 +584,7 @@ private:
     void emit_rotate(Insn i, Op op);
     void emit_fp(std::uint32_t pc, Insn i, Op op);
     void emit_ps(Insn i, Op op);
+    void fused_for_single(unsigned out, unsigned x, unsigned z, unsigned y, bool subtract);
     void emit_cr(Insn i, Op op);
     void emit_spr(std::uint32_t pc, Insn i, Op op);
     void emit_branch(std::uint32_t pc, Insn i, Op op);
@@ -3569,6 +3570,63 @@ void Compiler::emit_rotate(Insn i, Op op) {
     }
 }
 
+// out = x * z + y, or - y, for a narrowing that gives the sum rounded once when x, y and z hold singles. The double sum
+// can hide on which side of the midpoint between two singles the exact one lies; a midpoint ends in a one and 28 zeros.
+// Exact sums end in 29 zeros and are common, so they stay out of the cold path.
+void Compiler::fused_for_single(unsigned out, unsigned x, unsigned z, unsigned y, bool subtract) {
+    constexpr std::uint32_t kBelowMidpoint = 0x0FFFFFFFu, kHalfSingleUlp = 0x10000000u;
+    constexpr unsigned kMantissaBits = 52, kExponentBits = 11, kSingleDenormal = 1023 - 127;
+    const int again = new_label(), cont = new_label();
+    const bool overwrites = out == x || out == y || out == z;
+    if (overwrites) a_.fmov_from_d(kT1, out);
+    if (subtract) a_.fnmsub(out, x, z, y);
+    else a_.fmadd(out, x, z, y);
+    a_.fmov_from_d(kT0, out);
+    a_.tst_imm(kT0, kBelowMidpoint);
+    jcc(a64::NE, cont);
+    a_.tst_imm(kT0, kHalfSingleUlp);
+    jcc(a64::NE, again);
+    // Denormal singles have their midpoints higher up. Zero wraps past their range.
+    a_.lsr_imm(kT0, kT0, kMantissaBits, true);
+    a_.ubfx(kT0, kT0, 0, kExponentBits);
+    a_.sub_imm(kT0, kT0, 1);
+    a_.cmp_imm(kT0, kSingleDenormal);
+    jcc(a64::LO, again);
+    bind(cont);
+    cold([=] {
+        constexpr unsigned kFirst = kScrF[0], kCount = sizeof kScrF / sizeof kScrF[0], kArea = kCount * 8 + 16;
+        const int restore = new_label();
+        bind(again);
+        a_.sub_imm(a64::SP, a64::SP, kArea, true);
+        for (unsigned k = 0; k < kCount; ++k) a_.strd(kFirst + k, a64::SP, k * 8);
+        const unsigned overwritten = kCount * 8;
+        if (overwrites) a_.strx(kT1, a64::SP, overwritten);
+        const unsigned wide = kFirst + 3;
+        unsigned single = kFirst;
+        for (const unsigned operand : {x, z, y}) {
+            unsigned from = operand;
+            if (operand >= kFirst) {
+                from = wide;
+                a_.ldrd(from, a64::SP, operand == out ? overwritten : (operand - kFirst) * 8);
+            }
+            a_.fmov_from_d(kT0, from);
+            a_.fcvt_sd(single, from);
+            a_.fcvt_ds(wide, single++);
+            a_.fmov_from_d(kT1, wide);
+            a_.cmp(kT0, kT1, true);
+            jcc(a64::NE, restore);
+        }
+        if (subtract) a_.fnmsub_s(wide, kFirst, kFirst + 1, kFirst + 2);
+        else a_.fmadd_s(wide, kFirst, kFirst + 1, kFirst + 2);
+        a_.fcvt_ds(wide, wide);
+        a_.strd(wide, a64::SP, (out - kFirst) * 8);
+        bind(restore);
+        for (unsigned k = 0; k < kCount; ++k) a_.ldrd(kFirst + k, a64::SP, k * 8);
+        a_.add_imm(a64::SP, a64::SP, kArea, true);
+        jmp(cont);
+    });
+}
+
 void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
     unsigned d = i.rd(), a = i.ra(), b = i.rb(), c = i.rc();
     auto A_d = [&] { return rf_d(V_F + a, 28); };
@@ -3666,21 +3724,20 @@ void Compiler::emit_fp(std::uint32_t pc, Insn i, Op op) {
     case Op::fmsubs:
     case Op::fnmadds:
     case Op::fnmsubs: {
-        unsigned x = A_d(), y = B_d(), z = C_d(), r = dst();
-        switch (op) {
-        case Op::fmadds: a_.fmadd(31, x, z, y); break;
-        case Op::fmsubs: a_.fnmsub(31, x, z, y); break;
-        case Op::fnmadds:
-            a_.fmadd(31, x, z, y);
-            a_.fneg(31, 31);
-            break;
-        case Op::fnmsubs:
-            a_.fnmsub(31, x, z, y);
-            a_.fneg(31, 31);
-            break;
-        default: break;
+        const bool subtract = op == Op::fmsubs || op == Op::fnmsubs, negate = op == Op::fnmadds || op == Op::fnmsubs;
+        unsigned r;
+        if (is_s(a) && is_s(b) && is_s(c)) {
+            unsigned x = A_s(), y = B_s(), z = C_s();
+            r = dst();
+            if (subtract) a_.fnmsub_s(r, x, z, y);
+            else a_.fmadd_s(r, x, z, y);
+        } else {
+            unsigned x = A_d(), y = B_d(), z = C_d();
+            r = dst();
+            fused_for_single(31, x, z, y, subtract);
+            a_.fcvt_sd(r, 31);
         }
-        a_.fcvt_sd(r, 31);
+        if (negate) a_.fneg_s(r, r);
         single_done_s(r);
         break;
     }
@@ -3874,14 +3931,11 @@ void Compiler::emit_ps(Insn i, Op op) {
         case SUB: a_.fsub(out, xa, xb); break;
         case MUL: a_.fmul(out, xa, xc); break;
         case DIV: a_.fdiv(out, xa, xb); break;
-        case MADD: a_.fmadd(out, xa, xc, xb); break;
-        case MSUB: a_.fnmsub(out, xa, xc, xb); break;
+        case MADD:
+        case MSUB: fused_for_single(out, xa, xc, xb, kind == MSUB); break;
         case NMADD:
-            a_.fmadd(out, xa, xc, xb);
-            a_.fneg(out, out);
-            break;
         case NMSUB:
-            a_.fnmsub(out, xa, xc, xb);
+            fused_for_single(out, xa, xc, xb, kind == NMSUB);
             a_.fneg(out, out);
             break;
         case RES:

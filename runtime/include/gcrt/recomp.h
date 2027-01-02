@@ -271,6 +271,13 @@ static inline double gc_fneg(double x) {
     return -x;
 }
 static inline double gc_fnma(double a, double c, double b) { return gc_fneg(__builtin_fma(a, c, b)); }
+/* Single-precision forms: rounded once when the operands hold singles, as the architecture requires of them. */
+static inline double gc_fmas(double a, double c, double b) {
+    const float x = (float)a, y = (float)b, z = (float)c;
+    if ((double)x == a && (double)y == b && (double)z == c) return (double)__builtin_fmaf(x, z, y);
+    return gc_rs(__builtin_fma(a, c, b));
+}
+static inline double gc_fnmas(double a, double c, double b) { return gc_fneg(gc_fmas(a, c, b)); }
 
 #define LD32(ea) gc_ld32(M, (ea))
 #define LD16(ea) gc_ld16(M, (ea))

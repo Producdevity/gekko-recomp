@@ -16,6 +16,12 @@ namespace {
 
 std::mt19937_64 rng(20261110);
 
+// Fused operations on these often land next to the midpoint of two singles.
+double midpoint_value() {
+    static const double values[] = {1.5,      -1.5,           0x1.000002p0,   -0x1.000002p0,       0x1p-55,
+                                    -0x1p-55, 0x1.000002p-75, 0x1.fffffcp-76, 0x1p-127 + 0x1p-149, 0.0};
+    return values[rng() % (sizeof values / sizeof values[0])];
+}
 double fp_value() {
     static const std::uint64_t specials[] = {
         0x0000000000000000ull, 0x8000000000000000ull, 0x3FF0000000000000ull, 0xBFF0000000000000ull,
@@ -289,8 +295,8 @@ int main(int argc, char** argv) {
             init.r[10] = gcbef::kData + 0x1000;
             init.r[11] = static_cast<std::uint32_t>(rng() % 0x40) * 4;
             for (unsigned r = 0; r < 32; ++r) {
-                init.f[r] = fp_value();
-                init.ps1[r] = rng() % 4 ? fp_value() : init.f[r];
+                init.f[r] = s % 4 == 3 ? midpoint_value() : fp_value();
+                init.ps1[r] = s % 4 == 3 ? midpoint_value() : rng() % 4 ? fp_value() : init.f[r];
                 init.cr[r] = rng() & 1;
             }
             init.lr = int_value();
