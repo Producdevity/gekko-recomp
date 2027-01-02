@@ -42,6 +42,10 @@ add_executable(gc-ai-dma-test ai_dma_run.cpp)
 target_link_libraries(gc-ai-dma-test PRIVATE gcrt)
 add_test(NAME ai_dma COMMAND gc-ai-dma-test)
 
+add_executable(gc-ai-clock-test ai_clock_run.cpp)
+target_link_libraries(gc-ai-clock-test PRIVATE gcrt)
+add_test(NAME ai_clock COMMAND gc-ai-clock-test)
+
 add_executable(gc-hollywood-test hollywood_run.cpp)
 target_include_directories(gc-hollywood-test PRIVATE ../runtime/src)
 target_link_libraries(gc-hollywood-test PRIVATE gcrt)

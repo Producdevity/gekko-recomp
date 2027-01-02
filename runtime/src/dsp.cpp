@@ -478,9 +478,17 @@ struct AudioInterface final : Device {
     std::uint64_t scnt_since = 0;
     const char* name() const override { return "AI"; }
     unsigned stream_rate() const { return (dsp.ai_cr & AI_AFR) ? 48000 : 32000; }
+    bool playing() const { return dsp.ai_cr & AI_PSTAT; }
+    std::uint64_t samples_since() const { return (now_ns() - scnt_since) * stream_rate() / 1000000000ull; }
     std::uint32_t counter() const {
-        if (!(dsp.ai_cr & AI_PSTAT)) return scnt_base;
-        return scnt_base + static_cast<std::uint32_t>((now_ns() - scnt_since) * stream_rate() / 1000000000ull);
+        return playing() ? scnt_base + static_cast<std::uint32_t>(samples_since()) : scnt_base;
+    }
+    // Keeps the time that has passed of the current sample: AIInit measures from one sample to the next across writes.
+    void count_samples() {
+        if (!playing()) return;
+        const std::uint64_t samples = samples_since();
+        scnt_base += static_cast<std::uint32_t>(samples);
+        scnt_since += samples * 1000000000ull / stream_rate();
     }
     std::uint32_t read32(std::uint32_t o) override {
         switch (o) {
@@ -498,11 +506,12 @@ struct AudioInterface final : Device {
     void write32(std::uint32_t o, std::uint32_t v) override {
         switch (o) {
         case 0x00: {
-            std::uint32_t current = counter();
+            count_samples();
+            const bool starts = (v & AI_PSTAT) && !playing();
             std::uint32_t status = (dsp.ai_cr & AI_AIINT) & ~(v & AI_AIINT); // cleared by writing one
             dsp.ai_cr = status | (v & ~(AI_AIINT | AI_SCRESET));
-            scnt_base = (v & AI_SCRESET) ? 0 : current;
-            if (v & AI_PSTAT) scnt_since = now_ns();
+            if (v & AI_SCRESET) scnt_base = 0;
+            if (starts || (v & AI_SCRESET)) scnt_since = now_ns();
             interrupts_changed();
             break;
         }
