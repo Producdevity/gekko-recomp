@@ -1014,7 +1014,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
     static Stats stats;
     static bool sampling = false;
     options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx,
-                       profile_gl](std::uint32_t xfb, std::uint64_t field) {
+                       profile_gl](std::uint32_t, std::uint64_t field) {
         if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
             // The sampler follows the thread that starts it.
             if (profile_gl && gl_known) sampler_start_thread(gl_pthread, 1000);
@@ -1040,18 +1040,12 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
         int dw = 0, dh = 0;
         SDL_GL_GetDrawableSize(display.window, &dw, &dh);
         // On the renderer's thread, after the commands queued so far.
-        gx_post([vi_xfb = xfb, dw, dh] {
+        gx_post([picture = vi_picture(), dw, dh] {
             std::uint64_t t = thread_cpu_ns();
-            const std::uint32_t xfb = shown_xfb(vi_xfb);
-            int w = 0, h = 0;
-            std::size_t stride = 0;
-            if (xfb_info(xfb, w, h, stride)) {
-                sg::FramebufferView view{
-                    {phys(xfb), (static_cast<std::size_t>(h) - 1) * stride + static_cast<std::size_t>(w) * 2},
-                    static_cast<unsigned>(w),
-                    static_cast<unsigned>(h),
-                    stride};
-                renderer.present_framebuffer(view, dw, dh);
+            if (const auto frame = shown_frame(picture)) {
+                const auto width = static_cast<unsigned>(frame->width), height = static_cast<unsigned>(frame->height);
+                const std::size_t size = (height - 1) * frame->stride + width * std::size_t{2};
+                renderer.present_framebuffer({{phys(frame->address), size}, width, height, frame->stride}, dw, dh);
             } else {
                 renderer.present_framebuffer({}, dw, dh, true);
             }

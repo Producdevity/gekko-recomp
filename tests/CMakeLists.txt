@@ -26,6 +26,10 @@ add_executable(gc-draw-rate-test draw_rate_run.cpp)
 target_link_libraries(gc-draw-rate-test PRIVATE gcrt)
 add_test(NAME draw_rate COMMAND gc-draw-rate-test)
 
+add_executable(gc-vi-picture-test vi_picture_run.cpp)
+target_link_libraries(gc-vi-picture-test PRIVATE gcrt)
+add_test(NAME vi_picture COMMAND gc-vi-picture-test)
+
 add_executable(gc-vi-slip-test vi_slip_run.cpp)
 target_link_libraries(gc-vi-slip-test PRIVATE gcrt)
 add_test(NAME vi_slip COMMAND gc-vi-slip-test)

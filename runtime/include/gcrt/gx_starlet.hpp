@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gcrt/devices.hpp"
 #include "gcrt/gx.hpp"
 
 #include <starlet/gx/decoder.hpp>
@@ -7,6 +8,7 @@
 #include <starlet/gx/texture_copy.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace gcrt {
@@ -68,8 +70,12 @@ const GxStats& gx_stats();
 bool begin_draw_pass();
 // Guest thread: the next draw pass runs whatever the draw rate, for a copy the game makes only once.
 void request_draw_pass();
-bool xfb_info(std::uint32_t address, int& width, int& height, std::size_t& stride);
-// GX thread. With a draw rate, the last drawn XFB.
-std::uint32_t shown_xfb(std::uint32_t address);
+struct XfbView {
+    std::uint32_t address = 0;
+    int width = 0, height = 0;
+    std::size_t stride = 0;
+};
+// GX thread. The part of a copied frame that the display shows; with a draw rate, of the last drawn frame.
+std::optional<XfbView> shown_frame(const ViPicture&);
 
 } // namespace gcrt

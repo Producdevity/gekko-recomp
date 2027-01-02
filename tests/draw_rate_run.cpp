@@ -1,3 +1,5 @@
+#include "gx_stream.hpp"
+
 #include "gcrt/gx.hpp"
 #include "gcrt/gx_starlet.hpp"
 #include "gcrt/io.hpp"
@@ -16,16 +18,10 @@ void check(bool ok, const char* what) {
     }
 }
 
-void byte(std::uint32_t value) { gcrt::write8(0xCC008000u, value); }
-void bp(std::uint32_t value) {
-    byte(0x61);
-    for (int shift = 24; shift >= 0; shift -= 8) byte(value >> shift & 0xFF);
-}
-void display_copy() { bp(0x52004000u); }
+void display_copy() { gxs::display_copy(0x00200000u, 640, 480); }
 unsigned drawn() {
     static std::uint64_t before = 0;
-    for (int i = 0; i < 32; ++i) byte(0);
-    gcrt::gx_drain();
+    gxs::drain();
     const std::uint64_t now = gcrt::gx_stats().drawn_frames, count = now - before;
     before = now;
     return static_cast<unsigned>(count);
@@ -42,23 +38,7 @@ int main() {
     gcrt::StarletOptions options;
     options.draw_rate = 1000000000;
     const std::unique_ptr<gcrt::GxBackend> backend(gcrt::starlet_backend(nullptr, options));
-    gcrt::gx_init(backend.get(), true);
-    gcrt::write32(0xCC00300Cu, 0x00100000u);
-    gcrt::write32(0xCC003010u, 0x00110000u - 32);
-    gcrt::write32(0xCC003014u, 0x00100000u);
-    const auto cp_pair = [](std::uint32_t lo, std::uint32_t value) {
-        gcrt::write16(0xCC000000u + lo, value & 0xFFFF);
-        gcrt::write16(0xCC000002u + lo, value >> 16);
-    };
-    cp_pair(0x20, 0x00100000u);
-    cp_pair(0x24, 0x00110000u - 32);
-    cp_pair(0x34, 0x00100000u);
-    cp_pair(0x38, 0x00100000u);
-    gcrt::write16(0xCC000002u, 0x11); // GP read and link enabled
-
-    for (std::uint32_t value :
-         {0x43000000u, 0x49000000u, 0x4A077E7Fu, 0x4D000028u, 0x4E000100u, 0x53595000u, 0x54000015u})
-        bp(value);
+    gxs::start(*backend);
 
     for (int i = 0; i < 7; ++i) display_copy();
     check(drawn() == 4, "frames without a pass draw every second one");

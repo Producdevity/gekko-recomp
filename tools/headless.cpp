@@ -228,10 +228,9 @@ int main(int argc, char** argv) {
         if (now - last >= 1000000000ull) {
             const auto& s = gcrt::gx_stats();
             std::clock_t cpu = std::clock();
-            int w = 0, h = 0;
-            std::size_t stride = 0;
-            gcrt::xfb_info(xfb, w, h, stride);
-            std::printf("  xfb %dx%d stride %zu, ARAM size %08x\n", w, h, stride, gcrt::read32(0x800000D0));
+            const auto view = gcrt::shown_frame(gcrt::vi_picture()).value_or(gcrt::XfbView{});
+            std::printf("  shown %08x %dx%d stride %zu, ARAM size %08x\n", view.address, view.width, view.height,
+                        view.stride, gcrt::read32(0x800000D0));
             std::printf(
                 "[%.1fs] fields %llu xfb %08x gx %llu bytes %llu draws %llu copies %llu done, cpu %.0f%%, fibers %llu\n",
                 (now - start) / 1e9, (unsigned long long)field, xfb, (unsigned long long)s.bytes,

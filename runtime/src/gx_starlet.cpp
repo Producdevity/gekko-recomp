@@ -2,6 +2,7 @@
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -303,8 +304,6 @@ struct Backend final : GxBackend {
 
 } // namespace
 
-std::uint32_t shown_xfb(std::uint32_t address) { return last_drawn_xfb ? last_drawn_xfb : address; }
-
 bool begin_draw_pass() {
     if (!draw_gap_ns) return true;
     if (draw_requested) guest_rate.set(true, now_ns());
@@ -321,13 +320,27 @@ void request_draw_pass() { draw_requested = draw_gap_ns != 0; }
 GxBackend* starlet_backend(GxRenderer* renderer, StarletOptions options) { return new Backend(renderer, options); }
 const GxStats& gx_stats() { return stats; }
 
-bool xfb_info(std::uint32_t address, int& width, int& height, std::size_t& stride) {
-    auto it = xfbs.find(address);
-    if (it == xfbs.end()) return false;
-    width = it->second.width;
-    height = it->second.height;
-    stride = it->second.stride;
-    return true;
+std::optional<XfbView> shown_frame(const ViPicture& picture) {
+    auto frame = xfbs.upper_bound(picture.address);
+    int row = 0, column = 0;
+    bool found = false;
+    while (!found && frame != xfbs.begin()) {
+        const auto& [start, xfb] = *--frame;
+        const std::size_t offset = picture.address - start;
+        row = static_cast<int>(offset / xfb.stride);
+        column = static_cast<int>(offset % xfb.stride / 2);
+        found = row < xfb.height && column < xfb.width;
+    }
+    if (last_drawn_xfb) frame = xfbs.find(last_drawn_xfb);
+    else if (!found) return std::nullopt;
+    if (!found) row = column = 0;
+    const auto& [start, xfb] = *frame;
+    if (row >= xfb.height || column >= xfb.width) return std::nullopt;
+    XfbView view{start + static_cast<std::uint32_t>(row * xfb.stride) + static_cast<std::uint32_t>(column) * 2,
+                 xfb.width - column, xfb.height - row, xfb.stride};
+    if (picture.width) view.width = std::min(view.width, picture.width);
+    if (picture.height) view.height = std::min(view.height, picture.height);
+    return view;
 }
 
 } // namespace gcrt

@@ -9,7 +9,14 @@
 
 namespace gcrt {
 
-// Runs on the guest thread at each display interrupt: the top field's physical address and a running field count.
+// What the display reads of the XFB, at its physical address. Without a size the game hasn't set one yet.
+struct ViPicture {
+    std::uint32_t address = 0;
+    int width = 0, height = 0;
+};
+// Guest thread.
+ViPicture vi_picture();
+// Runs on the guest thread at each display interrupt: vi_picture's address and a running field count.
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
 void vi_init(RetraceHook, std::uint32_t retrace_wait = 0, bool pal = false);
 void vi_guest_idle(); // delivers a held retrace if the guest has come to wait for it

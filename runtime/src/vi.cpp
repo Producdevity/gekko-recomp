@@ -5,13 +5,15 @@
 #include "gcrt/os_thread.hpp"
 #include "gcrt/runtime.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
 namespace gcrt {
 namespace {
 
-constexpr std::uint32_t kComponentCableStatus = 0x6E;
+constexpr std::uint32_t kVerticalTiming = 0x00, kTopField = 0x1C, kBottomField = 0x24, kPictureConfiguration = 0x48,
+                        kComponentCableStatus = 0x6E;
 constexpr std::uint16_t kPalInterlaced = 0x0101, kPalHalfLine = 432, kPalLines = 625, kRetraceOn = 0x1000;
 
 struct VideoInterface final : Device {
@@ -169,7 +171,7 @@ struct VideoInterface final : Device {
         if (any) {
             ++fields;
             interrupts_changed();
-            if (hook) hook(framebuffer(), fields);
+            if (hook) hook(picture().address, fields);
         }
         arm();
     }
@@ -184,11 +186,24 @@ struct VideoInterface final : Device {
         regs[0x36 / 2] = 1;
     }
 
-    std::uint32_t framebuffer() const {
-        std::uint32_t tfbl = (std::uint32_t(regs[0x1C / 2]) << 16) | regs[0x1E / 2];
-        std::uint32_t a = tfbl & 0x00FFFFFF;
-        if (tfbl & 0x10000000) a <<= 5;
-        return a;
+    ViPicture picture() const {
+        const auto read = [this](std::uint32_t at) { return std::uint32_t(regs[at / 2]) << 16 | regs[at / 2 + 1]; };
+        // The top field's shift and first pixel apply to both fields.
+        const std::uint32_t top = read(kTopField), shift = top & 0x10000000 ? 5 : 0;
+        const std::uint32_t configuration = regs[kPictureConfiguration / 2], line = (configuration & 0xFF) * 16;
+        const int tiles = configuration >> 8 & 0x7F, skipped = static_cast<int>(top >> 24 & 15);
+        ViPicture p;
+        p.address = (top & 0xFFFFFF) << shift;
+        p.width = std::max(0, tiles * 16 - skipped) & ~1;
+        p.height = regs[kVerticalTiming / 2] >> 4 & 0x3FF;
+        const std::uint32_t bottom = (read(kBottomField) & 0xFFFFFF) << shift;
+        // Interlaced, each field reads every second line of the frame, and either field can have the first one.
+        if (line && (bottom == p.address + line || p.address == bottom + line)) {
+            p.address = std::min(p.address, bottom);
+            p.height *= 2;
+        }
+        p.address += static_cast<std::uint32_t>(skipped & ~1) * 2;
+        return p;
     }
 };
 
@@ -211,6 +226,8 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait, bool pal) {
     register_device(0x2000, 0x1000, &vi);
     vi.arm();
 }
+
+ViPicture vi_picture() { return vi.picture(); }
 
 void vi_guest_idle() {
     if (!vi.held || !vi.engine_waiting()) return;
