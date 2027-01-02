@@ -1,4 +1,5 @@
 #include <atomic>
+#include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
@@ -277,6 +278,10 @@ void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
     case SPR_DEC: write_dec(value); return;
     case SPR_TBL_WRITE: set_timebase((timebase() & 0xFFFFFFFF00000000ull) | value); return;
     case SPR_TBU_WRITE: set_timebase((timebase() & 0xFFFFFFFFull) | (std::uint64_t(value) << 32)); return;
+    case SPR_WPAR:
+        gather_reset();
+        sprs[SPR_WPAR] = value;
+        return;
     case SPR_DMAL:
         sprs[SPR_DMAL] = value;
         if (value & kDmaTrigger) locked_cache_dma();

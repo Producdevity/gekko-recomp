@@ -37,6 +37,8 @@ struct CpuFifo {
 
 void io_init();
 void set_gather_pipe(GatherPipe*);
+// Completed bursts still go out.
+void gather_reset();
 void set_efb_access(EfbAccess*);
 void raise_pi(std::uint32_t bits);
 CpuFifo cpu_fifo();

@@ -112,6 +112,10 @@ void register_device(std::uint32_t base, std::uint32_t size, Device* device) {
 }
 void register_hollywood(Device* device) { hollywood = device; }
 void set_gather_pipe(GatherPipe* p) { fifo_pipe = p; }
+void gather_reset() {
+    gather_sync();
+    gc_gp.fill = 0;
+}
 void set_efb_access(EfbAccess* e) { efb = e; }
 
 std::uint32_t pi_mask() { return pi_device.mask; }

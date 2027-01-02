@@ -72,6 +72,29 @@ void run(std::uint32_t base, unsigned bursts, bool linked) {
         ++failures;
     }
 }
+
+void restart_pipe() {
+    constexpr std::uint32_t kPipeAddressSpr = 921, kBase = 0x00200000u;
+    set_fifo(kBase, kBase + 32 * 15, true);
+    gx.bytes.clear();
+    std::vector<std::uint8_t> sent;
+    const auto write_word = [&](std::uint32_t word, bool kept) {
+        gcrt::write32(kPipe, word);
+        for (int shift = 24; kept && shift >= 0; shift -= 8) sent.push_back(static_cast<std::uint8_t>(word >> shift));
+    };
+    for (std::uint32_t k = 0; k < 16; ++k) write_word(0x11110000u | k, true);
+    for (std::uint32_t k = 0; k < 3; ++k) write_word(0x22220000u | k, false);
+    gcrt::write8(kPipe, 0x22);
+    gc_ctx context{};
+    gc_mtspr(&context, kPipeAddressSpr, 0x0C008000u);
+    for (std::uint32_t k = 0; k < 8; ++k) write_word(0x33330000u | k, true);
+    const std::uint32_t written = gcrt::read32(kWritePointer);
+    gcrt::gx_drain();
+    if (gx.bytes != sent || written != kBase + 32 * 3 || gc_mfspr(&context, kPipeAddressSpr) != 0x0C008000u) {
+        std::printf("FAIL setting the pipe's address keeps what waits for a full burst\n");
+        ++failures;
+    }
+}
 } // namespace
 
 int main() {
@@ -81,6 +104,7 @@ int main() {
     for (bool linked : {true, false})
         for (unsigned bursts : {1u, 2u, 7u, 8u, 9u, 16u, 67u, 2048u}) run(0x00100000u + 32 * bursts, bursts, linked);
     run(0x01800000u - 32 * 65, 64, true);
+    restart_pipe();
     if (!failures) std::printf("gx fifo ok\n");
     return failures != 0;
 }
