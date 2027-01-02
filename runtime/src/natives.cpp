@@ -27,7 +27,8 @@ namespace {
 using Pair = float32x2_t;
 
 std::uint8_t* matrix(std::uint32_t ea, std::uint32_t size) {
-    if (gc_is_io(ea) || gc_is_io(ea + size - 1)) gcrt::fatal("matrix at hardware address %08x", ea);
+    if ((gc_is_io(ea) || gc_is_io(ea + size - 1)) && !gc_is_virtual(ea))
+        gcrt::fatal("matrix at hardware address %08x", ea);
     return host(ea);
 }
 // psq_l with a float GQR.

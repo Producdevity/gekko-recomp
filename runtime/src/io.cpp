@@ -101,6 +101,9 @@ void gather_sync() {
     if (gc_gp.fill >= 32) gc_gather_burst();
 }
 
+// Virtual memory; null for addresses that have nothing.
+std::uint8_t* paged(std::uint32_t ea) { return !wii() && gc_is_virtual(ea) ? host(ea) : nullptr; }
+
 [[noreturn]] void unmapped(const char* kind, std::uint32_t ea) {
     fatal("%s of unmapped hardware address %08x", kind, ea);
 }
@@ -151,12 +154,18 @@ using namespace gcrt;
 extern "C" {
 
 uint8_t gc_io_read8(uint32_t ea) {
+    if (const std::uint8_t* p = paged(ea)) return *p;
     gather_sync();
     std::uint32_t v = gc_io_read16(ea & ~1u);
     return static_cast<uint8_t>((ea & 1) ? v : v >> 8);
 }
 
 uint16_t gc_io_read16(uint32_t ea) {
+    if (const std::uint8_t* p = paged(ea)) {
+        std::uint16_t v;
+        std::memcpy(&v, p, sizeof v);
+        return __builtin_bswap16(v);
+    }
     gather_sync();
     if ((ea >> 24) == 0xC8) {
         std::uint32_t w = efb ? efb->read32(ea & ~3u) : 0;
@@ -169,6 +178,11 @@ uint16_t gc_io_read16(uint32_t ea) {
 }
 
 uint32_t gc_io_read32(uint32_t ea) {
+    if (const std::uint8_t* p = paged(ea)) {
+        std::uint32_t v;
+        std::memcpy(&v, p, sizeof v);
+        return __builtin_bswap32(v);
+    }
     gather_sync();
     if ((ea >> 24) == 0xC8) return efb ? efb->read32(ea) : 0;
     std::uint32_t o;
@@ -179,6 +193,10 @@ uint32_t gc_io_read32(uint32_t ea) {
 
 void gc_io_write8(uint32_t ea, uint8_t v) {
     if (gc_gather_store(ea, v, 1)) return;
+    if (std::uint8_t* p = paged(ea)) {
+        *p = v;
+        return;
+    }
     gather_sync();
     if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
         fifo_pipe->write(&v, 1);
@@ -189,6 +207,11 @@ void gc_io_write8(uint32_t ea, uint8_t v) {
 
 void gc_io_write16(uint32_t ea, uint16_t v) {
     if (gc_gather_store(ea, v, 2)) return;
+    if (std::uint8_t* p = paged(ea)) {
+        v = __builtin_bswap16(v);
+        std::memcpy(p, &v, sizeof v);
+        return;
+    }
     gather_sync();
     if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
         std::uint8_t b[2] = {static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
@@ -208,6 +231,11 @@ void gc_io_write16(uint32_t ea, uint16_t v) {
 
 void gc_io_write32(uint32_t ea, uint32_t v) {
     if (gc_gather_store(ea, v, 4)) return;
+    if (std::uint8_t* p = paged(ea)) {
+        v = __builtin_bswap32(v);
+        std::memcpy(p, &v, sizeof v);
+        return;
+    }
     gather_sync();
     if ((ea & 0xFFFFF000u) == 0xCC008000u && fifo_pipe) {
         const std::uint8_t b[4] = {static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),

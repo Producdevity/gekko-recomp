@@ -6,6 +6,10 @@ add_executable(gc-ram-tracking-test ram_tracking_run.cpp)
 target_link_libraries(gc-ram-tracking-test PRIVATE gcrt)
 add_test(NAME ram_tracking COMMAND gc-ram-tracking-test)
 
+add_executable(gc-virtual-memory-test virtual_memory_run.cpp)
+target_link_libraries(gc-virtual-memory-test PRIVATE gcrt)
+add_test(NAME virtual_memory COMMAND gc-virtual-memory-test)
+
 add_executable(gc-gx-sync-test gx_sync_run.cpp)
 target_link_libraries(gc-gx-sync-test PRIVATE gcrt)
 add_test(NAME gx_sync COMMAND gc-gx-sync-test)

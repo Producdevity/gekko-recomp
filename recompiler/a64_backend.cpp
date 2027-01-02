@@ -527,7 +527,7 @@ private:
     // TBZ and TBNZ reach 32 KiB.
     bool short_branches_ = true;
     void io_check(unsigned ea, int cold, unsigned tmp = kT1) {
-        // Valid addresses have bit 27 set only in the EFB and register window (gc_is_io).
+        // See gc_is_io.
         if (short_branches_) {
             fix(cold, F_IMM14);
             a_.tbz(ea, 27, 0, true);
@@ -5181,15 +5181,23 @@ void Compiler::emit_insn(std::uint32_t pc, Insn i, Op op) {
     case Op::dcbz:
     case Op::dcbz_l: {
         unsigned ea = ea_x(a, b, false);
-        int skip = new_label();
+        int skip = new_label(), clear = new_label(), other = new_label();
         a_.logic_imm(false, 0, kT0, ea, ~31u);
-        io_check(kT0, skip);
+        io_check(kT0, other);
+        bind(clear);
         if (!opt_.zero_mem) a_.add_uxtw(kT0, xm_, kT0);
         if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), a64::kHostRef});
         a_.ldstp(3, false, false, 2, a64::ZR, a64::ZR, kT0, 0);
         if (opt_.zero_mem && !analyzing_) refs_.push_back({a_.pos(), a64::kHostRef});
         a_.ldstp(3, false, false, 2, a64::ZR, a64::ZR, kT0, 16);
         bind(skip);
+        cold([=] {
+            bind(other);
+            a_.lsr_imm(kT1, kT0, 25);
+            a_.cmp_imm(kT1, GC_VIRTUAL_BASE >> 25);
+            jcc(a64::EQ, clear);
+            jmp(skip);
+        });
         return;
     }
     case Op::sc: {

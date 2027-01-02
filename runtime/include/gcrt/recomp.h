@@ -164,9 +164,13 @@ void gc_watch_hit(uint32_t ea, uint32_t size, uint64_t value);
 #define GC_WATCH_STORE(ea, size, v) ((void)0)
 #endif
 
-/* Hardware registers (0xCC000000, a Wii's 0xCD000000) and the EFB (0xC8000000) are the only mapped addresses with
-   bit 27 set. */
+/* Hardware registers (0xCC000000, a Wii's 0xCD000000), the EFB (0xC8000000) and, on a GameCube, virtual memory are the
+   only mapped addresses with bit 27 set. gc_io_* accept all of them. */
 static inline int gc_is_io(uint32_t ea) { return (ea & 0x08000000u) != 0; }
+/* Where the SDK's VM library places its memory. */
+#define GC_VIRTUAL_BASE 0x7E000000u
+#define GC_VIRTUAL_SIZE 0x02000000u
+static inline int gc_is_virtual(uint32_t ea) { return ea - GC_VIRTUAL_BASE < GC_VIRTUAL_SIZE; }
 
 void gc_gather_burst(void);
 /* Bytes past a completed burst open the next one. */
@@ -313,7 +317,7 @@ double gc_fctiw(gc_ctx*, double);
 
 static inline void gc_dcbz(uint8_t* m, uint32_t ea) {
     ea &= ~31u;
-    if (GC_UNLIKELY(gc_is_io(ea))) return;
+    if (GC_UNLIKELY(gc_is_io(ea)) && !gc_is_virtual(ea)) return;
     GC_WATCH_STORE(ea, 32, 0);
     memset(gc_ptr(m, ea), 0, 32);
 }

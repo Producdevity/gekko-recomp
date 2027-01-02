@@ -1,6 +1,6 @@
 // A 4 GiB reservation in which guest address A is host gc_mem + A; gc_mem is null when the process's low 4 GiB are
 // free. MEM1 is at 0x80000000 and 0xC0000000, a Wii's MEM2 at 0x90000000 and 0xD0000000, the locked cache at
-// 0xE0000000. The rest is inaccessible, so a stray guest access faults.
+// 0xE0000000, a GameCube's virtual memory at 0x7E000000. The rest is inaccessible, so a stray guest access faults.
 #include "gcrt/runtime.hpp"
 
 #include <algorithm>
@@ -167,6 +167,10 @@ bool memory_init() {
         }
         close(fd);
     }
+    // The VM library pages this memory to ARAM on access faults. Without faults its pager stays idle.
+    if (!wii() && mmap(host(GC_VIRTUAL_BASE), GC_VIRTUAL_SIZE, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
+        return false;
     void* lc = mmap(host(0xE0000000u), kLockedCache, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     if (lc == MAP_FAILED) return false;
     aram_ = static_cast<std::uint8_t*>(std::calloc(kAramSize, 1));

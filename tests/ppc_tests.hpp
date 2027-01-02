@@ -88,6 +88,7 @@ struct Test {
 
 constexpr W kData = 0x80100000u;
 constexpr W kDevice = 0xCC002000u;
+constexpr W kVirtual = 0x7E010000u;
 
 // 1.5f at +0x40, quantized bytes at +0x50, jump table at +0x80.
 inline std::vector<std::uint8_t> data_image(W case0, W case1) {
@@ -323,6 +324,26 @@ inline std::vector<Test> tests() {
           {Check::fpr, 3, bits(1.5)},
           {Check::fpr, 4, bits(1.5)},
           {Check::ps1, 4, bits(1.5)}}});
+    t.push_back({"virtual_memory",
+                 {d(15, 11, 0, 0x7E01), stw(3, 11, 0), lwz(4, 10, 0), stfd(1, 10, 8), lwz(5, 11, 8), d(38, 3, 11, 0x10),
+                  d(44, 3, 11, 0x12), lwz(6, 10, 0x10), d(34, 8, 11, 0x13), d(40, 9, 11, 0x12), stw(3, 10, 0x24),
+                  x(0, 0, 12, 1014), lwz(7, 10, 0x24), blr},
+                 {{3, 0x12348765}, {7, 1}, {10, kVirtual}, {12, kVirtual + 0x20}},
+                 {{1, 1.5}},
+                 {},
+                 {{Check::gpr, 4, 0x12348765},
+                  {Check::gpr, 5, 0x3FF80000},
+                  {Check::gpr, 6, 0x65008765},
+                  {Check::gpr, 7, 0},
+                  {Check::gpr, 8, 0x65},
+                  {Check::gpr, 9, 0x8765}}});
+    t.push_back(
+        {"virtual_memory_after_hardware",
+         {li(9, 2), mtctr(9), stw(3, 10, 8), lwz(4, 10, 8), xo(5, 5, 4, 266), x(11, 10, 11, 444), bdnz(-16), blr},
+         {{3, 0x12348765}, {5, 0}, {10, kDevice}, {11, kVirtual + 0x100}},
+         {},
+         {},
+         {{Check::gpr, 5, 0x24690ECA}, {Check::gpr, 10, kVirtual + 0x100}}});
     t.push_back({"hardware_order",
                  {xo(4, 3, 5, 491), stw(4, 10, 0x60), stw(3, 10, 0x68), stw(5, 10, 0x64), stw(3, 10, 0x6C),
                   d(40, 6, 10, 0x70), blr},

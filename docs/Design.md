@@ -60,6 +60,10 @@ Accesses to 0xC8000000-0xCFFFFFFF (hardware registers, write-gather pipe, EFB) g
   at the same offset. Any other access to the range faults once and is then patched into a call to the
   runtime. `GCBE_IO_LOG=1` lists them.
 
+A GameCube's 0x7E000000-0x7FFFFFFF, where the SDK's VM library pages memory to ARAM, is plain memory: it
+never faults, so the library's pager never runs. A game that reads what it put in the paged ARAM itself is
+not supported.
+
 An access to unmapped memory ends the program and prints the guest address and call stack.
 
 ### REL modules
