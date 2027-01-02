@@ -10,7 +10,7 @@ namespace gcrt {
 
 // Runs on the guest thread at each display interrupt: the top field's physical address and a running field count.
 using RetraceHook = std::function<void(std::uint32_t framebuffer, std::uint64_t field)>;
-void vi_init(RetraceHook, std::uint32_t retrace_wait = 0);
+void vi_init(RetraceHook, std::uint32_t retrace_wait = 0, bool pal = false);
 void vi_guest_idle(); // delivers a held retrace if the guest has come to wait for it
 
 struct PadState {

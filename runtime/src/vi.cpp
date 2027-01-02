@@ -12,6 +12,7 @@ namespace gcrt {
 namespace {
 
 constexpr std::uint32_t kComponentCableStatus = 0x6E;
+constexpr std::uint16_t kPalInterlaced = 0x0101, kPalHalfLine = 432, kPalLines = 625, kRetraceOn = 0x1000;
 
 struct VideoInterface final : Device {
     std::uint16_t regs[0x80] = {};
@@ -37,7 +38,7 @@ struct VideoInterface final : Device {
 
     const char* name() const override { return "VI"; }
     bool pal() const { return ((regs[1] >> 8) & 3) == 1; }
-    std::uint32_t lines() const { return pal() ? 625 : 525; }
+    std::uint32_t lines() const { return pal() ? kPalLines : 525; }
     std::uint64_t frame_ns() const { return pal() ? 40000000ull : 33366700ull; }
     std::uint64_t line_ns() const { return frame_ns() / lines(); }
 
@@ -173,6 +174,16 @@ struct VideoInterface final : Device {
         arm();
     }
 
+    // VIInit sets the encoder up for NTSC unless the IPL left it on.
+    void start_pal() {
+        regs[0x02 / 2] = kPalInterlaced;
+        regs[0x06 / 2] = kPalHalfLine;
+        regs[0x30 / 2] = kRetraceOn | (kPalLines / 2 + 1);
+        regs[0x32 / 2] = kPalHalfLine + 1;
+        regs[0x34 / 2] = kRetraceOn | 1;
+        regs[0x36 / 2] = 1;
+    }
+
     std::uint32_t framebuffer() const {
         std::uint32_t tfbl = (std::uint32_t(regs[0x1C / 2]) << 16) | regs[0x1E / 2];
         std::uint32_t a = tfbl & 0x00FFFFFF;
@@ -185,7 +196,7 @@ VideoInterface vi;
 
 } // namespace
 
-void vi_init(RetraceHook hook, std::uint32_t retrace_wait) {
+void vi_init(RetraceHook hook, std::uint32_t retrace_wait, bool pal) {
     const char* mode = std::getenv("GCRT_VI");
     const char* site = std::getenv("GCRT_VI_WAIT");
     if (site) retrace_wait = static_cast<std::uint32_t>(std::strtoul(site, nullptr, 16));
@@ -196,6 +207,7 @@ void vi_init(RetraceHook hook, std::uint32_t retrace_wait) {
     }
     vi.epoch = vi.checked = now_ns();
     vi.hook = std::move(hook);
+    if (pal) vi.start_pal();
     register_device(0x2000, 0x1000, &vi);
     vi.arm();
 }

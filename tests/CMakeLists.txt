@@ -30,6 +30,10 @@ add_executable(gc-vi-slip-test vi_slip_run.cpp)
 target_link_libraries(gc-vi-slip-test PRIVATE gcrt)
 add_test(NAME vi_slip COMMAND gc-vi-slip-test)
 
+add_executable(gc-boot-region-test boot_region_run.cpp)
+target_link_libraries(gc-boot-region-test PRIVATE gcrt)
+add_test(NAME boot_region COMMAND gc-boot-region-test "${CMAKE_CURRENT_BINARY_DIR}")
+
 add_executable(gc-dsp-poll-test dsp_poll_run.cpp)
 target_link_libraries(gc-dsp-poll-test PRIVATE gcrt)
 add_test(NAME dsp_poll COMMAND gc-dsp-poll-test)

@@ -4,6 +4,7 @@
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
 #include "gcrt/sampler.hpp"
+#include "starlet/card/card.hpp"
 #include "wii/wii.hpp"
 
 #include <cstdlib>
@@ -18,7 +19,7 @@ constexpr std::uint32_t kDiscHeader = 0x80000000, kBootMagic = 0x80000020, kBoot
                         kArenaHigh = 0x80000034, kFstAddress = 0x80000038, kFstMaxSize = 0x8000003C,
                         kTvMode = 0x800000CC, kAramSizeWord = 0x800000D0, kSimulatedMemorySize = 0x800000F0,
                         kBi2Address = 0x800000F4, kBusClock = 0x800000F8, kCoreClock = 0x800000FC;
-constexpr std::uint32_t kNormalBoot = 0x0D15EA5E, kRetailGameCube = 1, kRetailWii = 0x23, kNtsc = 0;
+constexpr std::uint32_t kNormalBoot = 0x0D15EA5E, kRetailGameCube = 1, kRetailWii = 0x23, kNtsc = 0, kPal = 1;
 
 std::uint64_t fnv1a(const std::uint8_t* p, std::size_t n) {
     std::uint64_t h = 0xcbf29ce484222325ull;
@@ -117,7 +118,9 @@ bool boot(const BootOptions& options, std::string& error) {
     write32(kArenaHigh, bi2);
     write32(kFstAddress, fst);
     write32(kFstMaxSize, fst_max);
-    write32(kTvMode, kNtsc);
+    const char region = static_cast<char>(disc[3]);
+    const bool pal = starlet::card::region_of(region) == starlet::card::Region::europe;
+    write32(kTvMode, pal ? kPal : kNtsc);
     write32(kAramSizeWord, kAramSize);
     write32(kSimulatedMemorySize, kRamSize);
     write32(kBi2Address, bi2);
@@ -139,9 +142,9 @@ bool boot(const BootOptions& options, std::string& error) {
         if (!wii_boot(disc, options.saves, std::move(remotes), options.motor, error)) return false;
     }
 
-    vi_init(options.retrace, options.retrace_wait);
+    vi_init(options.retrace, options.retrace_wait, pal);
     si_init(options.pads, options.motor);
-    exi_init(options.saves, static_cast<char>(disc[3]));
+    exi_init(options.saves, region);
     dsp_init(options.audio);
     gx_init(options.gx, options.gx_thread);
     events_start();
