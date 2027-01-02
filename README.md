@@ -132,6 +132,12 @@ is used.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Credits
+
+Several fixes for what games expect from the console were found through
+[ReCube](https://github.com/Robert-Crabtree/ReCube) by Robert-Crabtree (GPL-3.0). The rule for FIFO breakpoints on
+commands that were already read comes from its source.
+
 ## License
 
 GPL-3.0, see [LICENSE](LICENSE). gekko-recomp links Starlet (GPL-3.0) and, through Starlet, the

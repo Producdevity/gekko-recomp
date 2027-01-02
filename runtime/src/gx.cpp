@@ -172,6 +172,7 @@ struct CommandProcessor final : Device {
     std::uint32_t stop_address = 0;
     // The GX thread reads ahead of a console's GP, which wouldn't have reached a breakpoint that the game sets just
     // behind its writes. For commands already read, that means stopping at once.
+    // This rule is from ReCube by Robert-Crabtree (GPL-3.0).
     void set_stop() {
         const std::uint32_t size = fifo_size(), read = pair(CP_FIFO_READ), write = pair(CP_FIFO_WRITE);
         const auto behind = [&](std::uint32_t at) { return write >= at ? write - at : write + size - at; };

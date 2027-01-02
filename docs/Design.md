@@ -43,7 +43,8 @@ and hash match an entry in `recompiler/natives.hpp` is replaced by runtime code.
 - Branches inside a function become `goto`s. `bctr` goes through a `switch` over the data words that
   point into the function, then through the global function table.
 - Interrupts are delivered at the end of each loop iteration, after testing one flag. A loop that only
-  rereads memory at fixed addresses, or does so between calls of OSYieldThread, counts as a wait, and the runtime sleeps until the next event.
+  rereads memory at fixed addresses, or does so between calls of OSYieldThread, counts as a wait, and the
+  runtime sleeps until the next event.
 - FPRs are doubles with a separate second half for paired singles. Single operations round to single,
   fused ones once when their operands are singles, and fill both halves. Quantized loads and stores follow
   the GQRs.
