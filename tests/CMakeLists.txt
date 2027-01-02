@@ -22,6 +22,11 @@ add_executable(gc-gx-pending-finish-test gx_pending_finish_run.cpp)
 target_link_libraries(gc-gx-pending-finish-test PRIVATE gcrt)
 add_test(NAME gx_pending_finish COMMAND gc-gx-pending-finish-test)
 
+add_executable(gc-gx-breakpoint-test gx_breakpoint_run.cpp)
+target_link_libraries(gc-gx-breakpoint-test PRIVATE gcrt)
+add_test(NAME gx_breakpoint COMMAND gc-gx-breakpoint-test)
+add_test(NAME gx_breakpoint_threaded COMMAND gc-gx-breakpoint-test threaded)
+
 add_executable(gc-gx-fifo-test gx_fifo_run.cpp)
 target_link_libraries(gc-gx-fifo-test PRIVATE gcrt)
 add_test(NAME gx_fifo COMMAND gc-gx-fifo-test)

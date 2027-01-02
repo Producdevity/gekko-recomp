@@ -1,7 +1,7 @@
 // CPU writes gather into 32-byte bursts that land in main memory at the CPU FIFO write pointer; display lists are
 // recorded the same way. While the command processor reads that FIFO, the bursts also go to the backend: at once, or
 // queued to the GX thread (gx_init's threaded). The guest then waits only where a console's CPU observes the GP (CP
-// status reads, EFB access, a full queue), and draw-done and token events reach it as interrupts.
+// status reads, EFB access, a full queue), and draw-done, token and breakpoint events reach it as interrupts.
 #include "gcrt/gx.hpp"
 #include "gcrt/io.hpp"
 #include "gcrt/runtime.hpp"
@@ -25,11 +25,16 @@ enum : std::uint32_t {
     CP_CONTROL = 0x02,
     CP_FIFO_BASE = 0x20,
     CP_FIFO_END = 0x24,
+    CP_HIGH_WATERMARK = 0x28,
+    CP_LOW_WATERMARK = 0x2C,
     CP_FIFO_DISTANCE = 0x30,
     CP_FIFO_WRITE = 0x34,
     CP_FIFO_READ = 0x38,
+    CP_BREAKPOINT = 0x3C,
 };
-constexpr std::uint16_t kReadEnable = 0x1, kGpLink = 0x10, kGpIdle = 0x0C;
+constexpr std::uint16_t kReadEnable = 0x1, kBreakEnable = 0x2, kOverflowInterrupt = 0x4, kUnderflowInterrupt = 0x8,
+                        kGpLink = 0x10, kBreakInterrupt = 0x20;
+constexpr std::uint16_t kOverflow = 0x1, kUnderflow = 0x2, kReadIdle = 0x4, kCommandIdle = 0x8, kAtBreakpoint = 0x10;
 enum : std::uint16_t { PE_TOKEN_ENABLE = 0x1, PE_FINISH_ENABLE = 0x2, PE_TOKEN = 0x4, PE_FINISH = 0x8 };
 
 GxBackend* backend = nullptr;
@@ -157,7 +162,30 @@ struct Worker {
 };
 Worker* worker = nullptr;
 
+void read_fifo();
+
 struct CommandProcessor final : Device {
+    // With a breakpoint set, the backend gets the commands before it from the FIFO in memory, and the rest waits there.
+    bool breaks = false;  // a breakpoint is set, or commands still wait
+    bool arrived = false; // the GX thread is at the breakpoint
+    unsigned stop = 0;    // tells a breakpoint from an older one
+    std::uint32_t stop_address = 0;
+    // The GX thread reads ahead of a console's GP, which wouldn't have reached a breakpoint that the game sets just
+    // behind its writes. For commands already read, that means stopping at once.
+    void set_stop() {
+        const std::uint32_t size = fifo_size(), read = pair(CP_FIFO_READ), write = pair(CP_FIFO_WRITE);
+        const auto behind = [&](std::uint32_t at) { return write >= at ? write - at : write + size - at; };
+        const std::uint32_t at = pair(CP_BREAKPOINT) & ~31u;
+        stop_address = behind(at) > behind(read) && behind(at) <= size / 2 ? read : at;
+    }
+    bool stopped() const { return (regs[CP_CONTROL / 2] & kBreakEnable) && pair(CP_FIFO_READ) == stop_address; }
+    bool waiting() const { return breaks && pair(CP_FIFO_READ) != pair(CP_FIFO_WRITE); }
+    bool overflow() const { return pair(CP_FIFO_DISTANCE) > pair(CP_HIGH_WATERMARK); }
+    bool underflow() const { return pair(CP_FIFO_DISTANCE) < pair(CP_LOW_WATERMARK); }
+    std::uint32_t status() const {
+        return kCommandIdle | (waiting() ? 0 : kReadIdle) | (stopped() ? kAtBreakpoint : 0) |
+               (overflow() ? kOverflow : 0) | (underflow() ? kUnderflow : 0);
+    }
     std::uint16_t regs[0x40] = {};
     const char* name() const override { return "CP"; }
     std::uint32_t pair(unsigned lo) const { return (std::uint32_t(regs[lo / 2 + 1]) << 16) | regs[lo / 2]; }
@@ -195,19 +223,33 @@ struct CommandProcessor final : Device {
             return high ? value >> 16 : value & 0xFFFF;
         }
         gx_drain();
-        if (o == 0x00) return kGpIdle;
+        if (o == 0x00) return status();
         return o < 0x80 ? regs[o / 2] : 0;
     }
     void write16(std::uint32_t o, std::uint32_t v) override {
         if (o >= 0x80) return;
+        const bool enables = o == CP_CONTROL && (v & ~regs[CP_CONTROL / 2] & kBreakEnable);
         regs[o / 2] = static_cast<std::uint16_t>(v);
         // GXSetGPFifo: bytes still queued no longer move the read pointer.
         if (o == CP_FIFO_READ || o == CP_FIFO_READ + 2) {
             gp_epoch.fetch_add(1, std::memory_order_relaxed);
             gp_read.store(pair(CP_FIFO_READ), std::memory_order_release);
         }
+        if (enables || o == CP_BREAKPOINT || o == CP_BREAKPOINT + 2) set_stop();
+        if (enables) breaks = true;
+        if (breaks && (o == CP_CONTROL || o == CP_BREAKPOINT || o == CP_BREAKPOINT + 2)) {
+            read_fifo();
+            interrupts_changed();
+        }
     }
-    std::uint32_t irq() override { return 0; }
+    std::uint32_t irq() override {
+        const std::uint16_t control = regs[CP_CONTROL / 2];
+        if (!(control & kReadEnable)) return 0;
+        return (arrived && (control & kBreakInterrupt)) || ((control & kOverflowInterrupt) && overflow()) ||
+                       ((control & kUnderflowInterrupt) && underflow())
+                   ? PI_CP
+                   : 0;
+    }
 };
 
 struct PixelEngine final : Device {
@@ -342,21 +384,59 @@ struct Pipe final : GatherPipe {
         set_cpu_fifo_write(wptr | wrap);
         if (linked) {
             cp.set_pair(CP_FIFO_WRITE, wptr);
+            if (cp.breaks) {
+                read_fifo();
+                if (cp.overflow()) interrupts_changed();
+                return;
+            }
             cp.set_pair(CP_FIFO_READ, wptr);
             cp.set_pair(CP_FIFO_DISTANCE, 0);
-            pending.insert(pending.end(), bytes, bytes + size);
-            pending_end = wptr;
-            static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
-            std::memcpy(seam + 4, bytes, 4);
-            const bool draw_done = has_draw_done(seam, sizeof seam) || has_draw_done(bytes, 32 * count);
-            std::memcpy(seam, bytes + 32 * count - 4, 4);
-            if (draw_done) ++draw_dones;
-            if (draw_done || pending.size() >= threshold) gx_flush();
+            hand_over(bytes, size, wptr);
         }
+    }
+
+    void hand_over(const std::uint8_t* bytes, std::uint32_t size, std::uint32_t fifo_end) {
+        pending.insert(pending.end(), bytes, bytes + size);
+        pending_end = fifo_end;
+        static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
+        std::memcpy(seam + 4, bytes, 4);
+        const bool draw_done = has_draw_done(seam, sizeof seam) || has_draw_done(bytes, size);
+        std::memcpy(seam, bytes + size - 4, 4);
+        if (draw_done) ++draw_dones;
+        if (draw_done || pending.size() >= threshold) gx_flush();
     }
 };
 
 Pipe pipe;
+
+// Hands over the waiting commands up to the breakpoint.
+void read_fifo() {
+    const bool enabled = cp.regs[CP_CONTROL / 2] & kBreakEnable;
+    if (cp.linked()) {
+        const std::uint32_t base = cp.pair(CP_FIFO_BASE), size = cp.fifo_size(), write = cp.pair(CP_FIFO_WRITE);
+        std::uint32_t read = cp.pair(CP_FIFO_READ);
+        for (std::uint32_t left = size / 32; left && read != write && !cp.stopped(); --left) {
+            const std::uint8_t* const burst = phys(read);
+            read = read + 32 - base >= size ? base : read + 32;
+            cp.set_pair(CP_FIFO_READ, read);
+            pipe.hand_over(burst, 32, read);
+        }
+        cp.set_pair(CP_FIFO_DISTANCE, write >= read ? write - read : write + size - read);
+        cp.breaks = enabled || read != write;
+    }
+    if (!cp.stopped()) {
+        cp.arrived = false;
+        ++cp.stop;
+    } else if (cp.linked() && !cp.arrived) {
+        gx_post([stop = ++cp.stop] {
+            on_guest([stop] {
+                if (stop != cp.stop) return;
+                cp.arrived = true;
+                interrupts_changed();
+            });
+        });
+    }
+}
 
 struct Efb final : EfbAccess {
     std::uint32_t read32(std::uint32_t a) override {

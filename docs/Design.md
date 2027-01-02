@@ -129,6 +129,7 @@ The uploaded image is recognised by its hash and run by Starlet. See Starlet's
 
 Writes to the gather pipe land in the CPU FIFO in guest memory. They also go to Starlet's decoder while
 the command processor is linked to that FIFO. Draw-done and token writes raise pixel-engine interrupts.
+With a FIFO breakpoint set, the commands behind it stay in memory until the game moves or clears it.
 
 Copy commands become Starlet display or texture copies, and each video retrace shows the frame buffer.
 Texture copies stay on the GPU. `stamp_resident_copies` marks their memory, so that the game's bytes are
