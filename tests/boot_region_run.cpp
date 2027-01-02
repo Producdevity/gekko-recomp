@@ -9,7 +9,6 @@
 #include <unistd.h>
 
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 namespace {
@@ -72,25 +71,11 @@ int boot(const std::string& path, char game_region, std::uint32_t bi2_region) {
     const bool pal_letter = game_region != 'E' && game_region != 'J' && game_region != 'K';
     expect_pal = bi2_region == kUnknown ? pal_letter : bi2_region == kPal;
     const dolw::Bytes dol = dolw::image(kText, {0x4E800020u}, 0x80004000u, dolw::Bytes(32));
-    constexpr std::uint32_t kDol = 0x2440, kFst = 0x3000;
-    dolw::Bytes disc(0x4000);
-    std::memcpy(disc.data(), "GTST01", 6);
-    disc[3] = static_cast<std::uint8_t>(game_region);
-    dolw::put32(disc, 0x1C, 0xC2339F3D);
-    dolw::put32(disc, 0x420, kDol);
-    dolw::put32(disc, 0x424, kFst);
-    dolw::put32(disc, 0x428, 0x20);
-    dolw::put32(disc, 0x42C, 0x20);
-    dolw::put32(disc, 0x458, bi2_region);
-    std::memcpy(disc.data() + kDol, dol.data(), dol.size());
-    if (!dolw::save(path.c_str(), disc)) return 1;
-
-    std::uint64_t hash = 0xcbf29ce484222325ull;
-    for (const std::uint8_t byte : dol) hash = (hash ^ byte) * 0x100000001b3ull;
+    if (!dolw::save(path.c_str(), dolw::disc(dol, game_region, bi2_region))) return 1;
     const gc_func_entry functions[] = {{kText, kText + 4, entry}};
     gcrt::BootOptions options;
     options.disc = path;
-    options.program = {functions, 1, hash};
+    options.program = {functions, 1, dolw::hash(dol)};
     options.retrace = [](std::uint32_t, std::uint64_t) { ++retraces; };
     gcrt::virtual_time = true;
     std::string error;

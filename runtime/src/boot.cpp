@@ -100,6 +100,8 @@ bool boot(const BootOptions& options, std::string& error) {
         return false;
     }
     cpu_init(options.program);
+    // The IPL does this. Runs in virtual time start at 0, to stay comparable.
+    if (!virtual_time) set_timebase(ns_to_ticks(std::uint64_t(battery_clock()) * 1000000000ull));
     io_init();
     di_init();
 

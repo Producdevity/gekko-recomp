@@ -43,6 +43,8 @@ bool partition_read(std::uint64_t offset, void* destination, std::size_t size);
 starlet::disc::DiscImage* disc_image();
 starlet::disc::GameVolume* disc_volume();
 
+// Seconds since 2000-01-01, local time.
+std::uint32_t battery_clock();
 // Memory card A is a Dolphin GCI folder under saves (empty: no card). A memcard-a.raw found there
 // is imported once and renamed memcard-a.raw.imported.
 void exi_init(const std::string& saves, starlet::card::Region region);

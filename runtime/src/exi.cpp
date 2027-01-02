@@ -94,7 +94,7 @@ struct IplChip final : ExiDevice {
             uart.clear();
         }
     }
-    std::uint32_t rtc() const {
+    static std::uint32_t rtc() {
         // Seconds since 2000-01-01, in local time as the console keeps it.
         std::time_t now = std::time(nullptr);
         std::tm local{};
@@ -422,6 +422,8 @@ void set_flash_id(unsigned slot, const std::array<std::uint8_t, 12>& id) {
 }
 
 } // namespace
+
+std::uint32_t battery_clock() { return IplChip::rtc(); }
 
 void exi_init(const std::string& saves, starlet::card::Region region) {
     namespace sc = starlet::card;
